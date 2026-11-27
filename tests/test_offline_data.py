@@ -146,8 +146,13 @@ class RestoredRecordsTest(unittest.TestCase):
         self.assertEqual(records["AA:BB"]["updated"], 123.0)
         self.assertEqual(records["AA:BB"]["data"]["soc"], 55)
 
-    def test_scan_history_plus_csv_rebuilds_values(self):
-        # log files are named after the display name, without the P- prefix
+    def test_seen_battery_without_csv_is_not_restored(self):
+        # merely seen in a scan, never logged: no history -> no auto-enrol
+        pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12345", "ffe0": True}
+        self.assertEqual(pq.restored_records(), {})
+
+    def test_seen_battery_with_csv_is_restored(self):
+        # an existing CSV log proves the battery was monitored before the upgrade
         with open(self.dir / "12345-2026-11.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(pq.CSV_HEADER)

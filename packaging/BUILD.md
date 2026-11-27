@@ -30,7 +30,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Installer -Version
 
 Output:
 
-- `dist\PowerPeasant\` — app folder (`PowerPeasant.exe`, `_internal`, `assets`, `data`);
+- `dist\PowerPeasant\` — app folder (`PowerPeasant.exe`, `_internal`, `assets`,
+  `README.txt`, `LICENSE.txt`, `data`);
 - with `-Installer` — `dist\release\PowerPeasant-<version>-win64-setup.exe` (NSIS
   installer, default folder `C:\Program Files\PowerPeasant`, Start-menu/desktop
   shortcuts, uninstaller, admin rights required; close a running instance before
@@ -45,8 +46,15 @@ Version rules:
 |---|---|---|
 | `-Version v1.2.3` | `1.2.3` | `PowerPeasant-v1.2.3-win64-setup.exe` |
 | `-Version dev-13` | `0.0.13` | `PowerPeasant-dev-13-win64-setup.exe` |
-| no `-Version`, nearest tag `v1.2.3` (even with commits after it) | `1.2.3` (via `git describe`) | `PowerPeasant-v1.2.3-win64-setup.exe` |
-| no `-Version`, no tags | `0.0.0` | `PowerPeasant-dev-win64-setup.exe` |
+| no `-Version`, highest tag/artifact/local build | `1.2.3` (shared resolver) | `PowerPeasant-v1.2.3-win64-setup.exe` |
+| no `-Version`, no tags or artifacts | `0.0.0` | `PowerPeasant-dev-win64-setup.exe` |
+
+The resolver is `packaging/version.ps1`; it is used by both `build.ps1` and
+`deploy-exe.ps1`. It takes the highest of local git tags, existing
+`dist\release\PowerPeasant-vX.Y.Z-win64*.exe` artifacts and
+`dist\PowerPeasant\assets\version.json`. `deploy-exe.ps1` bumps that version by
+patch by default, so a `-NoPublish` build of 1.0.13 makes the next run 1.0.14 even
+without a git tag.
 
 Without NSIS the same names end in `-win64.exe` instead of `-win64-setup.exe`.
 
@@ -56,23 +64,27 @@ Other details:
   (also used by the installer);
 - `packaging/PowerPeasant.spec` is the single build configuration (PyInstaller);
 - `packaging/installer.nsi` is the NSIS script; `build.ps1` passes the source folder,
-  output path, version and icon as defines, so no manual editing is needed;
+  output path, version, icon and both license paths as defines, so no manual editing
+  is needed. The wizard shows the short GPL notice from `packaging/license.txt`,
+  while the full GPLv3 text is installed as `LICENSE.txt` next to the exe;
 - everything the app writes (history, `config.json`, `data\webview\<user>` WebView2
   profile) stays in `<install folder>\data`; the installer grants `Users` modify
   rights on that one subfolder with `icacls`, so a normal launch from the shortcut
   works even under `C:\Program Files` — the `%LOCALAPPDATA%\PowerPeasant` fallback is
   only for read-only locations without that permission;
-- `assets/config.json` is not shipped in the package: the runtime config starts as
-  defaults in `data/config.json` (an existing `assets/config.json` from an older
-  build is migrated once);
+- `assets/config.json` is shipped next to the exe as the single source of default
+  values; `data/config.json` is the runtime copy and is created on first start. The
+  access token is generated in `data/config.json`, never shipped;
 - the installer does not start the app after installation (an elevated first run
   would write into Program Files); start it from the shortcut;
 - the uninstaller asks whether to delete `data\` (history and settings); silent
   uninstalls keep it;
 - `SetRegView 64` puts the uninstall entry in the 64-bit Apps & Features list;
+- `packaging/version.ps1` is the single version resolver used by `build.ps1` and
+  `deploy-exe.ps1`; it reads tags, `dist\release` artifacts and the last local build;
 - `packaging/version_info.txt` is a template: the build writes a version-specific copy to
   `build/version_info.txt`, so the template does not need editing for releases;
-- `build.ps1` also copies `assets` and `README.txt`, and creates `data\`;
+- `build.ps1` also copies `assets`, `README.txt` and `LICENSE.txt`, and creates `data\`;
 - `dist/` and `build/` are generated and gitignored; `dist\release` holds the
   package artifacts.
 
@@ -98,8 +110,10 @@ implies `-Build`, no longer refuses an existing tag (so `-Version v1.0.8` can be
 rebuilt), and packages the working tree **as is**: uncommitted changes end up in
 the package because nothing is committed. It labels the result with the version a
 release *would* get, e.g. `dist\release\PowerPeasant-v1.0.9-win64-setup.exe` (or
-`...-win64.exe` when NSIS was missing). For a plain build without release numbering
-use `packaging\build.ps1` directly.
+`...-win64.exe` when NSIS was missing). Because the shared resolver also counts
+existing artifacts, after a local 1.0.13 build the next `-NoPublish` run produces
+1.0.14; use `-Version v1.0.13` to rebuild the same one. For a plain build without
+release numbering use `packaging\build.ps1` directly.
 
 **Modifiers — combine with a mode:**
 
@@ -120,8 +134,10 @@ The script carries the same option reference in its comment-based help:
 
 What release mode does:
 
-- takes the highest semver tag and bumps `patch` by default (no tags → `v0.1.0`);
-- works even when the newest tag is not an ancestor of `HEAD` (no `git describe`);
+- takes the highest git tag, existing release artifact or last local build and bumps
+  `patch` by default (nothing found → `v0.1.0`);
+- works even when the newest tag is not an ancestor of `HEAD` (the shared resolver
+  does not use `git describe`);
 - refuses to reuse an existing tag;
 - commits everything as `release: <tag>`, creates the tag, pushes `HEAD` and the tag;
 - if a push fails, removes the local tag; if the workflow fails, prints the log command;

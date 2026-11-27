@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Power Peasant - Power Queen battery monitor (BLE).
+Power Peasant - smart BMS battery monitor (BLE).
 Shows per-cell voltages that the official app hides.
 Several batteries at once, groups with aggregated values, live charts and CSV history.
 
 Usage:
-    python pq_monitor.py                       # all Power Queen batteries in range
-    python pq_monitor.py B02556 B01607         # only these (name fragments)
-    python pq_monitor.py --port 8791 --host 0.0.0.0   # LAN access
+    python pq_monitor.py                       # restore configured batteries (no auto-add)
+    python pq_monitor.py B02556 B01607         # explicitly add these (name fragments)
+    python pq_monitor.py --port 8791 --host 0.0.0.0   # LAN access / remote hub
     python pq_monitor.py --list
 
 Requires: pip install bleak
@@ -16,13 +16,16 @@ Protocol: service FFE0, write FFE2, notify FFE1, request "00 00 04 01 13 55 AA 1
 
 import argparse
 import asyncio
+import copy
 import getpass
+import hmac
 import mimetypes
 import csv
 import json
 import math
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -31,10 +34,12 @@ import traceback
 import uuid
 import webbrowser
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.error import HTTPError
+from urllib.parse import urlparse, parse_qs, urlencode
 from urllib.request import Request, urlopen
 
 from bleak import BleakClient, BleakScanner
@@ -72,7 +77,20 @@ def _fallback_root() -> Path:
     return Path(base) / "PowerPeasant"
 
 
-DATA_DIR = ROOT / "data" if _writable_dir(ROOT / "data") else _fallback_root() / "data"
+def _data_root() -> Path:
+    """data/ next to the app, or POWERPEASANT_DATA for a second instance."""
+    override = os.environ.get("POWERPEASANT_DATA") or ""
+    if override.strip():
+        path = Path(override).expanduser()
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+        except OSError as exc:
+            print(f"[-] POWERPEASANT_DATA={path}: {exc} (using the default data folder)")
+    return ROOT / "data" if _writable_dir(ROOT / "data") else _fallback_root() / "data"
+
+
+DATA_DIR = _data_root()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 GROUPS_FILE = DATA_DIR / "groups.json"
@@ -100,7 +118,8 @@ SCAN_LOCK = asyncio.Lock()        # one radio scan at a time (manual + backgroun
 SCAN_MIN_GAP = 3.0                # reuse a scan younger than this instead of rescanning
 BT_STATUS = {"ok": None, "reason": None, "message": None, "checked": 0}
 SEEN = {}                # address -> discovery history record
-SEEN_MAX = 500
+SEEN_MAX = 5000
+SEEN_PREVIEW = 500
 LAST_VALUES = {}         # address -> {"name", "data", "updated"} last good frame
 SAVED_DEVICES = {}       # address -> {"name", "manual"} monitored batteries
 IGNORED = set()          # display names the user removed from monitoring
@@ -110,33 +129,46 @@ SHOW_ALL = False         # --all: also treat unnamed FFE0 devices as batteries
 MAIN_LOOP = None         # asyncio loop, used by the HTTP thread for manual adds
 DISCOVERY_DONE = False   # first radio scan finished; the UI can stop its boot spinner
 START_TS = time.time()   # server uptime for the dashboard
+BOUND_HOST = ""
+BOUND_PORT = 0
+
+REMOTE = {}              # server id -> last payload/status of a remote instance
+REMOTE_WAKE = threading.Event()
+REMOTE_STARTED = False
+HISTORY_PROXY_CACHE = {} # (server, address, query) -> (expires_monotonic, payload)
+HISTORY_PROXY_TTL = 2.0
 
 CSV_HEADER = (["epoch", "iso", "pack_v", "current_a", "power_w", "soc", "soh",
                "rem_ah", "fcc_ah", "cell_temp", "mos_temp", "cycles", "discharged_ah"]
               + [f"cell{i}" for i in range(1, 17)] + ["balance"])
 
-DEFAULT_CONFIG = {
-    "ui": {
-        "language": "en",
-        "colors": {
-            "cellMax": "#35d07f",
-            "cellMin": "#f2a33c",
-            "cellNormal": "#58a6ff",
-            "cellCritical": "#ef5b5b",
-            "chartNegative": "#4dd0e1",
-            "chartPalette": ["#58a6ff", "#35d07f", "#f2a33c", "#c792ea",
-                             "#ef5b5b", "#4dd0e1", "#f78fb3", "#a3e635"],
-        },
-        "cells": {"scaleMinV": 3.00, "scaleMaxV": 3.45, "criticalMv": 3050},
-        "thresholds": {"cellDeltaOkMv": 10, "cellDeltaWarnMv": 30,
-                       "packSpreadOkMv": 60, "packSpreadBadMv": 200},
-        "chart": {"defaultWindowSec": 600},
-        "view": {"metric": "cells", "chartStyle": "line", "windowSec": 600, "selected": ""},
-        "scan": {"onlyBatteries": True},
-        "about": {"repo": "https://github.com/moleculafree/power-peasant", "donate": ""},
-    },
-    "server": {"pollIntervalSec": 2.0, "logIntervalSec": 10.0, "historyHours": 2.0},
-}
+def _load_default_config() -> dict:
+    """Load shipped defaults from assets/config.json (single source of truth)."""
+    try:
+        data = json.loads(CONFIG_TEMPLATE.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict) or not data:
+            raise ValueError("root must be a non-empty JSON object")
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"assets/config.json is required: {exc}") from exc
+    server = data.setdefault("server", {})
+    if not isinstance(server, dict):
+        server = data["server"] = {}
+    # generated at first start; an empty template value keeps it out of git
+    server.setdefault("token", "")
+    servers = data.setdefault("servers", {})
+    if not isinstance(servers, dict):
+        servers = data["servers"] = {}
+    servers.setdefault("pollIntervalSec", 2.0)
+    if not isinstance(servers.get("items"), list):
+        servers["items"] = []
+    return data
+
+
+DEFAULT_CONFIG = _load_default_config()
+
+SERVER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+SERVER_LIMIT = 16
+REMOTE_TIMEOUT = 2.5
 
 _cfg_cache = {"mtime": None, "data": None}
 
@@ -149,8 +181,13 @@ def _merge_cfg(base: dict, over) -> dict:
         if isinstance(default, dict):
             out[key] = _merge_cfg(default, val if isinstance(val, dict) else {})
         elif isinstance(default, list):
-            items = [x for x in val if isinstance(x, str)] if isinstance(val, list) else []
-            out[key] = items or default
+            if default and all(isinstance(x, dict) for x in default):
+                # a list of objects (server registry): keep shape, validate later
+                source = val if isinstance(val, list) else default
+                out[key] = [dict(x) for x in source if isinstance(x, dict)]
+            else:
+                items = [x for x in val if isinstance(x, str)] if isinstance(val, list) else []
+                out[key] = items or default
         elif isinstance(default, bool):
             out[key] = val if isinstance(val, bool) else default
         elif isinstance(default, (int, float)):
@@ -186,9 +223,219 @@ def ui_meta() -> dict:
             "metrics": list(VIEW_METRICS)}
 
 
+def _norm_server_url(raw) -> str:
+    """http(s) URL without trailing slash; empty for anything unusable."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", text, re.IGNORECASE):
+        text = "http://" + text
+    parsed = urlparse(text)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return ""
+    path = parsed.path.rstrip("/")
+    return f"{parsed.scheme.lower()}://{parsed.netloc}{path}"
+
+
+def _clean_id_list(value):
+    """None = show everything; a list = an explicit allowlist (empty = nothing)."""
+    if not isinstance(value, list):
+        return None
+    out, seen = [], set()
+    for raw in value:
+        text = str(raw or "").strip()[:128]
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+        if len(out) >= 2000:
+            break
+    return out
+
+
+def _clean_servers(items) -> list:
+    """Normalized server registry; the local instance is always first."""
+    local = {"id": "local", "name": "Local", "url": "",
+             "enabled": True, "builtin": True}
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and str(item.get("id")) == "local":
+                name = str(item.get("name") or "").strip()[:60]
+                if name:
+                    local["name"] = name
+                break
+    out = [local]
+    urls = {""}
+    ids = {"local"}
+    if not isinstance(items, list):
+        return out
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("id")) == "local" or item.get("builtin"):
+            continue
+        url = _norm_server_url(item.get("url"))
+        if not url or url.lower() in urls:
+            continue
+        sid = str(item.get("id") or "").strip()
+        if not SERVER_ID_RE.match(sid) or sid.lower() == "local" or sid in ids:
+            # stable id for hand-edited configs that omit an id
+            sid = uuid.uuid5(uuid.NAMESPACE_URL, url.lower()).hex[:8]
+            while sid in ids or sid.lower() == "local":
+                sid = uuid.uuid4().hex[:8]
+        name = str(item.get("name") or "").strip()[:60] or f"Server {len(out)}"
+        out.append({"id": sid, "name": name, "url": url,
+                    "enabled": item.get("enabled") is not False, "builtin": False,
+                    "token": str(item.get("token") or "").strip()[:256],
+                    "visibleDevices": _clean_id_list(item.get("visibleDevices")),
+                    "visibleGroups": _clean_id_list(item.get("visibleGroups")),
+                    "hiddenDevices": _clean_id_list(item.get("hiddenDevices")) or [],
+                    "hiddenGroups": _clean_id_list(item.get("hiddenGroups")) or []})
+        urls.add(url.lower())
+        ids.add(sid)
+        if len(out) >= SERVER_LIMIT:
+            break
+    return out
+
+
+def _clean_servers_report(items) -> tuple[list, list]:
+    """Registry plus the submitted rows that could not be stored.
+
+    A save must never silently lose a row the user typed in: the hub gets
+    `dropped` and can explain what is missing instead of reporting success.
+    """
+    cleaned = _clean_servers(items)
+    kept = {}
+    for srv in cleaned:
+        if srv["id"] == "local":
+            continue
+        url = _norm_server_url(srv.get("url")).lower()
+        kept[url] = kept.get(url, 0) + 1
+    dropped = []
+    if not isinstance(items, list):
+        return cleaned, dropped
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict) or item.get("builtin") \
+                or str(item.get("id")) == "local":
+            continue
+        url = _norm_server_url(item.get("url")).lower()
+        duplicate = bool(url) and url in seen
+        if url:
+            seen.add(url)
+        if url and kept.get(url, 0) > 0:
+            kept[url] -= 1
+            continue
+        if not url:
+            reason = "invalid_url"
+        elif duplicate:
+            reason = "duplicate"
+        else:
+            reason = "limit"
+        dropped.append({"name": str(item.get("name") or "").strip()[:60],
+                        "url": str(item.get("url") or "").strip()[:200],
+                        "reason": reason})
+    return cleaned, dropped
+
+
+def _save_servers(items, poll=None) -> tuple[list, list]:
+    """Persist a registry, forget removed caches and wake the poller."""
+    cleaned, dropped = _clean_servers_report(items)
+    with CONFIG_LOCK:
+        cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+        srv_cfg = cfg.get("servers") or {}
+        cfg["servers"] = {
+            "pollIntervalSec": (poll if poll is not None
+                                else srv_cfg.get("pollIntervalSec", 2.0)),
+            "items": cleaned,
+        }
+        cfg = _clean_config(cfg)
+        save_config(cfg)
+    with LOCK:
+        active = {s["id"] for s in cfg["servers"]["items"]}
+        for sid in list(REMOTE):
+            if sid not in active:
+                REMOTE.pop(sid, None)
+    wake_remote_poller()
+    return cleaned, dropped
+
+
+def configured_servers() -> list:
+    """The server registry exactly as the dashboard should see it."""
+    return _clean_servers((get_config().get("servers") or {}).get("items"))
+
+
+def set_device_hidden(addr: str, hidden: bool = True):
+    """Hide/restore a local battery in the dashboard; data and history stay."""
+    with CONFIG_LOCK:
+        cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+        values = set(str(x) for x in
+                     ((cfg.get("ui") or {}).get("hiddenDevices") or []))
+        if hidden:
+            values.add(addr)
+        else:
+            values.discard(addr)
+        cfg["ui"]["hiddenDevices"] = sorted(values)
+        cfg = _clean_config(cfg)
+        save_config(cfg)
+
+
+def server_by_id(sid: str):
+    for srv in configured_servers():
+        if srv["id"] == sid:
+            return srv
+    return None
+
+
+def server_label(sid: str) -> str:
+    srv = server_by_id(sid)
+    return (srv or {}).get("name") or ("Local" if sid == "local" else sid)
+
+
+def split_device_id(ident: str):
+    """'serverId/address' -> (serverId, address); BLE MACs stay local.
+
+    BLE addresses contain colons themselves, so '/' is the namespace separator
+    and a prefix is only a server id when it exists in the registry.
+    """
+    text = str(ident or "")
+    sid, sep, addr = text.partition("/")
+    if sep and addr and sid != "local" and server_by_id(sid):
+        return sid, addr
+    return "local", text
+
+
+def remote_base(srv: dict) -> str:
+    return str(srv.get("url") or "").rstrip("/")
+
+
+def http_json(url: str, payload=None, timeout: float = REMOTE_TIMEOUT,
+              token: str | None = None) -> dict:
+    """Small JSON client used for remote servers and their proxied actions."""
+    data = None
+    headers = {"User-Agent": "PowerPeasant"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        headers["X-Api-Key"] = token
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = Request(url, data=data, headers=headers,
+                      method="POST" if data is not None else "GET")
+    with urlopen(request, timeout=timeout) as response:
+        raw = response.read(8_000_000)
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("server returned a non-object payload")
+    return data
+
+
 def _clean_config(cfg: dict) -> dict:
     """Clamp numbers and validate colors so a bad edit cannot break the UI."""
     ui = cfg["ui"]
+    hidden = ui.get("hiddenDevices")
+    ui["hiddenDevices"] = (sorted({str(x).strip()[:64] for x in hidden
+                                   if isinstance(x, str) and str(x).strip()})
+                           if isinstance(hidden, list) else [])
     c = ui["colors"]
     for key in ("cellMax", "cellMin", "cellNormal", "cellCritical", "chartNegative"):
         if not _HEX_RE.match(str(c.get(key, ""))):
@@ -224,6 +471,16 @@ def _clean_config(cfg: dict) -> dict:
     srv["pollIntervalSec"] = num(srv, "pollIntervalSec", 0.5, 60, 2.0)
     srv["logIntervalSec"] = num(srv, "logIntervalSec", 0, 3600, 10.0)
     srv["historyHours"] = num(srv, "historyHours", 0.1, 48, 2.0)
+    host = str(srv.get("host") or "127.0.0.1").strip()
+    if not host or any(ch.isspace() for ch in host):
+        host = "127.0.0.1"
+    srv["host"] = host[:255]
+    srv["port"] = int(num(srv, "port", 1, 65535, 8791))
+    srv["token"] = str(srv.get("token") or "").strip()[:256]
+    srv["allowRemoteScan"] = bool(srv.get("allowRemoteScan", False))
+    net = cfg["servers"]
+    net["pollIntervalSec"] = num(net, "pollIntervalSec", 1.0, 30.0, 2.0)
+    net["items"] = _clean_servers(net.get("items"))
     if ui.get("language") not in ("uk", "en", "de"):
         ui["language"] = "en"
     return cfg
@@ -234,11 +491,11 @@ def get_config() -> dict:
     try:
         mtime = CONFIG_FILE.stat().st_mtime
     except OSError:
-        return DEFAULT_CONFIG
+        return copy.deepcopy(DEFAULT_CONFIG)
     if _cfg_cache["data"] is not None and _cfg_cache["mtime"] == mtime:
         return _cfg_cache["data"]
     try:
-        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             raise ValueError("root must be a JSON object")
         cfg = _merge_cfg(DEFAULT_CONFIG, raw)
@@ -250,9 +507,21 @@ def get_config() -> dict:
         cfg = _clean_config(cfg)
     except (OSError, ValueError) as exc:
         print(f"[-] config.json: {exc} (using defaults)")
-        cfg = DEFAULT_CONFIG
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
     _cfg_cache["mtime"] = mtime
     _cfg_cache["data"] = cfg
+    return cfg
+
+
+def public_config() -> dict:
+    """Config for the browser: never expose access tokens over the API."""
+    cfg = json.loads(json.dumps(get_config(), ensure_ascii=False))
+    srv = cfg.get("server")
+    if isinstance(srv, dict):
+        srv["token"] = ""
+    for item in ((cfg.get("servers") or {}).get("items") or []):
+        if isinstance(item, dict):
+            item["token"] = ""
     return cfg
 
 
@@ -300,6 +569,24 @@ def ensure_config() -> None:
                 json.dumps(DEFAULT_CONFIG, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8", newline="\n")
     except OSError as exc:
+        print(f"[-] config.json: {exc}")
+
+
+def ensure_server_bind_config() -> None:
+    """Add server.host/port/access token to configs created by older versions."""
+    try:
+        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+        srv = raw.get("server") if isinstance(raw, dict) else None
+        if not isinstance(srv, dict):
+            srv = {}
+        if "host" in srv and "port" in srv and "token" in srv:
+            return
+        with CONFIG_LOCK:
+            cfg = _clean_config(_merge_cfg(DEFAULT_CONFIG, get_config()))
+            if "token" not in srv:
+                cfg["server"]["token"] = secrets.token_urlsafe(24)
+            save_config(cfg)
+    except (OSError, ValueError) as exc:
         print(f"[-] config.json: {exc}")
 
 
@@ -1271,6 +1558,8 @@ def make_group(g: dict, base: dict | None = None) -> dict:
         "name": str(g.get("name") or "Group")[:60],
         "mode": g.get("mode") if g.get("mode") in ("parallel", "series") else "parallel",
         "members": [str(m) for m in (g.get("members") or [])],
+        "shared": bool(g.get("shared", base.get("shared", False))),
+        "hidden": bool(g.get("hidden", base.get("hidden", False))),
         "history": base.get("history") or deque(maxlen=HISTORY_MAX),
         "logger": base.get("logger") or CsvLog(DATA_DIR / f"group-{gid}.csv"),
         "last_log": base.get("last_log", 0.0),
@@ -1280,7 +1569,9 @@ def make_group(g: dict, base: dict | None = None) -> dict:
 
 def groups_payload() -> list:
     return [{"id": g["id"], "name": g["name"], "mode": g["mode"],
-             "members": g["members"]} for g in GROUPS]
+             "members": g["members"], "shared": bool(g.get("shared")),
+             "hidden": bool(g.get("hidden"))}
+            for g in GROUPS]
 
 
 def save_groups_file(payload=None):
@@ -1298,6 +1589,50 @@ def set_groups(items: list):
         payload = groups_payload()
     save_groups_file(payload)
     return payload
+
+
+def update_group(gid: str, name: str, mode: str, members: list,
+                 shared: bool | None = None):
+    """Update one local group in place; returns its public payload or None."""
+    gid = sanitize_id(gid)
+    with LOCK:
+        group = next((g for g in GROUPS if g["id"] == gid), None)
+        if not group:
+            return None
+        group["name"] = str(name or "Group")[:60]
+        group["mode"] = mode if mode in ("parallel", "series") else "parallel"
+        group["members"] = [str(m) for m in members]
+        if shared is not None:
+            group["shared"] = bool(shared)
+        group["data"] = aggregate(group, device_lookup(remote_visibility()))
+        result = {"id": group["id"], "name": group["name"], "mode": group["mode"],
+                  "members": list(group["members"]), "shared": bool(group.get("shared")),
+                  "hidden": bool(group.get("hidden"))}
+        payload = groups_payload()
+    save_groups_file(payload)
+    return result
+
+
+def set_group_hidden(gid: str, hidden: bool = True) -> bool:
+    """Hide or restore a group without dropping its data or CSV history."""
+    gid = sanitize_id(gid)
+    with LOCK:
+        group = next((g for g in GROUPS if g["id"] == gid), None)
+        if not group:
+            return False
+        group["hidden"] = bool(hidden)
+        payload = groups_payload()
+    save_groups_file(payload)
+    return True
+
+
+def delete_group(gid: str) -> bool:
+    """Deleting a group only hides it; history and CSV rows are kept."""
+    return set_group_hidden(gid, True)
+
+
+def restore_group(gid: str) -> bool:
+    return set_group_hidden(gid, False)
 
 
 def load_groups():
@@ -1336,20 +1671,76 @@ def _group_times(mode: str, members: list):
     return None, need / cur * 3600.0
 
 
-def aggregate(g: dict) -> dict:
+def device_lookup(visibility=None):
+    """(by_id, by_name) for local and cached remote devices. Call with LOCK held.
+
+    Hub visibility only decides which chips are drawn; group aggregation must
+    still see every shared device, including a battery the user hid locally.
+    """
+    by_id, by_name = {}, {}
+    local_name = server_label("local")
+    for addr, e in DEVICES.items():
+        ident = e.get("id") or addr
+        entry = dict(e)
+        entry["server"] = "local"
+        entry["server_name"] = local_name
+        by_id[ident] = entry
+        name = e.get("name")
+        if name and name not in by_name:
+            by_name[name] = entry
+    for sid, st in REMOTE.items():
+        payload = st.get("data") or {}
+        online = st.get("status") == "online"
+        sname = st.get("name") or server_label(sid)
+        for d in payload.get("devices") or []:
+            if not isinstance(d, dict):
+                continue
+            addr = str(d.get("id") or d.get("address") or "")
+            if not addr:
+                continue
+            ident = f"{sid}/{addr}"
+            entry = {
+                "id": ident,
+                "name": d.get("name") or addr,
+                "connected": bool(d.get("connected")) and online,
+                "data": d.get("data") or {},
+                "updated": d.get("updated"),
+                "server": sid,
+                "server_name": sname,
+                "error": d.get("error") if online else "server offline",
+            }
+            by_id[ident] = entry
+            # a local battery always wins a name collision
+            if entry["name"] not in by_name:
+                by_name[entry["name"]] = entry
+    return by_id, by_name
+
+
+def aggregate(g: dict, lookup=None) -> dict:
     """Aggregate a group's members. Call with LOCK held.
 
     Live members win; when none is connected the last known values are used and
     the result is flagged `stale`, so the dashboard can show an archived frame.
+    `lookup` is (by_id, by_name) from device_lookup(); local devices by default.
     """
-    by_name = {e.get("name"): e for e in DEVICES.values()}
+    if lookup is None:
+        lookup = device_lookup()
+    by_id, by_name = lookup
+
+    def find(member):
+        return by_id.get(member) or by_name.get(member)
+
     members, live, stale_data = [], [], []
     for name in g["members"]:
-        e = by_name.get(name)
+        e = find(name)
         if not e:
-            members.append({"name": name, "id": None, "connected": False, "missing": True})
+            members.append({"name": name, "id": None, "connected": False, "missing": True,
+                            "server": None, "server_name": None})
             continue
-        m = {"name": e.get("name"), "id": e.get("id"), "connected": bool(e.get("connected"))}
+        sid = e.get("server") or "local"
+        m = {"name": e.get("name"), "id": e.get("id"), "connected": bool(e.get("connected")),
+             "server": sid,
+             "server_name": e.get("server_name") or server_label(sid)}
         d = e.get("data") or {}
         if d:
             m.update(
@@ -1373,12 +1764,12 @@ def aggregate(g: dict) -> dict:
     # configured capacity: last known values of all members, even offline ones
     known_fcc = []
     for name in g["members"]:
-        e = by_name.get(name) or {}
+        e = find(name) or {}
         d = e.get("data") or {}
         if d.get("fcc_ah"):
             known_fcc.append(d["fcc_ah"])
     cap_total = (min(known_fcc) if g["mode"] == "series" else sum(known_fcc)) if known_fcc else 0.0
-    times = [e["updated"] for e in (by_name.get(n) for n in g["members"])
+    times = [e["updated"] for e in (find(n) for n in g["members"])
              if e and e.get("updated") and e.get("data")]
 
     base = {"kind": "group", "mode": g["mode"], "members": members,
@@ -1431,12 +1822,12 @@ def aggregate(g: dict) -> dict:
     return base
 
 
-def refresh_groups(ts: float):
+def refresh_groups(ts: float, lookup=None):
     """Recompute group data after a device update. Call with LOCK held.
     Returns list of (logger, data, ts) for CSV logging (outside the lock)."""
     logs = []
     for g in GROUPS:
-        d = aggregate(g)
+        d = aggregate(g, lookup)
         g["data"] = d
         if d.get("online"):
             g["history"].append([round(ts, 1), d["pack_mv"] / 1000.0,
@@ -1451,6 +1842,588 @@ def reload_group_history():
     for g in GROUPS:
         if not g["history"]:
             g["history"].extend(load_log_points(g["logger"], LOAD_HOURS))
+
+
+def migrate_group_members() -> bool:
+    """Rewrite legacy group members (battery names) to device ids once."""
+    with LOCK:
+        by_name = {}
+        for addr, e in DEVICES.items():
+            name = e.get("name")
+            if name:
+                by_name.setdefault(name, []).append(addr)
+        changed = False
+        for g in GROUPS:
+            members = []
+            for m in g["members"]:
+                if m in DEVICES or "/" in m:
+                    members.append(m)
+                    continue
+                hits = by_name.get(m) or []
+                if len(hits) == 1:
+                    members.append(hits[0])
+                    changed = True
+                else:
+                    members.append(m)
+            g["members"] = members
+        payload = groups_payload() if changed else None
+    if payload is not None:
+        save_groups_file(payload)
+    return changed
+
+
+# -------------------------------------------------------------- federation ---
+
+def _probe_remote(srv: dict):
+    """Fetch /api/data (and occasionally /api/about) from one remote server."""
+    base = remote_base(srv)
+    if not base:
+        raise ValueError("server URL is empty")
+    prev = REMOTE.get(srv["id"]) or {}
+    data = http_json(base + "/api/data?scope=shared", timeout=REMOTE_TIMEOUT,
+                     token=srv.get("token"))
+    if not isinstance(data.get("devices"), list):
+        raise ValueError("unexpected /api/data format")
+    now = time.time()
+    about = prev.get("about") or {}
+    if not about or now - float(prev.get("about_checked") or 0) > 60:
+        try:
+            about = http_json(base + "/api/about", timeout=REMOTE_TIMEOUT,
+                              token=srv.get("token"))
+        except Exception:
+            pass
+    return srv["id"], {"data": data, "about": about, "about_checked": now}
+
+
+def _remote_empty():
+    return {"devices": [], "groups": [], "scan": {"ts": 0, "items": [], "seen": []}}
+
+
+def _probe_checked(srv: dict, timeout: float = REMOTE_TIMEOUT + 2.0):
+    """(payload, problem, error) for one server, bounded in wall-clock time.
+
+    `urlopen` timeouts do not cover a hanging name lookup (typical for `.local`),
+    so the probe runs in a daemon thread and the caller stops waiting.
+    """
+    box = {}
+    done = threading.Event()
+
+    def run():
+        try:
+            box["res"] = _probe_remote(srv)
+        except Exception as exc:
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True,
+                     name=f"probe-{srv.get('id') or 'server'}").start()
+    if not done.wait(timeout):
+        return None, "unreachable", "check timed out"
+    exc = box.get("error")
+    if exc is None:
+        return box["res"][1], None, None
+    if isinstance(exc, HTTPError) and exc.code in (401, 403):
+        return None, "unauthorized", "unauthorized"
+    if isinstance(exc, ValueError) and "unexpected /api/data" in str(exc):
+        return None, "incompatible", str(exc)
+    return None, "unreachable", str(exc) or type(exc).__name__
+
+
+def _store_remote(sid: str, srv: dict, res: dict | None = None,
+                  problem: str | None = None, error: str | None = None):
+    """Cache one probe result; a failed probe is offline, never 'starting'."""
+    with LOCK:
+        prev = REMOTE.get(sid) or {}
+        if res is not None:
+            REMOTE[sid] = {**prev, **res, "id": sid, "name": srv["name"],
+                           "url": srv["url"], "status": "online", "error": None,
+                           "checked": time.time(), "failures": 0}
+        else:
+            REMOTE[sid] = {**prev, "id": sid, "name": srv["name"],
+                           "url": srv["url"], "status": "offline",
+                           "error": error or problem or "unreachable",
+                           "checked": time.time(), "failures": 0,
+                           "data": prev.get("data") or _remote_empty(),
+                           "about": prev.get("about") or {}}
+
+
+def remote_visibility():
+    """server id -> (visible devices, visible groups, hidden devices, hidden groups)."""
+    out = {}
+    for srv in configured_servers():
+        if srv["id"] == "local":
+            continue
+        vd = srv.get("visibleDevices")
+        vg = srv.get("visibleGroups")
+        hd = srv.get("hiddenDevices")
+        hg = srv.get("hiddenGroups")
+        out[srv["id"]] = (set(vd) if isinstance(vd, list) else None,
+                          set(vg) if isinstance(vg, list) else None,
+                          set(hd) if isinstance(hd, list) else set(),
+                          set(hg) if isinstance(hg, list) else set())
+    return out
+
+
+def shared_access():
+    """Local devices and groups allowed to be shown on other hubs. LOCK held."""
+    shared_groups = {g["id"] for g in GROUPS if g.get("shared")}
+    shared_devices = {addr for addr, e in DEVICES.items() if e.get("shared")}
+    by_name = {e.get("name"): addr for addr, e in DEVICES.items() if e.get("name")}
+    for g in GROUPS:
+        if not g.get("shared"):
+            continue
+        for m in g["members"]:
+            if m in DEVICES:
+                shared_devices.add(m)
+            elif m in by_name:
+                shared_devices.add(by_name[m])
+    return shared_devices, shared_groups
+
+
+def shared_via_groups() -> dict:
+    """Local address -> names of the shared groups that expose it. LOCK held."""
+    by_name = {e.get("name"): addr for addr, e in DEVICES.items() if e.get("name")}
+    out = {}
+    for g in GROUPS:
+        if not g.get("shared"):
+            continue
+        name = g.get("name") or g.get("id")
+        for m in g["members"]:
+            addr = m if m in DEVICES else by_name.get(m)
+            if not addr:
+                continue
+            names = out.setdefault(addr, [])
+            if name not in names:
+                names.append(name)
+    return out
+
+
+def _remote_group_allowed(g: dict, groups) -> bool:
+    """A remote group follows its own allowlist; its batteries are independent."""
+    gid = str(g.get("id") or "")
+    if not gid:
+        return False
+    return groups is None or gid in groups
+
+
+def _visibility_parts(value):
+    """Accept both legacy (visible devices, groups) and the four-part form."""
+    if not value:
+        return None, None, set(), set()
+    if len(value) == 2:
+        return value[0], value[1], set(), set()
+    return value[0], value[1], value[2], value[3]
+
+
+def remote_groups(visibility=None) -> list:
+    """Groups exposed by remote servers, namespaced and read-only. LOCK held by caller."""
+    visibility = visibility or {}
+    out = []
+    for sid, st in REMOTE.items():
+        _, groups, _, hidden_groups = _visibility_parts(visibility.get(sid))
+        online = st.get("status") == "online"
+        sname = st.get("name") or server_label(sid)
+        for g in (st.get("data") or {}).get("groups") or []:
+            if not isinstance(g, dict):
+                continue
+            if str(g.get("id") or "") in hidden_groups:
+                continue
+            if not _remote_group_allowed(g, groups):
+                continue
+            gid = str(g.get("id") or "")
+            item = dict(g)
+            item["id"] = f"{sid}/{gid}"
+            item["kind"] = "group"
+            item["remote"] = True
+            item["server"] = sid
+            item["server_name"] = sname
+            data = dict(item.get("data") or {})
+            members = []
+            for m in data.get("members") or []:
+                if not isinstance(m, dict):
+                    continue
+                m2 = dict(m)
+                if m2.get("id"):
+                    m2["id"] = f"{sid}/{m2['id']}"
+                m2["server"] = sid
+                m2["server_name"] = sname
+                members.append(m2)
+            data["members"] = members
+            item["data"] = data
+            if not online:
+                item["connected"] = False
+                item["error"] = "server offline"
+            out.append(item)
+    return out
+
+
+def _remote_forget(active_ids):
+    with LOCK:
+        for sid in list(REMOTE):
+            if sid not in active_ids:
+                REMOTE.pop(sid, None)
+
+
+def _poll_remotes_once():
+    """Refresh every enabled remote in parallel; never blocks the dashboard."""
+    servers = [s for s in configured_servers() if s["id"] != "local" and s["enabled"]]
+    _remote_forget({s["id"] for s in servers})
+    probes = {}
+    if servers:
+        with ThreadPoolExecutor(max_workers=min(8, len(servers))) as pool:
+            futures = {s["id"]: pool.submit(_probe_checked, s) for s in servers}
+            for sid, future in futures.items():
+                try:
+                    probes[sid] = future.result(timeout=REMOTE_TIMEOUT + 4.0)
+                except Exception as exc:
+                    probes[sid] = (None, "unreachable",
+                                   str(exc) or type(exc).__name__)
+    now = time.time()
+    visibility = remote_visibility()
+    logs = []
+    with LOCK:
+        for srv in servers:
+            sid = srv["id"]
+            prev = REMOTE.get(sid) or {}
+            res, problem, error = probes.get(sid, (None, "unreachable", "unreachable"))
+            if res is not None:
+                REMOTE[sid] = {**prev, **res, "id": sid, "name": srv["name"],
+                               "url": srv["url"], "status": "online", "error": None,
+                               "checked": now, "failures": 0}
+            else:
+                failures = int(prev.get("failures") or 0) + 1
+                status = prev.get("status") or "starting"
+                # a server that never answered is offline at once; an online one
+                # gets one retry before it is declared offline
+                if status == "starting" or failures >= 2:
+                    status = "offline"
+                REMOTE[sid] = {**prev, "id": sid, "name": srv["name"],
+                               "url": srv["url"], "status": status,
+                               "error": error or problem or "unreachable",
+                               "checked": now, "failures": failures,
+                               "data": prev.get("data") or _remote_empty(),
+                               "about": prev.get("about") or {}}
+        if any(any("/" in str(m) for m in g["members"]) for g in GROUPS):
+            logs = refresh_groups(now, device_lookup(visibility))
+        else:
+            lookup = device_lookup(visibility)
+            for g in GROUPS:
+                g["data"] = aggregate(g, lookup)
+    for logger, data, ts in logs:
+        logger.append(data, ts)
+
+
+def remote_poll_loop():
+    while True:
+        try:
+            _poll_remotes_once()
+        except Exception as exc:
+            print(f"[-] remote servers: {type(exc).__name__}: {exc}")
+        try:
+            interval = float((get_config().get("servers") or {}).get("pollIntervalSec") or 2.0)
+        except (TypeError, ValueError):
+            interval = 2.0
+        REMOTE_WAKE.wait(max(1.0, min(30.0, interval)))
+        REMOTE_WAKE.clear()
+
+
+def start_remote_poller():
+    global REMOTE_STARTED
+    if REMOTE_STARTED:
+        return
+    REMOTE_STARTED = True
+    threading.Thread(target=remote_poll_loop, name="remote-poller", daemon=True).start()
+
+
+def wake_remote_poller():
+    REMOTE_WAKE.set()
+
+
+def refresh_remote_now(sid: str):
+    """Update one remote cache right after an action, so the UI reacts at once."""
+    srv = server_by_id(sid)
+    if not srv or srv["id"] == "local":
+        return
+    res, problem, error = _probe_checked(srv)
+    _store_remote(sid, srv, res=res, problem=problem, error=error)
+
+
+def servers_payload(include_secret: bool = False) -> list:
+    """Registry plus live status for the dashboard."""
+    now = time.time()
+    out = []
+    local_name = server_label("local")
+    for srv in configured_servers():
+        item = dict(srv)
+        if srv["id"] == "local":
+            cfg_server = get_config().get("server") or {}
+            hidden_local = {str(x) for x in
+                            ((get_config().get("ui") or {}).get("hiddenDevices") or [])}
+            shared_devices = shared_access()[0]
+            shared_groups = shared_via_groups()
+            hidden_items = [{
+                "id": addr, "address": addr,
+                "name": e.get("name") or addr,
+                "connected": bool(e.get("connected")),
+                "shared": addr in shared_devices,
+                "shared_direct": bool(e.get("shared")),
+                "shared_via": shared_groups.get(addr) or [],
+                "error": e.get("error"),
+            } for addr, e in DEVICES.items() if addr in hidden_local]
+            bound_host = BOUND_HOST or cfg_server.get("host") or "127.0.0.1"
+            bound_port = int(BOUND_PORT or cfg_server.get("port") or 8791)
+            local_token = bool(cfg_server.get("token"))
+            bt_ok = BT_STATUS.get("ok") is not False
+            item.update(name=local_name, status="local", error=None, checked=now,
+                        host=bound_host, port=bound_port,
+                        devices=max(0, len(DEVICES) - len(hidden_items)),
+                        devices_total=len(DEVICES),
+                        hidden_devices=hidden_items,
+                        groups_shown=sum(1 for g in GROUPS if not g.get("hidden")),
+                        groups_total=len(GROUPS),
+                        scan_ts=SCAN.get("ts") or 0,
+                        bluetooth=dict(BT_STATUS), has_token=local_token,
+                        scan_allowed=bt_ok,
+                        scan_reason="" if bt_ok else "no_bluetooth",
+                        version=about_info().get("version"))
+        else:
+            st = REMOTE.get(srv["id"]) or {}
+            payload = st.get("data") or {}
+            about = st.get("about") or {}
+            all_devices = payload.get("devices") or []
+            all_groups = payload.get("groups") or []
+            vd = srv.get("visibleDevices")
+            vg = srv.get("visibleGroups")
+            vd_set = set(vd) if isinstance(vd, list) else None
+            vg_set = set(vg) if isinstance(vg, list) else None
+            hd_set = set(srv.get("hiddenDevices") or [])
+            hg_set = set(srv.get("hiddenGroups") or [])
+            remote_bt = payload.get("bluetooth") or {}
+            if st.get("status") != "online":
+                scan_reason = "offline"
+            elif not payload.get("allow_remote_scan"):
+                scan_reason = "no_permission"
+            elif remote_bt.get("ok") is False:
+                scan_reason = "no_bluetooth"
+            else:
+                scan_reason = ""
+            shown_devices = (len(all_devices) if vd_set is None
+                             else sum(1 for d in all_devices
+                                      if isinstance(d, dict)
+                                      and str(d.get("id") or "") in vd_set))
+            shown_devices -= sum(1 for d in all_devices
+                                 if isinstance(d, dict)
+                                 and str(d.get("id") or "") in hd_set
+                                 and (vd_set is None
+                                      or str(d.get("id") or "") in vd_set))
+            shown_groups = sum(1 for g in all_groups
+                               if isinstance(g, dict)
+                               and str(g.get("id") or "") not in hg_set
+                               and _remote_group_allowed(g, vg_set))
+            item.update(status=st.get("status") or "starting",
+                        error=st.get("error"), checked=st.get("checked"),
+                        devices=shown_devices, devices_total=len(all_devices),
+                        groups_shown=shown_groups, groups_total=len(all_groups),
+                        scan_ts=(payload.get("scan") or {}).get("ts") or 0,
+                        bluetooth=remote_bt, has_token=bool(srv.get("token")),
+                        scan_allowed=not scan_reason, scan_reason=scan_reason,
+                        version=about.get("version"),
+                        app=about.get("name"))
+        if include_secret and srv["id"] == "local":
+            item["token"] = (get_config().get("server") or {}).get("token", "")
+        elif not include_secret:
+            item.pop("token", None)
+        out.append(item)
+    return out
+
+
+def public_devices(visibility=None, include_hidden=False) -> list:
+    """Every visible battery, with a namespaced id. LOCK held by caller."""
+    visibility = visibility or {}
+    hidden_local = set()
+    if not include_hidden:
+        hidden_local = {str(x) for x in
+                        ((get_config().get("ui") or {}).get("hiddenDevices") or [])}
+    local_name = server_label("local")
+    shared_devices = shared_access()[0]
+    shared_groups = shared_via_groups()
+    out = []
+    for addr, e in DEVICES.items():
+        if addr in hidden_local:
+            continue
+        out.append({
+            "id": addr, "kind": "device",
+            "name": e.get("name") or addr,
+            "connected": bool(e.get("connected")),
+            "error": e.get("error"),
+            "error_detail": e.get("error_detail"),
+            "updated": e.get("updated"),
+            "polls": e.get("polls", 0),
+            "attempts": e.get("attempts", 0),
+            "last_attempt": e.get("last_attempt"),
+            "connected_since": e.get("connected_since"),
+            "restored": bool(e.get("restored")),
+            "protocol_ok": e.get("protocol_ok"),
+            "bms_version": e.get("bms_version"),
+            "bms_hardware": e.get("bms_hardware"),
+            "shared": addr in shared_devices,
+            "shared_direct": bool(e.get("shared")),
+            "shared_via": shared_groups.get(addr) or [],
+            "data": e.get("data", {}),
+            "server": "local", "server_name": local_name,
+        })
+    for sid, st in REMOTE.items():
+        online = st.get("status") == "online"
+        sname = st.get("name") or server_label(sid)
+        visible_devices, _visible_groups, hidden_devices, _hidden_groups = \
+            _visibility_parts(visibility.get(sid))
+        for d in (st.get("data") or {}).get("devices") or []:
+            if not isinstance(d, dict):
+                continue
+            addr = str(d.get("id") or d.get("address") or "")
+            if not addr:
+                continue
+            if addr in hidden_devices:
+                continue
+            if visible_devices is not None and addr not in visible_devices:
+                continue
+            item = dict(d)
+            item["id"] = f"{sid}/{addr}"
+            item["address"] = addr
+            item["kind"] = "device"
+            item["remote"] = True
+            item["server"] = sid
+            item["server_name"] = sname
+            if not online:
+                item["connected"] = False
+                item["error"] = "server offline"
+                item["error_detail"] = st.get("error")
+            out.append(item)
+    out.sort(key=lambda d: (d.get("server_name") or "", (d.get("name") or "").lower()))
+    return out
+
+
+def scan_seen_rows():
+    """Local scan history rows; LOCK held by caller."""
+    air = {it["address"] for it in SCAN["items"]}
+    rows = []
+    for rec in SEEN.values():
+        e = DEVICES.get(rec["address"])
+        rows.append({**rec, "known": bool(e),
+                     "ignored": pretty(rec.get("name")) in IGNORED,
+                     "connected": bool(e and e.get("connected")),
+                     "in_air": rec["address"] in air,
+                     "label": (e.get("name") if e else None)})
+    return rows
+
+
+def scan_air_items() -> list:
+    """Radio results plus connected batteries that no longer advertise.
+
+    A BMS stops advertising once the GATT link is up, so a scan cannot see it.
+    Such a battery still belongs to "In air" (it is online) and reuses the RSSI
+    measured in the last advertisement before the connection. LOCK held by caller.
+    """
+    items = [dict(it) for it in SCAN["items"]]
+    in_air = {str(it.get("address") or "").lower() for it in items}
+    for addr, e in DEVICES.items():
+        if not e.get("connected") or addr.lower() in in_air:
+            continue
+        rec = SEEN.get(addr) or {}
+        items.append({
+            "address": addr,
+            "name": e.get("name") or "",
+            "rssi": rec.get("last_rssi"),
+            "rssi_stale": rec.get("last_rssi") is not None,
+            "last_seen": rec.get("last_seen"),
+            "ffe0": True,
+            "connected": True,
+        })
+    return items
+
+
+def scan_history_rows(rows, sort="last", desc=True, only=False):
+    """Filter and sort scan-history rows for the server-side pager."""
+    if only:
+        rows = [r for r in rows
+                if r.get("known") or is_battery_name(r.get("name"))]
+    if sort == "name":
+        key = lambda r: (str(r.get("name") or r.get("label") or "").lower(),
+                         str(r.get("address") or ""))
+    elif sort == "addr":
+        key = lambda r: str(r.get("address") or r.get("uid") or "").lower()
+    elif sort == "count":
+        key = lambda r: (int(r.get("count") or 0), str(r.get("address") or ""))
+    elif sort == "rssi":
+        key = lambda r: (int(r.get("last_rssi") or -999),
+                         str(r.get("address") or ""))
+    else:
+        key = lambda r: (float(r.get("last_seen") or 0),
+                         str(r.get("address") or ""))
+    rows.sort(key=key, reverse=bool(desc))
+    return rows
+
+
+def _tag_scan(sid: str, sname: str, item: dict) -> dict:
+    row = dict(item)
+    addr = str(row.get("address") or "")
+    row.update(server=sid, server_name=sname,
+               uid=addr if sid == "local" else f"{sid}/{addr}")
+    return row
+
+
+def _remote_added(devices, visible, hidden) -> dict:
+    """Devices of one remote that are actually added on this hub."""
+    out = {}
+    for d in devices or []:
+        if not isinstance(d, dict):
+            continue
+        addr = str(d.get("id") or d.get("address") or "")
+        if not addr:
+            continue
+        if visible is not None and addr not in visible:
+            continue
+        if addr in hidden:
+            continue
+        out[addr] = d
+    return out
+
+
+def _tag_remote_scan(sid, sname, item, added, online):
+    row = _tag_scan(sid, sname, item)
+    dev = added.get(str(row.get("address") or ""))
+    row["known"] = dev is not None
+    if dev is not None:
+        row["connected"] = bool(dev.get("connected")) and online
+        row["label"] = dev.get("name") or row.get("label")
+    return row
+
+
+def merged_scan(local_items, local_seen) -> dict:
+    """Local radio results plus cached scans of every remote. LOCK held by caller."""
+    local_name = server_label("local")
+    items = [_tag_scan("local", local_name, it) for it in local_items]
+    seen = [_tag_scan("local", local_name, rec) for rec in local_seen]
+    ts = float(SCAN.get("ts") or 0)
+    visibility = remote_visibility()
+    for sid, st in REMOTE.items():
+        scan = (st.get("data") or {}).get("scan") or {}
+        sname = st.get("name") or server_label(sid)
+        online = st.get("status") == "online"
+        visible, _groups, hidden, _hidden_groups = \
+            _visibility_parts(visibility.get(sid))
+        added = _remote_added((st.get("data") or {}).get("devices"), visible, hidden)
+        ts = max(ts, float(scan.get("ts") or 0))
+        for it in scan.get("items") or []:
+            if isinstance(it, dict):
+                items.append(_tag_remote_scan(sid, sname, it, added, online))
+        for rec in scan.get("seen") or []:
+            if isinstance(rec, dict):
+                seen.append(_tag_remote_scan(sid, sname, rec, added, online))
+    items.sort(key=lambda x: -(x.get("rssi") or -999))
+    seen.sort(key=lambda x: -float(x.get("last_seen") or 0))
+    return {"ts": ts, "items": items, "seen": seen}
 
 
 # -------------------------------------------------------------------- ble ---
@@ -1623,7 +2596,9 @@ def load_known_devices():
             addr = str(rec.get("address") or "").strip()
             name = str(rec.get("name") or "").strip()
             if addr and name:
-                SAVED_DEVICES[addr] = {"name": name, "manual": bool(rec.get("manual"))}
+                SAVED_DEVICES[addr] = {"name": name,
+                                       "manual": bool(rec.get("manual")),
+                                       "shared": bool(rec.get("shared"))}
 
 
 def save_known_devices(force: bool = False):
@@ -1633,11 +2608,13 @@ def save_known_devices(force: bool = False):
         return
     _known_save = now
     with LOCK:
-        payload = [{"address": addr, "name": e.get("name"), "manual": bool(e.get("manual"))}
+        payload = [{"address": addr, "name": e.get("name"), "manual": bool(e.get("manual")),
+                    "shared": bool(e.get("shared"))}
                    for addr, e in DEVICES.items()
-                   if e.get("name") and (e.get("manual") or e.get("updated"))]
+                   if e.get("name") and (e.get("manual") or e.get("updated") or e.get("shared"))]
         SAVED_DEVICES.clear()
-        SAVED_DEVICES.update({rec["address"]: {"name": rec["name"], "manual": rec["manual"]}
+        SAVED_DEVICES.update({rec["address"]: {"name": rec["name"], "manual": rec["manual"],
+                                               "shared": rec["shared"]}
                               for rec in payload})
     try:
         DEVICES_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=1),
@@ -1654,31 +2631,55 @@ async def scan_all() -> list:
         return await _scan_once()
 
 
+def _bt_failure(exc) -> tuple[str, str]:
+    """Map a BLE exception to a short reason code and a readable message."""
+    reason, message = "error", str(exc)
+    if BleakBluetoothNotAvailableError is not None and isinstance(exc, BleakBluetoothNotAvailableError):
+        r = getattr(exc, "reason", None)
+        if BleakBluetoothNotAvailableReason is not None:
+            if r == BleakBluetoothNotAvailableReason.POWERED_OFF:
+                reason = "off"
+            elif r == BleakBluetoothNotAvailableReason.NO_BLUETOOTH:
+                reason = "no_adapter"
+            elif r in (BleakBluetoothNotAvailableReason.DENIED_BY_SYSTEM,
+                       BleakBluetoothNotAvailableReason.DENIED_BY_USER):
+                reason = "denied"
+            else:
+                reason = "unavailable"
+        message = getattr(r, "name", str(r or exc))
+    else:
+        low = message.lower()
+        if "powered off" in low or "radio is not powered" in low:
+            reason = "off"
+        elif "no bluetooth" in low or "no adapter" in low:
+            reason = "no_adapter"
+    return reason, message
+
+
+async def probe_bluetooth() -> dict:
+    """Short radio probe used on first run; does not touch the scan history."""
+    async with SCAN_LOCK:
+        try:
+            await BleakScanner.discover(timeout=1.5, return_adv=False)
+        except Exception as exc:
+            reason, message = _bt_failure(exc)
+            with LOCK:
+                BT_STATUS.update(ok=False, reason=reason, message=message,
+                                 checked=time.time())
+        else:
+            with LOCK:
+                BT_STATUS.update(ok=True, reason=None, message=None,
+                                 checked=time.time())
+        with LOCK:
+            return dict(BT_STATUS)
+
+
 async def _scan_once() -> list:
     """Radio scan without locking; call it through scan_all()."""
     try:
         found = await BleakScanner.discover(timeout=8, return_adv=True)
     except Exception as exc:
-        reason, message = "error", str(exc)
-        if BleakBluetoothNotAvailableError is not None and isinstance(exc, BleakBluetoothNotAvailableError):
-            r = getattr(exc, "reason", None)
-            if BleakBluetoothNotAvailableReason is not None:
-                if r == BleakBluetoothNotAvailableReason.POWERED_OFF:
-                    reason = "off"
-                elif r == BleakBluetoothNotAvailableReason.NO_BLUETOOTH:
-                    reason = "no_adapter"
-                elif r in (BleakBluetoothNotAvailableReason.DENIED_BY_SYSTEM,
-                           BleakBluetoothNotAvailableReason.DENIED_BY_USER):
-                    reason = "denied"
-                else:
-                    reason = "unavailable"
-            message = getattr(r, "name", str(r or exc))
-        else:
-            low = message.lower()
-            if "powered off" in low or "radio is not powered" in low:
-                reason = "off"
-            elif "no bluetooth" in low or "no adapter" in low:
-                reason = "no_adapter"
+        reason, message = _bt_failure(exc)
         with LOCK:
             BT_STATUS.update(ok=False, reason=reason, message=message, checked=time.time())
         raise
@@ -1779,15 +2780,28 @@ def looks_not_found(exc: BaseException) -> bool:
 
 
 def restored_records() -> dict:
-    """Batteries monitored/seen before, with their last frame when available."""
+    """Previously monitored batteries with their last frame.
+
+    Explicitly saved devices win; batteries that already have a CSV log are also
+    restored (their address comes from the scan history), so an upgrade does not
+    lose an existing installation. Merely seen devices without history are not
+    enrolled.
+    """
     with LOCK:
         out = {}
         for addr, rec in SAVED_DEVICES.items():
             name = pretty(rec.get("name"))
             if name and name not in IGNORED:
-                out[addr] = {"name": name, "data": {}, "updated": None}
+                out[addr] = {"name": name, "data": {}, "updated": None,
+                             "manual": bool(rec.get("manual")),
+                             "shared": bool(rec.get("shared"))}
         for addr, rec in LAST_VALUES.items():
-            out[addr] = dict(rec)
+            if pretty(rec.get("name")) in IGNORED:
+                continue
+            item = dict(rec)
+            item["shared"] = bool(item.get("shared")
+                                  or (SAVED_DEVICES.get(addr) or {}).get("shared"))
+            out[addr] = item
         seen = [dict(rec) for rec in SEEN.values()]
     for rec in seen:
         addr = rec.get("address")
@@ -1795,13 +2809,13 @@ def restored_records() -> dict:
             continue
         raw_name = (rec.get("name") or "").strip()
         name = pretty(raw_name)
-        if not is_battery_name(raw_name) or name in IGNORED:
+        if not is_battery_name(raw_name) or name in IGNORED or raw_name in IGNORED:
             continue
         logger = CsvLog(DATA_DIR / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}.csv")
         found = csv_last_record(logger)
         if found:
             data, ts = found
-            out[addr] = {"name": name, "data": data, "updated": ts}
+            out[addr] = {"name": name, "data": data, "updated": ts, "shared": False}
     return {addr: rec for addr, rec in out.items()
             if rec.get("name") and pretty(rec["name"]) not in IGNORED}
 
@@ -1837,6 +2851,10 @@ async def worker(addr: str, name: str):
     retries = 0
     attempt = 0
     while True:
+        with LOCK:
+            entry = DEVICES.get(addr)
+            if entry and entry.get("name"):
+                label = entry["name"]
         attempt += 1
         dev = None
         via = "scan"
@@ -1854,7 +2872,7 @@ async def worker(addr: str, name: str):
                           + (f", {rssi} dBm)" if rssi is not None else ")"))
             else:
                 log_event(f"{label}: no advertisement, searching by name")
-                found = await discover([name])
+                found = await discover([label])
                 if found:
                     if found[0]["address"] != addr:
                         old, addr = addr, found[0]["address"]
@@ -1907,7 +2925,7 @@ async def worker(addr: str, name: str):
                             if ts - e.get("last_log", 0) >= LOG_INTERVAL:
                                 e["last_log"] = ts
                                 dev_log = (e["logger"], data, ts)
-                            group_logs = refresh_groups(ts)
+                            group_logs = refresh_groups(ts, device_lookup(remote_visibility()))
                         save_last_values()
                         if first_frame:
                             save_known_devices(force=True)
@@ -1977,6 +2995,7 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
 
     `last` is a saved snapshot {"data", "updated"} (or None); without one the
     newest CSV row is used, so the dashboard has values before the first frame.
+    Adding a battery never publishes it: only an explicit edit may set `shared`.
     """
     name = pretty(name)
     if name in IGNORED:
@@ -1999,7 +3018,8 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
         "id": address, "name": name, "connected": False, "error": "starting",
         "error_detail": None, "updated": seed_updated, "polls": 0,
         "data": dict(seed_data), "restored": bool(seed_data),
-        "manual": bool(manual), "protocol_ok": bool(info),
+        "manual": bool(manual or (isinstance(last, dict) and last.get("manual"))), "protocol_ok": bool(info),
+        "shared": bool(isinstance(last, dict) and last.get("shared")),
         "bms_version": (info or {}).get("version"),
         "bms_hardware": (info or {}).get("hardware"),
         "attempts": 0, "last_attempt": None,
@@ -2021,35 +3041,6 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
             DEVICES[address]["task"] = task
         else:
             task.cancel()
-    return True
-
-
-async def remove_device(address: str) -> bool:
-    """Stop monitoring a battery and drop it from every group."""
-    with LOCK:
-        e = DEVICES.pop(address, None)
-        if not e:
-            return False
-        name = e.get("name")
-        changed = False
-        for g in GROUPS:
-            if name in g["members"]:
-                g["members"] = [m for m in g["members"] if m != name]
-                changed = True
-        payload = groups_payload() if changed else None
-        for g in GROUPS:
-            g["data"] = aggregate(g)
-        IGNORED.add(name)
-        LAST_VALUES.pop(address, None)
-    save_ignored()
-    save_last_values(force=True)
-    save_known_devices(force=True)
-    if payload is not None:
-        save_groups_file(payload)
-    task = e.get("task")
-    if task:
-        task.cancel()
-    print(f"[i] removed from monitoring: {name} ({address})")
     return True
 
 
@@ -2084,78 +3075,300 @@ def serve_static(path: str):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def _is_local(self) -> bool:
+        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _authorized(self) -> bool:
+        token = str((get_config().get("server") or {}).get("token") or "")
+        if not token or self._is_local():
+            return True
+        auth = self.headers.get("Authorization") or ""
+        supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if not supplied:
+            supplied = str(self.headers.get("X-Api-Key") or "").strip()
+        return bool(supplied) and hmac.compare_digest(supplied, token)
+
     def _send(self, body: bytes, ctype="application/json", code=200):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            # the chart aborts stale requests on purpose; do not spam the log
+            pass
 
     def do_GET(self):
         url = urlparse(self.path)
         q = parse_qs(url.query)
+        if url.path.startswith("/api/") and not self._authorized():
+            self._send(json.dumps({"ok": False, "error": "unauthorized"}).encode(),
+                       code=401)
+            return
 
         if url.path == "/api/config":
-            self._send(json.dumps(get_config()).encode())
+            self._send(json.dumps(public_config()).encode())
             return
 
         if url.path == "/api/data":
+            shared_only = (q.get("scope") or [""])[0] == "shared"
             with LOCK:
-                devs = [{
-                    "id": addr, "kind": "device",
-                    "name": e.get("name") or addr,
-                    "connected": bool(e.get("connected")),
-                    "error": e.get("error"),
-                    "error_detail": e.get("error_detail"),
-                    "updated": e.get("updated"),
-                    "polls": e.get("polls", 0),
-                    "attempts": e.get("attempts", 0),
-                    "last_attempt": e.get("last_attempt"),
-                    "connected_since": e.get("connected_since"),
-                    "restored": bool(e.get("restored")),
-                    "protocol_ok": e.get("protocol_ok"),
-                    "bms_version": e.get("bms_version"),
-                    "bms_hardware": e.get("bms_hardware"),
-                    "data": e.get("data", {}),
-                } for addr, e in DEVICES.items()]
-                grps = [{
-                    "id": g["id"], "kind": "group", "name": g["name"],
-                    "members": g["members"],
-                    "connected": bool((g.get("data") or {}).get("online")),
-                    "error": None,
-                    "updated": (g.get("data") or {}).get("updated") or time.time(),
-                    "polls": 0,
-                    "data": g.get("data") or {},
-                } for g in GROUPS]
+                visibility = remote_visibility()
+                full_lookup = device_lookup(visibility)
                 scan_items = []
-                for it in SCAN["items"]:
+                for it in scan_air_items():
                     e = DEVICES.get(it["address"])
                     scan_items.append({**it, "known": bool(e),
                                        "ignored": pretty(it["name"]) in IGNORED,
                                        "connected": bool(e and e.get("connected")),
                                        "label": (e.get("name") if e else None)})
-                air = {it["address"] for it in SCAN["items"]}
-                seen = []
-                for rec in sorted(SEEN.values(), key=lambda r: -r.get("last_seen", 0)):
-                    e = DEVICES.get(rec["address"])
-                    seen.append({**rec, "known": bool(e),
-                                 "ignored": pretty(rec.get("name")) in IGNORED,
-                                 "connected": bool(e and e.get("connected")),
-                                 "in_air": rec["address"] in air,
-                                 "label": (e.get("name") if e else None)})
-                scan_payload = {"ts": SCAN["ts"], "items": scan_items, "seen": seen}
+                seen = scan_seen_rows()
+                scan_payload = merged_scan(scan_items, seen)
                 bt_payload = dict(BT_STATUS)
+                allow_remote_scan = bool(
+                    (get_config().get("server") or {}).get("allowRemoteScan"))
+                if shared_only:
+                    shared_devices, shared_groups = shared_access()
+                    devs = [d for d in public_devices(visibility, include_hidden=True)
+                            if d.get("server") == "local" and d.get("id") in shared_devices]
+                    by_id = {i: e for i, e in full_lookup[0].items()
+                             if i in shared_devices and e.get("server") == "local"}
+                    by_name = {n: e for n, e in full_lookup[1].items()
+                               if e.get("server") == "local" and e.get("id") in shared_devices}
+                    grps = []
+                    for g in GROUPS:
+                        if g["id"] not in shared_groups:
+                            continue
+                        member_ids = []
+                        for m in g["members"]:
+                            if m in shared_devices:
+                                member_ids.append(m)
+                            elif m in by_name:
+                                member_ids.append(by_name[m].get("id"))
+                        data = aggregate({"members": member_ids, "mode": g["mode"]},
+                                         (by_id, by_name))
+                        grps.append({
+                            "id": g["id"], "kind": "group", "name": g["name"],
+                            "members": member_ids, "shared": True,
+                            "connected": bool(data.get("online")),
+                            "error": None,
+                            "updated": data.get("updated") or time.time(),
+                            "polls": 0, "data": data,
+                        })
+                    scan_payload["items"] = [x for x in scan_payload["items"]
+                                             if x.get("server") == "local"
+                                             and x.get("address") in shared_devices]
+                    scan_payload["seen"] = [x for x in scan_payload["seen"]
+                                            if x.get("server") == "local"
+                                            and x.get("address") in shared_devices]
+                    scan_payload["seen_total"] = len(scan_payload["seen"])
+                    scan_payload["seen"] = scan_payload["seen"][:SEEN_PREVIEW]
+                    scan_payload["ts"] = SCAN.get("ts") or 0
+                    servers = []
+                else:
+                    devs = public_devices(visibility)
+                    scan_payload["seen_total"] = len(scan_payload["seen"])
+                    scan_payload["seen"] = scan_payload["seen"][:SEEN_PREVIEW]
+                    for g in GROUPS:
+                        g["data"] = aggregate(g, full_lookup)
+                    grps = [{
+                        "id": g["id"], "kind": "group", "name": g["name"],
+                        "members": g["members"], "shared": bool(g.get("shared")),
+                        "hidden": bool(g.get("hidden")),
+                        "connected": bool((g.get("data") or {}).get("online")),
+                        "error": None,
+                        "updated": (g.get("data") or {}).get("updated") or time.time(),
+                        "polls": 0,
+                        "data": g.get("data") or {},
+                    } for g in GROUPS] + remote_groups(visibility)
+                    servers = servers_payload()
                 starting = not DISCOVERY_DONE
-            devs.sort(key=lambda d: d["name"])
             self._send(json.dumps({"ts": time.time(), "devices": devs,
                                    "groups": grps, "scan": scan_payload,
+                                   "servers": servers,
                                    "bluetooth": bt_payload, "starting": starting,
+                                   "allow_remote_scan": allow_remote_scan,
                                    "uptime": round(time.time() - START_TS, 1)}).encode())
             return
 
         if url.path == "/api/meta":
             self._send(json.dumps(ui_meta()).encode())
+            return
+
+        if url.path == "/api/servers":
+            cfg_srv = get_config().get("servers") or {}
+            self._send(json.dumps({"ok": True,
+                                   "pollIntervalSec": cfg_srv.get("pollIntervalSec", 2.0),
+                                   "servers": servers_payload(include_secret=self._is_local())}).encode())
+            return
+
+        if url.path == "/api/servers/catalog":
+            sid = (q.get("server") or [""])[0]
+            srv = server_by_id(sid)
+            if not srv or sid == "local":
+                self._send(json.dumps({"ok": False, "error": "unknown server"}).encode(),
+                           code=404)
+                return
+            st = REMOTE.get(sid) or {}
+            if not st:
+                refresh_remote_now(sid)
+                st = REMOTE.get(sid) or {}
+            payload = st.get("data") or {}
+            if not payload:
+                self._send(json.dumps({"ok": False,
+                                       "error": st.get("error")
+                                                or "server has not responded yet"}).encode(),
+                           code=502)
+                return
+            devices = []
+            for d in payload.get("devices") or []:
+                if not isinstance(d, dict):
+                    continue
+                addr = str(d.get("id") or d.get("address") or "")
+                if addr:
+                    shared = d.get("shared") is not False
+                    shared_direct = d.get("shared_direct")
+                    if not isinstance(shared_direct, bool):
+                        # older remotes only report the effective flag
+                        shared_direct = shared
+                    devices.append({"id": addr, "name": d.get("name") or addr,
+                                    "connected": bool(d.get("connected")),
+                                    "shared": shared,
+                                    "shared_direct": shared_direct,
+                                    "shared_via": (d.get("shared_via")
+                                                   if isinstance(d.get("shared_via"), list)
+                                                   else [])})
+            groups = []
+            for g in payload.get("groups") or []:
+                if not isinstance(g, dict) or not g.get("id"):
+                    continue
+                data = g.get("data") or {}
+                groups.append({"id": str(g.get("id")), "name": g.get("name") or "",
+                               "members": int(data.get("members_total")
+                                              or len(g.get("members") or [])),
+                               "online": int(data.get("online") or 0)})
+            devices.sort(key=lambda x: (x["name"] or "").lower())
+            groups.sort(key=lambda x: (x["name"] or "").lower())
+            self._send(json.dumps({"ok": True, "server": srv,
+                                   "devices": devices, "groups": groups,
+                                   "visibleDevices": srv.get("visibleDevices"),
+                                   "visibleGroups": srv.get("visibleGroups")}).encode())
+            return
+
+        if url.path == "/api/scan/history":
+            try:
+                sid = (q.get("server") or ["local"])[0] or "local"
+                try:
+                    offset = max(0, int((q.get("offset") or ["0"])[0]))
+                except ValueError:
+                    offset = 0
+                try:
+                    limit = int((q.get("limit") or ["50"])[0])
+                except ValueError:
+                    limit = 50
+                limit = max(1, min(5000, limit))
+                sort = (q.get("sort") or ["last"])[0]
+                if sort not in ("name", "addr", "last", "count", "rssi"):
+                    sort = "last"
+                desc = (q.get("dir") or ["desc"])[0].lower() != "asc"
+                only = (q.get("only") or ["0"])[0].lower() in ("1", "true", "yes")
+                if not self._is_local() and sid != "local":
+                    self._send(json.dumps({"ok": False,
+                                           "error": "local only"}).encode(),
+                               code=403)
+                    return
+
+                def tag(rows, rsid, sname):
+                    out = []
+                    for r in rows:
+                        if not isinstance(r, dict):
+                            continue
+                        row = dict(r)
+                        addr = str(row.get("address") or "")
+                        row["uid"] = addr if rsid == "local" else f"{rsid}/{addr}"
+                        row["server"] = rsid
+                        row["server_name"] = sname
+                        out.append(row)
+                    return out
+
+                if sid == "local":
+                    with LOCK:
+                        sname = server_label("local")
+                        rows = scan_seen_rows()
+                        if not self._is_local():
+                            shared_devices, _shared_groups = shared_access()
+                            rows = [r for r in rows
+                                    if str(r.get("address")) in shared_devices]
+                        rows = tag(rows, "local", sname)
+                    rows = scan_history_rows(rows, sort, desc, only)
+                    total = len(rows)
+                    self._send(json.dumps({"ok": True, "total": total,
+                                           "offset": offset, "limit": limit,
+                                           "items": rows[offset:offset + limit]}).encode())
+                    return
+
+                if sid == "all":
+                    with LOCK:
+                        sname = server_label("local")
+                        rows = tag(scan_seen_rows(), "local", sname)
+                    for srv in configured_servers():
+                        if srv["id"] == "local":
+                            continue
+                        rsid = srv["id"]
+                        rname = srv.get("name") or rsid
+                        try:
+                            data = http_json(
+                                remote_base(srv)
+                                + "/api/scan/history?offset=0&limit=5000"
+                                  "&sort=last&dir=desc&only=0",
+                                timeout=5.0, token=srv.get("token"))
+                            remote_rows = data.get("items") or []
+                        except Exception:
+                            with LOCK:
+                                remote_rows = (((REMOTE.get(rsid) or {}).get("data")
+                                                or {}).get("scan") or {}).get("seen") or []
+                                remote_rows = [dict(x) for x in remote_rows
+                                               if isinstance(x, dict)]
+                        rows.extend(tag(remote_rows, rsid, rname))
+                    rows = scan_history_rows(rows, sort, desc, only)
+                    total = len(rows)
+                    self._send(json.dumps({"ok": True, "total": total,
+                                           "offset": offset, "limit": limit,
+                                           "items": rows[offset:offset + limit]}).encode())
+                    return
+
+                srv = server_by_id(sid)
+                if not srv or sid == "local":
+                    self._send(json.dumps({"ok": False,
+                                           "error": "unknown server"}).encode(),
+                               code=404)
+                    return
+                try:
+                    data = http_json(
+                        remote_base(srv) + "/api/scan/history"
+                        f"?offset={offset}&limit={limit}&sort={sort}"
+                        f"&dir={'desc' if desc else 'asc'}&only={1 if only else 0}",
+                        timeout=REMOTE_TIMEOUT, token=srv.get("token"))
+                    items = data.get("items") or []
+                    total = int(data.get("total") or 0)
+                    items = tag(items, sid, srv.get("name") or sid)
+                except Exception:
+                    with LOCK:
+                        cached = (((REMOTE.get(sid) or {}).get("data")
+                                   or {}).get("scan") or {}).get("seen") or []
+                        cached = [dict(x) for x in cached if isinstance(x, dict)]
+                    items = scan_history_rows(tag(cached, sid, srv.get("name") or sid),
+                                              sort, desc, only)
+                    total = len(items)
+                    items = items[offset:offset + limit]
+                self._send(json.dumps({"ok": True, "total": total,
+                                       "offset": offset, "limit": limit,
+                                       "items": items}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(),
+                           code=400)
             return
 
         if url.path == "/api/about":
@@ -2182,7 +3395,62 @@ class Handler(BaseHTTPRequestHandler):
                     return None
                 return value if math.isfinite(value) else None
 
-            payload = get_history(ident, window, bound("from"), bound("to"))
+            frm, to = bound("from"), bound("to")
+            shared_only = (q.get("scope") or [""])[0] == "shared"
+            sid, addr = split_device_id(ident)
+            if shared_only:
+                with LOCK:
+                    allowed_devices, allowed_groups = shared_access()
+                    is_group = any(g["id"] == addr for g in GROUPS)
+                if sid != "local" or (
+                        addr not in (allowed_groups if is_group else allowed_devices)):
+                    self._send(json.dumps({"id": ident, "points": [], "from": None,
+                                           "to": None, "step": 0,
+                                           "error": "not shared"}).encode())
+                    return
+            srv = server_by_id(sid) if sid != "local" else None
+            if srv:
+                vd, vg, hd, hg = _visibility_parts(remote_visibility().get(sid))
+                remote_payload = (REMOTE.get(sid) or {}).get("data") or {}
+                group = next((g for g in remote_payload.get("groups") or []
+                              if isinstance(g, dict) and str(g.get("id")) == addr), None)
+                if ((group is not None and (str(group.get("id")) in hg
+                                            or not _remote_group_allowed(group, vg)))
+                        or (group is None and (addr in hd
+                                               or (vd is not None and addr not in vd)))):
+                    self._send(json.dumps({"id": ident, "points": [], "from": None,
+                                           "to": None, "step": 0,
+                                           "error": "not shared"}).encode())
+                    return
+                params = {"id": addr, "window": window, "scope": "shared"}
+                if frm is not None:
+                    params["from"] = frm
+                if to is not None:
+                    params["to"] = to
+                query = urlencode(params)
+                key = (sid, addr, query)
+                now = time.monotonic()
+                cached = HISTORY_PROXY_CACHE.get(key)
+                if cached and cached[0] > now:
+                    payload = cached[1]
+                elif (REMOTE.get(sid) or {}).get("status") == "offline":
+                    payload = {"points": [], "from": None, "to": None,
+                               "step": 0, "error": "server offline"}
+                else:
+                    try:
+                        payload = http_json(remote_base(srv) + "/api/history?" + query,
+                                            timeout=5.0, token=srv.get("token"))
+                    except Exception as exc:
+                        payload = {"points": [], "from": None, "to": None,
+                                   "step": 0, "error": str(exc) or type(exc).__name__}
+                    HISTORY_PROXY_CACHE[key] = (now + HISTORY_PROXY_TTL, payload)
+                    if len(HISTORY_PROXY_CACHE) > 256:
+                        for old in list(HISTORY_PROXY_CACHE)[:128]:
+                            HISTORY_PROXY_CACHE.pop(old, None)
+                payload = dict(payload)
+                payload["server"] = sid
+            else:
+                payload = get_history(ident, window, frm, to)
             self._send(json.dumps({"id": ident, **payload}).encode())
             return
 
@@ -2199,6 +3467,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
+        if url.path.startswith("/api/") and not self._authorized():
+            self._send(json.dumps({"ok": False, "error": "unauthorized"}).encode(),
+                       code=401)
+            return
 
         if url.path == "/api/view":
             try:
@@ -2219,29 +3491,488 @@ class Handler(BaseHTTPRequestHandler):
                 with CONFIG_LOCK:
                     cfg = _clean_config(_merge_cfg(get_config(), body))
                     save_config(cfg)
-                self._send(json.dumps({"ok": True, "config": cfg, "verified": True}).encode())
+                self._send(json.dumps({"ok": True, "config": public_config(),
+                                       "verified": True}).encode())
             except Exception as exc:
                 self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/server/token":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False, "error": "local only"}).encode(),
+                           code=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                token = (secrets.token_urlsafe(24) if body.get("generate")
+                         else str(body.get("token") or "").strip()[:256])
+                with CONFIG_LOCK:
+                    cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+                    cfg["server"]["token"] = token
+                    cfg = _clean_config(cfg)
+                    save_config(cfg)
+                self._send(json.dumps({"ok": True, "token": token}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/servers/token":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False, "error": "local only"}).encode(),
+                           code=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                sid = str(body.get("server") or "")
+                srv = server_by_id(sid)
+                if not srv or sid == "local":
+                    self._send(json.dumps({"ok": False, "error": "unknown server"}).encode(),
+                               code=404)
+                    return
+                token = str(body.get("token") or "").strip()[:256]
+                with CONFIG_LOCK:
+                    cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+                    for item in cfg["servers"]["items"]:
+                        if item.get("id") == sid:
+                            item["token"] = token
+                            break
+                    cfg = _clean_config(cfg)
+                    save_config(cfg)
+                wake_remote_poller()
+                refresh_remote_now(sid)
+                updated = next((s for s in servers_payload(include_secret=True)
+                                if s.get("id") == sid), None)
+                self._send(json.dumps({"ok": True, "server": updated}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/servers/hide":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                sid = str(body.get("server") or "")
+                kind = str(body.get("kind") or "")
+                ident = str(body.get("id") or "").strip()
+                hidden = body.get("hidden") is not False
+                if kind not in ("device", "group") or not ident:
+                    raise ValueError("kind and id are required")
+                if sid == "local" or not server_by_id(sid):
+                    self._send(json.dumps({"ok": False, "error": "unknown server"}).encode(),
+                               code=404)
+                    return
+                key = "hiddenDevices" if kind == "device" else "hiddenGroups"
+                with CONFIG_LOCK:
+                    cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+                    item = next((s for s in cfg["servers"]["items"]
+                                 if s.get("id") == sid), None)
+                    if not item:
+                        self._send(json.dumps({"ok": False,
+                                               "error": "unknown server"}).encode(),
+                                   code=404)
+                        return
+                    values = set(_clean_id_list(item.get(key)) or [])
+                    if hidden:
+                        values.add(ident)
+                    else:
+                        values.discard(ident)
+                    item[key] = sorted(values)
+                    cfg = _clean_config(cfg)
+                    save_config(cfg)
+                self._send(json.dumps({"ok": True}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/servers/show":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                sid = str(body.get("server") or "")
+                kind = str(body.get("kind") or "device")
+                ident = str(body.get("id") or "").strip()
+                if kind not in ("device", "group") or not ident:
+                    raise ValueError("kind and id are required")
+                if sid == "local" or not server_by_id(sid):
+                    self._send(json.dumps({"ok": False, "error": "unknown server"}).encode(),
+                               code=404)
+                    return
+                hide_key = "hiddenDevices" if kind == "device" else "hiddenGroups"
+                vis_key = "visibleDevices" if kind == "device" else "visibleGroups"
+                with CONFIG_LOCK:
+                    cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+                    item = next((s for s in cfg["servers"]["items"]
+                                 if s.get("id") == sid), None)
+                    if not item:
+                        self._send(json.dumps({"ok": False,
+                                               "error": "unknown server"}).encode(),
+                                   code=404)
+                        return
+                    hidden = set(_clean_id_list(item.get(hide_key)) or [])
+                    hidden.discard(ident)
+                    item[hide_key] = sorted(hidden)
+                    visible = item.get(vis_key)
+                    if isinstance(visible, list):
+                        item[vis_key] = sorted(set(visible) | {ident})
+                    cfg = _clean_config(cfg)
+                    save_config(cfg)
+                self._send(json.dumps({"ok": True}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/servers/add":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                raw_url = str(body.get("url") or "")
+                name = str(body.get("name") or "").strip()[:60]
+                token = str(body.get("token") or "").strip()[:256]
+                base = configured_servers()
+                cleaned, dropped = _clean_servers_report(
+                    base + [{"name": name, "url": raw_url, "token": token,
+                             "enabled": True, "visibleDevices": [],
+                             "visibleGroups": []}])
+                if dropped:
+                    item = dropped[0]
+                    reason = item.get("reason") or "invalid_url"
+                    code = 409 if reason == "duplicate" else 400
+                    self._send(json.dumps({"ok": False, "error": reason,
+                                           "url": item.get("url") or "",
+                                           "dropped": dropped}).encode(), code=code)
+                    return
+                known = {s["id"] for s in base}
+                new = next((s for s in cleaned if s["id"] not in known), None)
+                if not new:
+                    self._send(json.dumps({"ok": False, "error": "invalid_url",
+                                           "url": raw_url}).encode(), code=400)
+                    return
+                res, problem, error = _probe_checked(new)
+                if problem == "incompatible":
+                    self._send(json.dumps({"ok": False, "error": "incompatible",
+                                           "url": new["url"],
+                                           "detail": error}).encode(), code=422)
+                    return
+                cleaned, _ = _save_servers(cleaned)
+                _store_remote(new["id"], new, res=res, problem=problem, error=error)
+                item = next((s for s in servers_payload(include_secret=self._is_local())
+                             if s["id"] == new["id"]), None)
+                self._send(json.dumps({"ok": True, "server": item,
+                                       "warning": problem}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(),
+                           code=400)
+            return
+
+        if url.path == "/api/servers":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                items = body.get("servers")
+                if not isinstance(items, list):
+                    raise ValueError("servers must be a list")
+                cleaned, dropped = _clean_servers_report(items)
+                old_urls = {remote_base(s).lower()
+                            for s in configured_servers() if s["id"] != "local"}
+                fresh = [s for s in cleaned
+                         if s["id"] != "local" and remote_base(s).lower() not in old_urls]
+                fresh_ids = {s["id"] for s in fresh}
+                for srv in cleaned:
+                    if srv["id"] in fresh_ids:
+                        if srv.get("visibleDevices") is None:
+                            srv["visibleDevices"] = []
+                        if srv.get("visibleGroups") is None:
+                            srv["visibleGroups"] = []
+
+                def probe(srv):
+                    res, problem, error = _probe_checked(srv)
+                    return {"srv": srv, "res": res, "problem": problem, "error": error}
+
+                probes = []
+                if fresh:
+                    with ThreadPoolExecutor(max_workers=min(8, len(fresh))) as pool:
+                        probes = list(pool.map(probe, fresh))
+                incompatible = [p for p in probes if p["problem"] == "incompatible"]
+                if incompatible:
+                    first = incompatible[0]
+                    self._send(json.dumps({
+                        "ok": False,
+                        "error": f"{first['error'] or 'incompatible'}: {remote_base(first['srv'])}",
+                        "checks": [{"url": remote_base(p["srv"]),
+                                    "reachable": p["problem"] != "unreachable",
+                                    "compatible": p["problem"] != "incompatible",
+                                    "error": p["error"]} for p in probes]}).encode(),
+                               code=400)
+                    return
+                cleaned, _ = _save_servers(cleaned, poll=body.get("pollIntervalSec"))
+                for p in probes:
+                    _store_remote(p["srv"]["id"], p["srv"], res=p["res"],
+                                  problem=p["problem"], error=p["error"])
+                checks = [{"url": remote_base(p["srv"]),
+                           "reachable": p["problem"] != "unreachable",
+                           "compatible": p["problem"] != "incompatible",
+                           "error": p["error"]} for p in probes]
+                warnings = [c["url"] for c in checks if c["error"] and not c["reachable"]]
+                auth_failed = [c["url"] for c in checks
+                               if c.get("error") == "unauthorized"]
+                self._send(json.dumps({"ok": True, "verified": True,
+                                       "servers": servers_payload(include_secret=self._is_local()),
+                                       "dropped": dropped,
+                                       "checks": checks, "warnings": warnings,
+                                       "auth": auth_failed}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/servers/visibility":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                sid = str(body.get("server") or "")
+                srv = server_by_id(sid)
+                if not srv or sid == "local":
+                    self._send(json.dumps({"ok": False, "error": "unknown server"}).encode(),
+                               code=404)
+                    return
+                vd = (_clean_id_list(body.get("visibleDevices"))
+                      if "visibleDevices" in body else srv.get("visibleDevices"))
+                vg = (_clean_id_list(body.get("visibleGroups"))
+                      if "visibleGroups" in body else srv.get("visibleGroups"))
+                with CONFIG_LOCK:
+                    cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+                    for item in cfg["servers"]["items"]:
+                        if item.get("id") == sid:
+                            item["visibleDevices"] = vd
+                            item["visibleGroups"] = vg
+                            if "visibleDevices" in body:
+                                item["hiddenDevices"] = []
+                            if "visibleGroups" in body:
+                                item["hiddenGroups"] = []
+                            break
+                    cfg = _clean_config(cfg)
+                    save_config(cfg)
+                updated = next((s for s in cfg["servers"]["items"]
+                                if s.get("id") == sid), None)
+                self._send(json.dumps({"ok": True, "server": updated}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/bluetooth/check":
+            if MAIN_LOOP is None:
+                self._send(json.dumps({"ok": False, "error": "not ready"}).encode(), code=503)
+                return
+            try:
+                status = asyncio.run_coroutine_threadsafe(
+                    probe_bluetooth(), MAIN_LOOP).result(timeout=10)
+                self._send(json.dumps(status).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=502)
             return
 
         if url.path == "/api/scan":
             if MAIN_LOOP is None:
                 self._send(json.dumps({"ok": False, "error": "not ready"}).encode(), code=503)
                 return
+            if not self._is_local() and not bool(
+                    (get_config().get("server") or {}).get("allowRemoteScan")):
+                self._send(json.dumps({"ok": False,
+                                       "error": "remote scanning is disabled",
+                                       "reason": "no_permission"}).encode(),
+                           code=403)
+                return
             try:
-                items = asyncio.run_coroutine_threadsafe(
-                    scan_all(), MAIN_LOOP).result(timeout=25)
-                self._send(json.dumps({"ok": True, "count": len(items),
-                                       "ts": SCAN["ts"]}).encode())
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                target = str(body.get("server") or "local")
+                scan_all_targets = target == "all"
+                if scan_all_targets:
+                    candidates = configured_servers()
+                elif target == "local":
+                    candidates = [s for s in configured_servers() if s["id"] == "local"]
+                else:
+                    srv = server_by_id(target)
+                    if not srv:
+                        self._send(json.dumps({"ok": False,
+                                               "error": "unknown server"}).encode(),
+                                   code=404)
+                        return
+                    refresh_remote_now(target)
+                    candidates = [srv]
+                targets, denied = [], []
+                for srv in candidates:
+                    sid = srv["id"]
+                    if sid == "local":
+                        targets.append(srv)
+                        continue
+                    st = REMOTE.get(sid) or {}
+                    payload = st.get("data") or {}
+                    bt = payload.get("bluetooth") or {}
+                    if st.get("status") not in (None, "online"):
+                        denied.append((sid, "offline"))
+                    elif not payload.get("allow_remote_scan"):
+                        denied.append((sid, "no_permission"))
+                    elif bt.get("ok") is False:
+                        denied.append((sid, "no_bluetooth"))
+                    else:
+                        targets.append(srv)
+                if denied and not scan_all_targets:
+                    sid, reason = denied[0]
+                    self._send(json.dumps({"ok": False, "error": reason,
+                                           "reason": reason,
+                                           "server": sid}).encode(), code=403)
+                    return
+                if not targets:
+                    reason = denied[0][1] if denied else "no servers"
+                    self._send(json.dumps({"ok": False, "error": reason,
+                                           "reason": reason}).encode(), code=502)
+                    return
+                jobs, results, errors, count = [], {}, [], 0
+
+                def local_scan():
+                    return asyncio.run_coroutine_threadsafe(
+                        scan_all(), MAIN_LOOP).result(timeout=25)
+
+                with ThreadPoolExecutor(max_workers=max(1, len(targets))) as pool:
+                    for srv in targets:
+                        if srv["id"] == "local":
+                            jobs.append(("local", pool.submit(local_scan)))
+                        else:
+                            jobs.append((srv["id"], pool.submit(
+                                http_json, remote_base(srv) + "/api/scan", {}, 25.0,
+                                token=srv.get("token"))))
+                    for sid, future in jobs:
+                        try:
+                            res = future.result()
+                            if sid == "local":
+                                with LOCK:
+                                    air = scan_air_items()
+                                    items = [{**it,
+                                              "known": str(it.get("address")) in DEVICES,
+                                              "label": (DEVICES.get(str(it.get("address"))) or {}).get("name")}
+                                             for it in air]
+                                results[sid] = {"ok": True, "count": len(air),
+                                                "items": items}
+                                count += len(air)
+                            elif res.get("ok"):
+                                items = res.get("items")
+                                if not isinstance(items, list):
+                                    local_res = (res.get("servers") or {}).get("local") or {}
+                                    items = local_res.get("items")
+                                items = items if isinstance(items, list) else []
+                                # The remote marks devices added on *its* side; for
+                                # the hub "added" means a battery it actually shows.
+                                with LOCK:
+                                    visible, _g, hidden, _hg = _visibility_parts(
+                                        remote_visibility().get(sid))
+                                    added = _remote_added(
+                                        ((REMOTE.get(sid) or {}).get("data") or {})
+                                        .get("devices"), visible, hidden)
+                                for it in items:
+                                    if isinstance(it, dict):
+                                        it["known"] = str(it.get("address") or "") in added
+                                results[sid] = {"ok": True,
+                                                "count": int(res.get("count") or 0),
+                                                "items": items}
+                                count += results[sid]["count"]
+                            else:
+                                results[sid] = {"ok": False, "error": res.get("error")}
+                                errors.append(f"{server_label(sid)}: {res.get('error')}")
+                        except Exception as exc:
+                            reason = None
+                            if isinstance(exc, HTTPError):
+                                try:
+                                    payload = json.loads(exc.read() or b"{}")
+                                except Exception:
+                                    payload = {}
+                                reason = payload.get("reason") or payload.get("error")
+                            results[sid] = {"ok": False,
+                                            "error": reason or str(exc)}
+                            errors.append(f"{server_label(sid)}: "
+                                          f"{reason or exc}")
+                for sid, reason in denied:
+                    errors.append(f"{server_label(sid)}: {reason}")
+                for sid in results:
+                    if sid != "local" and results[sid].get("ok"):
+                        refresh_remote_now(sid)
+                ok = any(r.get("ok") for r in results.values())
+                fail_reason = ""
+                if not ok:
+                    for r in results.values():
+                        if r.get("error") in ("no_permission", "no_bluetooth", "offline"):
+                            fail_reason = r["error"]
+                            break
+                if (not ok and "local" in results
+                        and not results["local"].get("ok")
+                        and BT_STATUS.get("ok") is False):
+                    self._send(json.dumps({"ok": False, "error": "no_bluetooth",
+                                           "reason": "no_bluetooth",
+                                           "servers": results,
+                                           "errors": errors}).encode(), code=502)
+                    return
+                body = {"ok": ok, "count": count, "ts": time.time(),
+                        "servers": results, "errors": errors}
+                if fail_reason:
+                    body["reason"] = fail_reason
+                    body["error"] = fail_reason
+                self._send(json.dumps(body).encode(),
+                           code=200 if ok else 502)
             except Exception as exc:
-                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=502)
+                reason = "no_bluetooth" if BT_STATUS.get("ok") is False else None
+                body = {"ok": False, "error": str(exc)}
+                if reason:
+                    body["reason"] = reason
+                self._send(json.dumps(body).encode(), code=502)
             return
 
         if url.path == "/api/scan/clear":
-            with LOCK:
-                SEEN.clear()
-            save_seen(force=True)
-            self._send(json.dumps({"ok": True}).encode())
+            if not self._is_local() and not bool(
+                    (get_config().get("server") or {}).get("allowRemoteScan")):
+                self._send(json.dumps({"ok": False,
+                                       "error": "remote scanning is disabled",
+                                       "reason": "no_permission"}).encode(),
+                           code=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except Exception:
+                body = {}
+            target = str(body.get("server") or "all")
+            servers = configured_servers()
+            if target == "all":
+                with LOCK:
+                    SEEN.clear()
+                save_seen(force=True)
+                for srv in servers:
+                    if srv["id"] == "local":
+                        continue
+                    try:
+                        http_json(remote_base(srv) + "/api/scan/clear", {}, 8.0,
+                                  token=srv.get("token"))
+                    except Exception:
+                        pass
+                self._send(json.dumps({"ok": True}).encode())
+                return
+            if target == "local":
+                with LOCK:
+                    SEEN.clear()
+                save_seen(force=True)
+                self._send(json.dumps({"ok": True}).encode())
+                return
+            srv = server_by_id(target)
+            if not srv:
+                self._send(json.dumps({"ok": False, "error": "unknown server"}).encode(),
+                           code=404)
+                return
+            try:
+                res = http_json(remote_base(srv) + "/api/scan/clear", {}, 8.0,
+                                token=srv.get("token"))
+                self._send(json.dumps(res).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=502)
             return
 
         if url.path == "/api/devices":
@@ -2249,6 +3980,16 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length) or b"{}")
                 addr = str(body.get("address") or "")
+                server = str(body.get("server") or "")
+                if not server:
+                    server, _addr = split_device_id(addr)
+                if server != "local":
+                    self._send(json.dumps({"ok": False,
+                                           "error": "remote batteries are added on the remote server"}).encode(),
+                               code=400)
+                    return
+                # Adding a battery must never publish it. Older hubs used to send
+                # `shared` here; sharing now changes only through the edit dialog.
                 target = scan_target(addr)
                 if not target:
                     self._send(json.dumps({"ok": False, "error": "unknown device"}).encode(), code=404)
@@ -2304,11 +4045,202 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length) or b"{}")
                 addr = str(body.get("address") or "")
-                if MAIN_LOOP is None:
-                    self._send(json.dumps({"ok": False, "error": "not ready"}).encode(), code=503)
+                server = str(body.get("server") or "")
+                if not server:
+                    server, _addr = split_device_id(addr)
+                if server != "local":
+                    self._send(json.dumps({"ok": False,
+                                           "error": "remote devices are hidden locally"}).encode(),
+                               code=400)
                     return
-                ok = asyncio.run_coroutine_threadsafe(
-                    remove_device(addr), MAIN_LOOP).result(timeout=8)
+                with LOCK:
+                    exists = addr in DEVICES
+                if not exists:
+                    self._send(json.dumps({"ok": False,
+                                           "error": "unknown device"}).encode(),
+                               code=404)
+                    return
+                # never drop the device or its history: deletion only hides it
+                set_device_hidden(addr, True)
+                self._send(json.dumps({"ok": True, "hidden": True}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/devices/update":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                addr = str(body.get("address") or "")
+                name = str(body.get("name") or "").strip()[:60]
+                hidden = body.get("hidden") if "hidden" in body else None
+                if not addr:
+                    raise ValueError("address is required")
+                with LOCK:
+                    entry = DEVICES.get(addr)
+                    if not entry:
+                        self._send(json.dumps({"ok": False,
+                                               "error": "unknown device"}).encode(),
+                                   code=404)
+                        return
+                    if name:
+                        entry["name"] = name
+                    if "shared" in body:
+                        entry["shared"] = bool(body.get("shared"))
+                    saved_name = entry.get("name") or addr
+                    saved_shared = bool(entry.get("shared"))
+                if name:
+                    with LOCK:
+                        rec = LAST_VALUES.get(addr)
+                        if isinstance(rec, dict):
+                            rec["name"] = saved_name
+                save_known_devices(force=True)
+                if hidden is not None:
+                    set_device_hidden(addr, bool(hidden))
+                self._send(json.dumps({"ok": True, "address": addr,
+                                       "name": saved_name, "shared": saved_shared,
+                                       "hidden": bool(hidden)}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/devices/share":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                addr = str(body.get("address") or "")
+                shared = bool(body.get("shared"))
+                with LOCK:
+                    entry = DEVICES.get(addr)
+                    if not entry:
+                        self._send(json.dumps({"ok": False,
+                                               "error": "unknown device"}).encode(),
+                                   code=404)
+                        return
+                    entry["shared"] = shared
+                save_known_devices(force=True)
+                self._send(json.dumps({"ok": True, "address": addr,
+                                       "shared": shared}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/groups/share":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                gid = sanitize_id(body.get("id"))
+                shared = bool(body.get("shared"))
+                with LOCK:
+                    group = next((g for g in GROUPS if g["id"] == gid), None)
+                    if not group:
+                        self._send(json.dumps({"ok": False,
+                                               "error": "unknown group"}).encode(),
+                                   code=404)
+                        return
+                    group["shared"] = shared
+                    payload = groups_payload()
+                save_groups_file(payload)
+                self._send(json.dumps({"ok": True, "id": gid,
+                                       "shared": shared}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/groups/fork":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                server = str(body.get("server") or "")
+                gid = str(body.get("id") or "")
+                name = str(body.get("name") or "Group")
+                mode = str(body.get("mode") or "parallel")
+                raw_members = body.get("members")
+                members = [str(m) for m in raw_members] if isinstance(raw_members, list) else []
+                shared = bool(body.get("shared"))
+                if not server or not gid or server == "local" or not server_by_id(server):
+                    self._send(json.dumps({"ok": False, "error": "unknown server"}).encode(),
+                               code=404)
+                    return
+                namespaced = [m if m.startswith(server + "/") else f"{server}/{m}"
+                              for m in members]
+                new_id = uuid.uuid4().hex
+                with LOCK:
+                    group = make_group({"id": new_id, "name": name, "mode": mode,
+                                        "members": namespaced, "shared": shared})
+                    group["data"] = aggregate(group, device_lookup(remote_visibility()))
+                    GROUPS.append(group)
+                    payload = groups_payload()
+                save_groups_file(payload)
+                with CONFIG_LOCK:
+                    cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+                    item = next((s for s in cfg["servers"]["items"]
+                                 if s.get("id") == server), None)
+                    if item:
+                        hidden = set(item.get("hiddenGroups") or [])
+                        hidden.add(gid)
+                        item["hiddenGroups"] = sorted(hidden)
+                        cfg = _clean_config(cfg)
+                        save_config(cfg)
+                self._send(json.dumps({"ok": True, "group": {
+                    "id": new_id, "name": group["name"], "mode": group["mode"],
+                    "members": group["members"]}}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/groups/update":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                server = str(body.get("server") or "local")
+                gid = str(body.get("id") or "")
+                name = str(body.get("name") or "Group")
+                mode = str(body.get("mode") or "parallel")
+                raw_members = body.get("members")
+                members = [str(m) for m in raw_members] if isinstance(raw_members, list) else []
+                shared = bool(body.get("shared")) if "shared" in body else None
+                if not gid:
+                    raise ValueError("group id is required")
+                if server != "local":
+                    self._send(json.dumps({"ok": False,
+                                           "error": "remote groups are local copies"}).encode(),
+                               code=400)
+                    return
+                result = update_group(gid, name, mode, members, shared)
+                if not result:
+                    self._send(json.dumps({"ok": False,
+                                           "error": "unknown group"}).encode(),
+                               code=404)
+                    return
+                self._send(json.dumps({"ok": True, "group": result}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/groups/delete":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                server = str(body.get("server") or "local")
+                gid = str(body.get("id") or "")
+                if server != "local":
+                    self._send(json.dumps({"ok": False,
+                                           "error": "remote groups are local copies"}).encode(),
+                               code=400)
+                    return
+                ok = delete_group(gid)
+                self._send(json.dumps({"ok": ok}).encode(), code=200 if ok else 404)
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/groups/restore":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                gid = str(body.get("id") or "")
+                ok = restore_group(gid)
                 self._send(json.dumps({"ok": ok}).encode(), code=200 if ok else 404)
             except Exception as exc:
                 self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
@@ -2326,8 +4258,9 @@ class Handler(BaseHTTPRequestHandler):
             items = [g for g in items if isinstance(g, dict) and g.get("name")]
             saved = set_groups(items)
             with LOCK:
+                lookup = device_lookup(remote_visibility())
                 for g in GROUPS:
-                    g["data"] = aggregate(g)
+                    g["data"] = aggregate(g, lookup)
             self._send(json.dumps({"ok": True, "groups": saved}).encode())
         except (ValueError, TypeError) as exc:
             self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
@@ -2404,31 +4337,29 @@ async def run(args):
         log_event(f"restored {len(restored)} known batter{'y' if len(restored) == 1 else 'ies'} "
                   f"({with_data} with the last received data)")
 
-    try:
-        initial = await discover(args.device)
-    except Exception as exc:
-        initial = []
-        print(f"[-] initial scan failed: {type(exc).__name__}: {exc}")
-    for d in initial:
-        if await register_device(d["address"], d["name"], d["rssi"],
-                                 last=LAST_VALUES.get(d["address"])):
-            count += 1
-    if not count:
-        print("[!] no batteries yet, still scanning…")
+    if args.device and not count:
+        # Explicit CLI fragments keep the old "add these batteries" behaviour;
+        # a plain start never enrols devices that merely happen to be nearby.
+        try:
+            initial = await discover(args.device)
+        except Exception as exc:
+            initial = []
+            print(f"[-] initial scan failed: {type(exc).__name__}: {exc}")
+        for d in initial:
+            if await register_device(d["address"], d["name"], d["rssi"],
+                                     last=LAST_VALUES.get(d["address"])):
+                count += 1
+
+    migrate_group_members()
     with LOCK:
         DISCOVERY_DONE = True
+        lookup = device_lookup(remote_visibility())
         for g in GROUPS:
-            g["data"] = aggregate(g)
-
+            g["data"] = aggregate(g, lookup)
+    if not count:
+        print("[i] no batteries configured - use '+ Battery' in the dashboard")
     while True:
-        await asyncio.sleep(20)
-        try:
-            known = {(e.get("name") or "").upper() for e in DEVICES.values()}
-            for d in await discover(args.device):
-                if d["address"] not in DEVICES and (d["name"] or "").upper() not in known:
-                    await register_device(d["address"], d["name"], d["rssi"])
-        except Exception as exc:
-            print(f"[-] discovery: {type(exc).__name__}: {exc}")
+        await asyncio.sleep(3600)
 
 
 def setup_logging():
@@ -2456,23 +4387,36 @@ def setup_logging():
 
 def main():
     global POLL_INTERVAL, LOG_INTERVAL, LOAD_HOURS, SHOW_ALL
+    global BOUND_HOST, BOUND_PORT
     setup_logging()
     ensure_config()
+    ensure_server_bind_config()
     ap = argparse.ArgumentParser()
     ap.add_argument("device", nargs="*", help="name fragments, e.g. B02556 B01607 (default: all in range)")
-    ap.add_argument("--host", default="127.0.0.1",
-                    help="HTTP bind address (default 127.0.0.1; use 0.0.0.0 for LAN access)")
-    ap.add_argument("--port", type=int, default=8791)
+    ap.add_argument("--host", default=None,
+                    help="HTTP bind address (default from server.host in config: 127.0.0.1; use 0.0.0.0 for LAN)")
+    ap.add_argument("--port", type=int, default=None,
+                    help="HTTP port (default from server.port in config: 8791)")
     ap.add_argument("--interval", type=float, default=None, help="BLE poll interval, seconds (default from config)")
     ap.add_argument("--log-interval", type=float, default=None, help="CSV row interval, seconds, 0 = off (default from config)")
     ap.add_argument("--history-hours", type=float, default=None, help="CSV history to preload, hours (default from config)")
-    ap.add_argument("--all", action="store_true", help="also connect to unnamed devices that expose FFE0")
+    ap.add_argument("--all", action="store_true",
+                    help="with CLI name fragments: also add unnamed devices that expose FFE0")
     ap.add_argument("--list", action="store_true", help="scan and print batteries")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--window", action="store_true", help="open the dashboard in an embedded window")
     ap.add_argument("--no-window", action="store_true", help="never open the embedded window (server mode)")
     args = ap.parse_args()
     srv = get_config().get("server", {})
+    if args.host is None:
+        args.host = str(srv.get("host") or "127.0.0.1")
+    if args.port is None:
+        args.port = int(srv.get("port") or 8791)
+    if not args.host.strip():
+        args.host = "127.0.0.1"
+    if not 1 <= args.port <= 65535:
+        raise SystemExit(f"invalid port {args.port} (expected 1..65535)")
+    BOUND_HOST, BOUND_PORT = args.host, args.port
     POLL_INTERVAL = max(0.5, args.interval if args.interval is not None
                         else float(srv.get("pollIntervalSec", 2.0)))
     LOG_INTERVAL = (args.log_interval if args.log_interval is not None
@@ -2493,6 +4437,7 @@ def main():
     load_seen()
     load_last_values()
     load_known_devices()
+    start_remote_poller()
 
     local = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     url = f"http://{local}:{args.port}/"
@@ -2511,6 +4456,7 @@ def main():
         if new_port:
             print(f"[!] port {args.port} is used by another instance; using {new_port}")
             args.port = new_port
+            BOUND_PORT = new_port
             url = f"http://{local}:{new_port}/"
         elif same_app:
             print(f"[i] already listening on port {args.port} - opening window")
@@ -2527,7 +4473,10 @@ def main():
     print(f"[i] dashboard: {url}   (Ctrl+C to stop)")
     if args.host in ("0.0.0.0", "::"):
         print(f"[i] bound to {args.host}:{args.port} - reachable as http://<this-host-ip>:{args.port}/")
-        print("[!] the dashboard has no authentication: expose it only on a trusted network")
+        if str((get_config().get("server") or {}).get("token") or ""):
+            print("[i] remote API access requires the access token (Servers -> key)")
+        else:
+            print("[!] no access token set - the API is open on the LAN")
     print(f"[i] history:   {DATA_DIR}  (every {LOG_INTERVAL:.0f}s)")
 
     if use_window:

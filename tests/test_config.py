@@ -37,6 +37,17 @@ class MergeConfigTest(unittest.TestCase):
         self.assertEqual(cfg["ui"]["colors"]["chartPalette"], ["#fff", "#000"])
 
 
+class DefaultConfigSourceTest(unittest.TestCase):
+    def test_defaults_come_from_assets(self):
+        root = Path(__file__).resolve().parents[1]
+        assets = json.loads((root / "assets" / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(pq.DEFAULT_CONFIG["ui"]["colors"], assets["ui"]["colors"])
+        self.assertEqual(pq.DEFAULT_CONFIG["ui"]["view"], assets["ui"]["view"])
+        self.assertEqual(pq.DEFAULT_CONFIG["server"]["host"], assets["server"]["host"])
+        self.assertEqual(pq.DEFAULT_CONFIG["server"]["port"], assets["server"]["port"])
+        self.assertEqual(pq.DEFAULT_CONFIG["server"]["token"], "")
+
+
 class CleanConfigTest(unittest.TestCase):
     def clean(self, raw):
         return pq._clean_config(pq._merge_cfg(pq.DEFAULT_CONFIG, raw))
@@ -69,6 +80,20 @@ class CleanConfigTest(unittest.TestCase):
         cfg = self.clean({"server": {"pollIntervalSec": 0.1, "historyHours": 999}})
         self.assertEqual(cfg["server"]["pollIntervalSec"], 0.5)
         self.assertEqual(cfg["server"]["historyHours"], 48)
+
+    def test_server_bind_defaults(self):
+        cfg = self.clean({})
+        self.assertEqual(cfg["server"]["host"], "127.0.0.1")
+        self.assertEqual(cfg["server"]["port"], 8791)
+
+    def test_server_bind_is_clamped(self):
+        cfg = self.clean({"server": {"host": "   ", "port": 70000}})
+        self.assertEqual(cfg["server"]["host"], "127.0.0.1")
+        self.assertEqual(cfg["server"]["port"], 65535)
+
+    def test_server_token_is_kept(self):
+        cfg = self.clean({"server": {"token": "  secret-key  "}})
+        self.assertEqual(cfg["server"]["token"], "secret-key")
 
     def test_warn_threshold_not_below_ok(self):
         cfg = self.clean({"ui": {"thresholds": {"cellDeltaOkMv": 50, "cellDeltaWarnMv": 10}}})
@@ -167,6 +192,58 @@ class SaveConfigTest(unittest.TestCase):
         self.assertEqual(stored, view)
         # unrelated sections keep their values
         self.assertEqual(pq.get_config()["ui"]["colors"]["cellMax"], "#35d07f")
+
+    def _write_config(self, **patch):
+        cfg = pq._clean_config(pq._merge_cfg(pq.DEFAULT_CONFIG, patch))
+        pq.save_config(cfg)
+
+    def test_partial_scan_patch_keeps_servers_and_hidden_devices(self):
+        self._write_config(
+            ui={"hiddenDevices": ["AA:00:00:00:00:01"],
+                "scan": {"onlyBatteries": True}},
+            servers={"items": [{"id": "pi", "name": "Pi", "url": "http://pi"}]})
+        with pq.CONFIG_LOCK:
+            merged = pq._clean_config(pq._merge_cfg(
+                pq.get_config(), {"ui": {"scan": {"onlyBatteries": False}}}))
+            pq.save_config(merged)
+        saved = pq.get_config()
+        self.assertFalse(saved["ui"]["scan"]["onlyBatteries"])
+        self.assertEqual([s["id"] for s in saved["servers"]["items"]],
+                         ["local", "pi"])
+        self.assertEqual(saved["ui"]["hiddenDevices"], ["AA:00:00:00:00:01"])
+
+    def test_partial_server_settings_keep_the_registry(self):
+        self._write_config(
+            servers={"items": [{"id": "pi", "name": "Pi", "url": "http://pi"}]})
+        with pq.CONFIG_LOCK:
+            merged = pq._clean_config(pq._merge_cfg(
+                pq.get_config(), {"server": {"allowRemoteScan": True}}))
+            pq.save_config(merged)
+        saved = pq.get_config()
+        self.assertTrue(saved["server"]["allowRemoteScan"])
+        self.assertEqual([s["id"] for s in saved["servers"]["items"]],
+                         ["local", "pi"])
+
+    def test_set_view_keeps_the_registry(self):
+        self._write_config(
+            servers={"items": [{"id": "pi", "name": "Pi", "url": "http://pi"}]})
+        pq.set_view({"metric": "soc"})
+        self.assertEqual([s["id"] for s in pq.get_config()["servers"]["items"]],
+                         ["local", "pi"])
+
+    def test_hiding_a_device_keeps_data_and_other_sections(self):
+        self._write_config(
+            ui={"hiddenDevices": ["BB:00:00:00:00:02"]},
+            servers={"items": [{"id": "pi", "name": "Pi", "url": "http://pi"}]})
+        pq.set_device_hidden("AA:00:00:00:00:01", True)
+        cfg = pq.get_config()
+        self.assertEqual(cfg["ui"]["hiddenDevices"],
+                         ["AA:00:00:00:00:01", "BB:00:00:00:00:02"])
+        self.assertEqual([s["id"] for s in cfg["servers"]["items"]],
+                         ["local", "pi"])
+        pq.set_device_hidden("AA:00:00:00:00:01", False)
+        self.assertEqual(pq.get_config()["ui"]["hiddenDevices"],
+                         ["BB:00:00:00:00:02"])
 
 
 class EnsureConfigTest(unittest.TestCase):

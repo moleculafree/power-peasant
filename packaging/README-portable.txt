@@ -11,6 +11,7 @@ Files
 PowerPeasant.exe   the app
 assets\            UI and the default config template (read-only)
 data\              history, config.json, logs, WebView2 profile (created at runtime)
+LICENSE.txt        GNU General Public License v3
 
 Notes
 -----
@@ -25,3 +26,8 @@ Notes
   (preinstalled on Windows 10/11; otherwise install from Microsoft).
 
 Full documentation: docs\README.md in the repository.
+
+License
+-------
+Power Peasant is free software under the GNU General Public License v3.
+See LICENSE.txt in this folder (the installer also shows it during setup).

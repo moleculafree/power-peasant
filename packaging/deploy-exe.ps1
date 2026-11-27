@@ -12,7 +12,8 @@
 .EXAMPLE
   .\packaging\deploy-exe.cmd
 
-  Patch bump from the highest tag; commit, tag, push, wait for CI.
+  Patch bump from the highest version found in git tags, release artifacts
+  or the last local build; commit, tag, push, wait for CI.
 
 .EXAMPLE
   .\packaging\deploy-exe.cmd -Bump minor
@@ -37,7 +38,7 @@
 
 .PARAMETER Version
   Explicit version (v1.2.3). Without it the version is bumped from the highest
-  semver tag (patch by default).
+  of git tags, existing release artifacts and the last local build (patch by default).
 
 .PARAMETER Bump
   Optional prefix for `-Bump <patch|minor|major>`; the type is the positional
@@ -58,10 +59,11 @@
   happens.
 
 .PARAMETER NoPublish
-  Local build only: resolve the version exactly like a release, run
+  Local build only: resolve the next version from tags/artifacts, run
   build.ps1 -Installer, then stop. No commit, tag, push or release.
   Implies -Build. The exe contains the current working tree, including
-  uncommitted changes.
+  uncommitted changes. The new artifact becomes the baseline for the next
+  local build.
 
 .PARAMETER SkipWait
   Do not wait for the build-windows workflow. The release is still created.
@@ -97,6 +99,7 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $ReleaseDir = Join-Path $Root 'dist\release'
 Set-Location $Root
+. (Join-Path $PSScriptRoot 'version.ps1')
 
 function Fail([string]$message) {
     Write-Host "ERROR: $message" -ForegroundColor Red
@@ -124,29 +127,13 @@ if (($Minor -or $Major) -and $BumpType -ne 'patch') {
 }
 $bumpKind = if ($Major) { 'major' } elseif ($Minor) { 'minor' } else { $BumpType }
 
-if ($Version) {
-    $v = $Version.Trim()
-    if ($v -notmatch '^v?\d+\.\d+\.\d+$') { Fail "Version must look like v1.2.3 (got '$Version')." }
-    if ($v -notmatch '^v') { $v = "v$v" }
-} else {
-    # Do not use `git describe`: it fails when the newest tag is not an
-    # ancestor of HEAD (e.g. after a history rewrite), so pick the highest
-    # semver tag instead.
-    $tags = @(& git tag --list | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
-    if ($tags.Count -eq 0) {
-        $v = 'v0.1.0'
-    } else {
-        $last = ($tags | Sort-Object { [version]($_ -replace '^v', '') } | Select-Object -Last 1)
-        if ($last -notmatch '^v(\d+)\.(\d+)\.(\d+)$') { Fail "Latest tag '$last' is not semver." }
-        $vMajor = [int]$Matches[1]; $vMinor = [int]$Matches[2]; $vPatch = [int]$Matches[3]
-        switch ($bumpKind) {
-            'major' { $vMajor++; $vMinor = 0; $vPatch = 0 }
-            'minor' { $vMinor++; $vPatch = 0 }
-            default { $vPatch++ }
-        }
-        $v = "v$vMajor.$vMinor.$vPatch"
-    }
+try {
+    $resolved = Get-ProjectVersion -Version $Version -Bump $bumpKind -FetchTags:(-not $NoPublish)
+} catch {
+    Fail $_.Exception.Message
 }
+$v = $resolved.Display
+$versionSource = $resolved.Source
 
 & git rev-parse -q --verify "refs/tags/$v" 2>$null | Out-Null
 $tagExists = ($LASTEXITCODE -eq 0)
@@ -158,7 +145,7 @@ if ($tagExists -and -not $NoPublish) {
 $status = @(& git status --porcelain)
 $dirty = $status.Count -gt 0
 
-$bumpLabel = if ($Version) { 'explicit' } else { "$bumpKind bump" }
+$bumpLabel = if ($Version) { 'explicit' } else { $versionSource }
 $modeLabel = if ($NoPublish) { 'local build only (-NoPublish)' } else { 'release (publish)' }
 Write-Host "Branch:  $branch" -ForegroundColor Cyan
 Write-Host "Mode:    $modeLabel" -ForegroundColor Cyan

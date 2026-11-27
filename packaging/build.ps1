@@ -5,7 +5,8 @@
 .EXAMPLE
   .\packaging\build.ps1
 
-  Icon + exe + portable folder, version from `git describe`.
+  Icon + exe + portable folder, version from the shared resolver (highest
+  git tag or existing release artifact).
 
 .EXAMPLE
   .\packaging\build.ps1 -Installer -Version v1.0.0
@@ -24,7 +25,8 @@
 
 .PARAMETER Version
   Version for the exe and the package names (v1.2.3 or dev-13). Without it the
-  version comes from `git describe` (v1.2.3 -> 1.2.3, otherwise dev).
+  version comes from the shared resolver: the highest git tag, existing release
+  artifact or last local build; `dev` when none exists.
 #>
 [CmdletBinding()]
 param(
@@ -39,6 +41,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
+. (Join-Path $PSScriptRoot 'version.ps1')
 
 $Spec    = Join-Path $PSScriptRoot 'PowerPeasant.spec'
 $Dist    = Join-Path $Root 'dist'
@@ -52,17 +55,10 @@ Write-Host "[1/4] icon from packaging/app-icon.png" -ForegroundColor Cyan
 python packaging\make_icon.py
 
 Write-Host "[2/4] version" -ForegroundColor Cyan
-$displayVersion = $Version
-if (-not $displayVersion) {
-    $desc = ''
-    try { $desc = ((git describe --tags --always --dirty 2>$null) | Out-String).Trim() } catch {}
-    if ($desc -match '^v?(\d+\.\d+\.\d+)') { $displayVersion = "v$($Matches[1])" }
-    else { $displayVersion = 'dev' }
-}
-
-$ver = '0.0.0'
-if ($displayVersion -match '^v?(\d+\.\d+\.\d+)$') { $ver = $Matches[1] }
-elseif ($displayVersion -match '^dev-(\d+)$') { $ver = "0.0.$($Matches[1])" }
+$resolved = Get-ProjectVersion -Version $Version -AllowDev
+$displayVersion = $resolved.Display
+$ver = $resolved.Numeric
+Write-Host "      source: $($resolved.Source)"
 
 $tuple = (($ver.Split('.') + @('0')) -join ', ')
 $text = Get-Content (Join-Path $PSScriptRoot 'version_info.txt') -Raw
@@ -88,9 +84,7 @@ if (Test-Path $funding) {
     Copy-Item $funding (Join-Path $AppDir 'assets\FUNDING.yml') -Force
 }
 Copy-Item packaging\README-portable.txt (Join-Path $AppDir 'README.txt') -Force
-# config.json is runtime state now (data\config.json); do not ship the dev copy
-$cfgCopy = Join-Path $AppDir 'assets\config.json'
-if (Test-Path $cfgCopy) { Remove-Item $cfgCopy -Force }
+Copy-Item LICENSE (Join-Path $AppDir 'LICENSE.txt') -Force
 $DataDir = Join-Path $AppDir 'data'
 if (Test-Path $DataDir) { Remove-Item $DataDir -Recurse -Force }
 New-Item -ItemType Directory $DataDir -Force | Out-Null
@@ -154,8 +148,10 @@ function New-Installer([string]$makensis) {
     if (Test-Path $setupPath) { Remove-Item $setupPath -Force }
     $nsi = Join-Path $PSScriptRoot 'installer.nsi'
     $icon = Join-Path $PSScriptRoot 'app.ico'
+    $license = Join-Path $PSScriptRoot 'license.txt'
+    $licenseFull = Join-Path $Root 'LICENSE'
     Write-Host "Building NSIS installer (default folder: %ProgramFiles%\PowerPeasant): $setupPath" -ForegroundColor Cyan
-    & $makensis "/DPP_SOURCE=$AppDir" "/DPP_OUTFILE=$setupPath" "/DPP_VERSION=$ver" "/DPP_BUILD=$displayVersion" "/DPP_ICON=$icon" $nsi | Out-Host
+    & $makensis "/DPP_SOURCE=$AppDir" "/DPP_OUTFILE=$setupPath" "/DPP_VERSION=$ver" "/DPP_BUILD=$displayVersion" "/DPP_ICON=$icon" "/DPP_LICENSE=$license" "/DPP_LICENSE_FULL=$licenseFull" $nsi | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "NSIS failed (exit code $LASTEXITCODE)" }
     if (-not (Test-Path $setupPath)) { throw "Installer was not created: $setupPath" }
     $mb = [math]::Round((Get-Item $setupPath).Length / 1MB, 1)

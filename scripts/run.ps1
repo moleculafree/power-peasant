@@ -24,9 +24,9 @@ param(
     [ValidateSet('start', 'stop', 'restart', 'status', 'logs', 'foreground')]
     [string]$Action = 'start',
 
-    [int]$Port = 8791,
+    [int]$Port = 0,
 
-    [string]$BindHost = '127.0.0.1',
+    [string]$BindHost = '',
 
     [string]$Python = '',
 
@@ -41,6 +41,20 @@ $DataDir  = Join-Path $Root 'data'
 $PidFile  = Join-Path $DataDir 'monitor.pid'
 $LogFile  = Join-Path $DataDir 'monitor.log'
 $ErrFile  = Join-Path $DataDir 'monitor.err'
+
+$cfgFile = Join-Path $DataDir 'config.json'
+$cfg = $null
+if (Test-Path $cfgFile) {
+    try { $cfg = Get-Content $cfgFile -Raw | ConvertFrom-Json } catch { $cfg = $null }
+}
+if ($Port -le 0) {
+    $Port = 8791
+    if ($cfg -and $cfg.server -and $cfg.server.port) { $Port = [int]$cfg.server.port }
+}
+if (-not $BindHost) {
+    $BindHost = '127.0.0.1'
+    if ($cfg -and $cfg.server -and $cfg.server.host) { $BindHost = [string]$cfg.server.host }
+}
 $BaseUrl  = "http://$(if ($BindHost -in @('0.0.0.0', '::')) { '127.0.0.1' } else { $BindHost }):$Port"
 $Url      = "$BaseUrl/"
 
@@ -125,7 +139,7 @@ function Start-Monitor {
         Write-Host "Started (PID $($proc.Id))." -ForegroundColor Green
         Write-Host "URL: $Url" -ForegroundColor Cyan
         if ($BindHost -in @('0.0.0.0', '::')) {
-            Write-Host "Bound to $BindHost - open http://<this-pc-ip>:$Port/ from other devices (no auth!)" -ForegroundColor Yellow
+            Write-Host "Bound to $BindHost - open http://<this-pc-ip>:$Port/ from other devices (token required for the API)" -ForegroundColor Yellow
         }
         Write-Host "Log: $LogFile"
     } elseif ($proc.HasExited) {

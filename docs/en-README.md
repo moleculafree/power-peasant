@@ -15,6 +15,8 @@ request (`0x13`); no control commands are used.
 - per-cell voltages with the highest/lowest cell highlighted, delta and balancing state;
 - live voltage, current, power, SOC, SOH, temperatures and time to empty/full;
 - groups of batteries (parallel or series) with aggregated values and capacity;
+- several Power Peasant servers at once: the local instance plus remote ones on
+  other hosts/ports, with batteries from different servers in one group;
 - charts in five styles (line, area, step, bars, dots) backed by CSV history;
   windows 5m–2y plus All (measured back from the newest record, downsampled with
   a step label); drag to zoom into any range, Ctrl+wheel to zoom around the cursor,
@@ -22,10 +24,14 @@ request (`0x13`); no control commands are used.
   sample follows incoming data, older ranges stay fixed; gaps in the log are
   drawn as gaps — no extrapolated points;
 - scan list with discovery history, manual add/remove and a batteries-only filter;
-- settings in `data/config.json` (created on first start) or via the ⚙ dialog;
-- Bluetooth status banner (off / no adapter) and an About dialog with logo, version
-  and sponsor links from `.github/FUNDING.yml`;
-- theme switcher: auto (follows the OS), dark or light;
+- settings in `data/config.json` (created on first start) or via **☰ → Settings**;
+  `assets/config.json` is the single source of the default values;
+- remote servers require an access token; the owner explicitly shares batteries and
+  groups before a hub can receive them;
+- important warnings (Bluetooth, unreachable server) open a dialog that closes after
+  12 seconds or with **Close**; routine errors stay as short toasts;
+- an About dialog with logo, version and sponsor links from `.github/FUNDING.yml`;
+- theme (auto/dark/light) and language (UA/EN/DE) in the **☰** menu;
 - update check on start (cached for 24 h) and a manual check in About;
   an available release opens its GitHub page;
 - UI in Ukrainian, English and German (English by default); no phone or cloud required.
@@ -57,7 +63,7 @@ Protocol details and the compatibility rules are in
 ## Requirements
 
 - Python **3.10+** (tested with 3.13)
-- Bluetooth LE adapter (Windows 10/11, Linux with BlueZ)
+- Bluetooth LE adapter for local batteries (a hub that only aggregates remote servers can run without one) on Windows 10/11 or Linux with BlueZ
 - Windows binaries target **Windows 10/11 x64** (Windows 7 is not supported)
 - `pip install -r requirements.txt` (`bleak`, `pywebview`)
 
@@ -100,7 +106,7 @@ pip install -r requirements.txt
 ```powershell
 .\scripts\run.ps1 start            # background, prints the URL
 .\scripts\run.ps1 start -Port 8800
-.\scripts\run.ps1 start -BindHost 0.0.0.0   # reachable from LAN (no auth!)
+.\scripts\run.ps1 start -BindHost 0.0.0.0   # reachable from LAN (token required)
 .\scripts\run.ps1 status
 .\scripts\run.ps1 logs -Follow
 .\scripts\run.ps1 restart
@@ -122,7 +128,7 @@ If PowerShell blocks scripts, use the batch wrapper:
 chmod +x scripts/run.sh
 ./scripts/run.sh start
 ./scripts/run.sh start --port 8800
-./scripts/run.sh start --host 0.0.0.0     # reachable from LAN (no auth!)
+./scripts/run.sh start --host 0.0.0.0     # reachable from LAN (token required)
 ./scripts/run.sh status
 ./scripts/run.sh logs --follow
 ./scripts/run.sh stop
@@ -134,14 +140,17 @@ chmod +x scripts/run.sh
 ```bash
 python scripts/pq_monitor.py --port 8791
 python scripts/pq_monitor.py --window          # embedded window
-python scripts/pq_monitor.py --host 0.0.0.0    # LAN access (no auth)
+python scripts/pq_monitor.py --host 0.0.0.0    # LAN access (token required)
 ```
 
 Open **http://127.0.0.1:8791/**
 
-> The server listens on `127.0.0.1` only by default. With `--host 0.0.0.0`
-> (or `-BindHost 0.0.0.0` on Windows) it is reachable from other machines —
-> there is **no authentication**, so use it only on a trusted network.
+> The server listens on `127.0.0.1:8791` by default. The bind address can also be
+> set in `data/config.json` (`server.host`, `server.port`); `--host` / `--port`
+> override it. With `--host 0.0.0.0` (or `-BindHost 0.0.0.0` on Windows) it is
+> reachable from other machines. API requests from other hosts require the access
+> token (`server.token`); requests from the local machine bypass it. Treat the token
+> as a secret.
 
 ## What it shows
 
@@ -156,20 +165,118 @@ Open **http://127.0.0.1:8791/**
 
 ## Scan and devices
 
-The scan dialog shows the latest radio scan (every 20 s): name, MAC, RSSI, BMS flag,
+The scan dialog shows the latest radio scan on demand: name, MAC, RSSI, BMS flag,
 and a history of devices seen earlier. From there you can connect a new battery
 immediately, clear the history, or enable the **batteries only** filter. The **Scan**
-button (in the scan dialog and in **＋ Battery**) runs a radio scan right away instead of
-waiting for the background cycle; devices from the history can be added even when they
-are not in range at the moment.
+button (in the scan dialog and in **＋ Battery**) scans the selected server's radio;
+opening either dialog also refreshes a stale scan. In **＋ Battery**, the search box
+filters the available list by name or MAC; it does not trigger a scan. Scanning is
+local by default; a remote server can be scanned only when its owner enabled
+**Settings → Server → Allow scanning from other hosts** and its Bluetooth adapter is
+available. Remote entries that cannot be scanned are disabled in the server selector.
+An explicit remote scan returns that server's radio results, so they appear in the
+**In air** table even when the owner has not shared them; the table also shows
+devices that are already added, with an **Added** badge (for a remote server this
+means batteries added on this hub, not everything added on that server). An added battery that is
+connected does not advertise, but it stays in **In air** while it is online and shows
+the RSSI of its last advertisement (marked with `*`, hover for the hint); the remote
+server passes its connected batteries there too when scanning from other hosts is
+allowed. **History**
+keeps every seen device regardless of status. The **＋ Battery** list still
+only offers batteries the owner shared, and a battery that is only added on the
+owner never appears as a chip on the hub. The scan history keeps up to 5000 devices and
+is loaded from the server one page at a time; the **batteries only** filter applies to
+both the **In air** and **History** tabs.
 
-Known batteries can be removed from monitoring with **✕ Remove** on their page. The name
-is stored in `data/ignored.json`, so auto-discovery will not add it again; CSV history is
-kept. Return it via the scan list or the **＋ Battery** button.
+**New batteries are never enrolled automatically.** A normal start only restores
+the batteries that were explicitly added before (and batteries that already have a
+CSV log, so an upgrade keeps an existing installation); with an empty configuration
+the dashboard opens the **＋ Battery** dialog instead of connecting to everything in
+range. If the local machine has no Bluetooth adapter, the **Servers** dialog opens
+instead, with a hint to add a remote server. Name fragments on the command line
+(`python scripts/pq_monitor.py B02556`) still add the matching batteries explicitly.
+
+Known batteries can be edited with **✎ Edit** in the header: name and **Shared access**
+are saved in one dialog that also shows the MAC, status and server. **Delete** in the
+same dialog hides the battery from the main page only — monitoring, group
+membership, CSV data and history are not changed. If the battery is shared, the
+confirmation can also revoke shared access; otherwise sharing stays on and other hubs
+keep seeing it. Restore it via **＋ Battery** (hidden local batteries are listed there;
+press **＋ Add** to bring one back). Shared chips show a **⇄** icon after the SOC value.
+
+## Multiple servers
+
+The app always runs its own local server and can aggregate other Power Peasant
+instances (a Raspberry Pi, another PC with a Bluetooth adapter, or a second copy on
+another port).
+
+- start the remote copy with `--host 0.0.0.0` (and, if needed, `--port`) so it is
+  reachable at `http://host:port/`; on the same machine give the second copy its own
+  data folder: `POWERPEASANT_DATA=/path/to/data python scripts/pq_monitor.py --port 8792`;
+- open ☰ → **Servers**, enter a name and URL, then **Save**;
+- a newly added remote server starts with nothing shown on the hub; open
+  **＋ Battery** to see the batteries the remote owner shared and add the ones you
+  need. The list also shows the remote server name and a reason when it is offline or
+  requires a token;
+- batteries from every server appear in one chip list; a server badge is shown when
+  more than one server is configured;
+- groups may mix batteries from different servers; group aggregation and group CSV
+  history are kept on the local (hub) server;
+- groups defined on a remote server are shown on the hub as read-only (name,
+  aggregate values and history); edit or delete them on the server that owns them;
+- the **owner** decides what leaves its server: open a battery or group, edit it and
+  tick **Shared access**. Sharing is off by default; sharing a group also exposes its
+  batteries. A hub only receives shared batteries and groups. The battery dialog says
+  when access comes from a group; its checkbox controls direct access only, and
+  deleting a group does not revoke a battery that was shared directly;
+- open **Servers → Show** for a remote server to choose which of the already shared
+  batteries and groups are visible on this hub. The choice is stored per hub; hidden
+  devices are not shown as chips or in charts, but they still count in their groups.
+  Groups and batteries are selected independently: a group can be shown while its
+  member batteries are hidden;
+- **Delete** on a remote battery or group only hides it on this hub — the remote
+  server is not changed; use **Show** or **＋ Battery** to bring it back. **Edit** on
+  a remote group creates a local copy with the edited name/mode/members and hides the
+  original remote group; the remote configuration stays untouched;
+- remote servers are polled in the background and cached, so a slow or dead host
+  never blocks the dashboard. An unreachable server is reported in the warning
+  dialog, and its batteries keep the last received values as an archive;
+- Bluetooth warnings belong to a specific server. A hub with no local adapter and
+  no local batteries does not show a global warning; its Bluetooth state is visible
+  in the **Servers** dialog;
+- important warnings (Bluetooth, unreachable server) open a dialog that closes by
+  itself after 12 seconds or with **Close**; routine errors stay as short toasts;
+- the local server is always the first registry entry and cannot be removed.
+
+`servers.pollIntervalSec` controls how often remote servers are polled; it is also
+available in **Settings → Server → Remote poll interval**. The local bind address is
+read from `server.host` / `server.port` in `data/config.json` (default
+`127.0.0.1:8791`) and can be overridden with `--host` / `--port`. Remote servers must
+be reachable from the hub; they need no CORS configuration because the hub talks to
+them server-to-server.
+
+Every server generates an access token on first start. Open **Servers**, press the
+key button on the local row, and copy it; enter the same token when adding that
+server on a hub. A key icon is amber when no token is set for that server. The token
+is sent as `Authorization: Bearer <token>` (or `X-Api-Key`) on every remote request.
+Requests from the local machine bypass it, so the local dashboard keeps working. An
+explicitly empty token disables protection. A server that requires a token but has
+none configured on the hub is saved with a warning and stays offline until the token
+is entered; it is not lost when the Servers dialog is saved again.
+Tokens are never returned by `/api/config` or `/api/data`; only a local request to
+`/api/servers` can read them. If the server is behind a reverse proxy, requests may
+appear to come from localhost and bypass the token; protect the proxy itself. A hub
+never changes a remote server's configuration: remove/edit actions are local only.
+Old server versions do not understand `scope=shared` and will keep sending all
+batteries, and may not require a token; update both sides.
 
 ## Groups
 
 - the name is free text (**✎ Edit**);
+- members can come from different servers;
+- **Delete** on a local group removes it from the main page only: its members, data and
+  CSV history stay, and it can be restored from **＋ Group → Deleted groups**; the
+  shared-access flag is not changed;
 - capacity is added automatically from the connected members (BMS FCC), and updated when
   a battery disappears (`100 / 201 Ah`);
 - parallel: voltage is averaged, current and capacity are summed;
@@ -178,9 +285,11 @@ kept. Return it via the scan list or the **＋ Battery** button.
 
 ## Settings
 
-`data/config.json` can be edited manually or with the ⚙ button (changes apply
+`data/config.json` can be edited manually or via **☰ → Settings** (changes apply
 immediately; a manual edit needs a page reload). The file is created on the first
-start; `assets/config.json` is only the shipped template.
+start; `assets/config.json` is the shipped template and the single source of default
+values (`DEFAULT_CONFIG` is loaded from it at startup). The access token is generated
+on first start and is not part of the template.
 
 | Key | Meaning |
 |---|---|
@@ -193,10 +302,18 @@ start; `assets/config.json` is only the shipped template.
 | `ui.thresholds.packSpreadOkMv` / `packSpreadBadMv` | group pack-spread thresholds |
 | `ui.chart.defaultWindowSec` | default chart window, s (0 = all) |
 | `ui.view.metric` / `chartStyle` / `windowSec` / `selected` | last chart and filter state (saved automatically) |
-| `ui.scan.onlyBatteries` | “show only batteries” in the scan dialog |
+| `ui.scan.onlyBatteries` | "show only batteries" in the scan dialog |
+| `ui.hiddenDevices` | local batteries hidden from the dashboard; they keep being monitored and counted in groups |
 | `server.pollIntervalSec` | BLE poll interval (after restart) |
 | `server.logIntervalSec` | CSV row interval (after restart) |
 | `server.historyHours` | history preloaded on start |
+| `server.host` / `server.port` | local HTTP bind address (default `127.0.0.1:8791`); `--host`/`--port` override |
+| `server.token` | access token for API requests from other hosts; auto-generated on first start |
+| `servers.pollIntervalSec` | how often remote servers are polled |
+| `servers.items` | server registry: `{id,name,url,enabled,token}`; `local` is always first |
+| `servers.items[].visibleDevices` / `visibleGroups` | remote items shown on this hub; `null`/missing = all, a new server starts with `[]` |
+| `servers.items[].hiddenDevices` / `hiddenGroups` | remote items removed locally on this hub; reversible via **Show** |
+| `server.allowRemoteScan` | let other hosts trigger a radio scan on this server (default `false`; local scanning is always allowed) |
 | `ui.about.repo` | GitHub link in the About dialog |
 | `ui.about.donate` | extra donation link (FUNDING.yml links are shown anyway) |
 
@@ -209,14 +326,15 @@ CLI options (`--interval`, `--log-interval`, `--history-hours`) override `server
 ## Structure
 
 ```
-scripts/pq_monitor.py    # BLE polling + HTTP server
+scripts/pq_monitor.py    # BLE polling, HTTP server and remote-server federation
 assets/ui/               # dashboard (HTML/JS/CSS), served from disk
-assets/config.json       # settings template (runtime copy: data/config.json)
+assets/ui/i18n/          # UI translations: uk.json, en.json, de.json
+assets/config.json       # default values (runtime copy: data/config.json)
 data/                    # CSV history, config.json, groups, scan history, logs,
                          # WebView2 profile (gitignored)
 packaging/               # Windows build: spec, icon, build.ps1, BUILD.md
 docs/                    # documentation, screenshots
-tests/                   # unittest suite: protocol, config, groups, FUNDING.yml
+tests/                   # unittest suite: protocol, config, groups, servers, history
 ```
 
 ## Tests
@@ -225,8 +343,9 @@ tests/                   # unittest suite: protocol, config, groups, FUNDING.yml
 python -m unittest discover -s tests
 ```
 
-They cover protocol frames, config merging/clamping, group aggregation, funding
-parsing and version metadata.
+They cover protocol frames, config merging/clamping and the assets template, group
+aggregation, server federation, access tokens, remote visibility, history, migration
+and funding/version metadata.
 
 ## Windows app
 
@@ -261,13 +380,22 @@ permission does it fall back to `%LOCALAPPDATA%\PowerPeasant`.
 - if `8791` is busy with a different kind of instance (source vs packaged), the app
   starts on the next free port instead of attaching to it; same-kind instances share
   one window;
-- on a cold start the splash stays until the first radio scan and the first live
-  frame (at most 30 s; a page reload always shows the dashboard at once), and a
-  "No connection" dialog appears if the server stops answering for 10 s;
+- on a cold start the splash goes away as soon as the first data snapshot arrives;
+  with no configured batteries the "＋ Battery" dialog opens instead of waiting for a
+  radio scan; a page reload always shows the dashboard at once, and a "No connection"
+  dialog appears if the server stops answering for 10 s;
 - history lives in monthly `data/<name>-YYYY-MM.csv` files (new month = new file);
   older single-file `data/<name>.csv` logs are imported once on first start and
   renamed to `*.csv.imported`; the last CSV column `balance` lists balancing cells
-  (e.g. `1 3`).
+  (e.g. `1 3`);
+- remote hubs request `/api/data?scope=shared` with the access token; the owner only
+  returns batteries and groups marked **Share**, and rejects history for everything
+  else. The local API is open to loopback so the local dashboard does not need the
+  token; a remote browser UI has no login and is not the intended remote client;
+- important server/Bluetooth problems are shown once in a warning dialog (12 s or
+  **Close**); minor errors are toasts. Remote groups are read-only on the hub;
+- `data/config.json` is merged over `assets/config.json`; the asset file is the single
+  source of default values and must be shipped with the app.
 
 ## More
 

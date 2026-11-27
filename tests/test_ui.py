@@ -1,0 +1,139 @@
+"""Static checks that every UI control writes only its own slice of the config.
+
+The dashboard used to post the whole in-memory `cfg` snapshot from the "show only
+batteries" checkbox, so a stale `cfg.servers.items` could erase a server that was
+added after the page was loaded. These tests keep that class of bug out.
+"""
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HTML = (ROOT / "assets" / "ui" / "index.html").read_text(encoding="utf-8")
+I18N = {code: json.loads(
+    (ROOT / "assets" / "ui" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
+    for code in ("uk", "en", "de")}
+
+
+def block_at(marker):
+    """Source of one call starting at `marker`, up to the first semicolon."""
+    out = []
+    start = 0
+    while True:
+        index = HTML.find(marker, start)
+        if index < 0:
+            return out
+        end = HTML.find(";", index)
+        out.append(HTML[index:end + 1])
+        start = end + 1
+
+
+def function_body(name):
+    match = re.search(rf"(?:async )?function {name}\([^)]*\)\{{(.*?)\n\}}",
+                      HTML, re.S)
+    if not match:
+        raise AssertionError(f"{name}() not found in the dashboard")
+    return match.group(1)
+
+
+class ScopedConfigWritesTest(unittest.TestCase):
+    def test_no_post_stringifies_the_whole_config_snapshot(self):
+        self.assertNotIn("JSON.stringify(cfg)", HTML)
+        for body in re.findall(r"body:\s*JSON\.stringify\(([^)]*)\)", HTML):
+            self.assertNotEqual(body.strip(), "cfg",
+                                "a control posts the whole config snapshot")
+
+    def test_every_config_post_carries_a_patch(self):
+        posts = block_at("fetch('/api/config'")
+        self.assertEqual(len(posts), 2, "expected exactly the settings and filter posts")
+        self.assertTrue(any("JSON.stringify(body)" in p for p in posts))
+        self.assertTrue(any("{ui: {scan: {onlyBatteries: want}}}" in p for p in posts))
+        for post in posts:
+            self.assertNotIn("stringify(cfg)", post)
+
+    def test_settings_payload_has_only_its_own_fields(self):
+        body = function_body("saveSettings")
+        self.assertIn("servers: { pollIntervalSec:", body)
+        self.assertIn("colors:", body)
+        self.assertIn("allowRemoteScan:", body)
+        for foreign in ("items:", "hiddenDevices", "hiddenGroups",
+                        "language:", "scan:", "about:"):
+            self.assertNotIn(foreign, body,
+                             f"settings must not send another control's {foreign}")
+
+    def test_scan_filter_sends_only_its_own_flag(self):
+        index = HTML.index("$('chkOnlyBat').onchange")
+        end = HTML.index("\n};", index)
+        handler = HTML[index:end]
+        self.assertIn("onlyBatteries: want", handler)
+        self.assertNotIn("JSON.stringify(cfg)", handler)
+
+    def test_chart_view_uses_the_view_endpoint(self):
+        body = function_body("saveView")
+        self.assertIn("fetch('/api/view'", body)
+        self.assertIn("JSON.stringify(patch)", body)
+        self.assertNotIn("/api/config", body)
+
+    def test_apply_cannot_race_an_immediate_add(self):
+        # a stale Apply while "+ Add" is still being checked used to overwrite
+        # the registry and drop the just-added server
+        self.assertIn("if(addServerBusy)", function_body("saveServers"))
+        add = function_body("addServerNow")
+        self.assertIn("saveBtn.disabled = true", add)
+        self.assertIn("saveBtn.disabled = false", add)
+
+    def test_lists_and_rows_use_their_scoped_endpoints(self):
+        for endpoint in ("/api/servers/add", "/api/servers/visibility",
+                         "/api/servers/token", "/api/servers/show",
+                         "/api/servers/hide", "/api/groups/update",
+                         "/api/groups/delete", "/api/groups/restore",
+                         "/api/groups/fork", "/api/devices/update"):
+            self.assertIn(f"'{endpoint}'", HTML, f"{endpoint} is not wired in the UI")
+
+    def test_deleting_a_group_hides_it_and_offers_restore(self):
+        self.assertIn("hiddenGroups = allGroups.filter", HTML)
+        self.assertIn("data-grestore", HTML)
+        self.assertIn("restoreGroup", HTML)
+        self.assertIn("groupHidden", HTML)
+
+    def test_deleting_a_battery_hides_instead_of_removing(self):
+        body = function_body("deleteDevice")
+        self.assertIn("'/api/devices/update'", body)
+        self.assertIn("hidden: true", body)
+        self.assertNotIn("/api/devices/remove", body)
+
+
+class ScanRssiTest(unittest.TestCase):
+    def test_connected_rows_show_the_last_reading(self):
+        body = function_body("renderScan")
+        self.assertIn("rssi_stale", body)
+        self.assertIn("seenByUid", body)
+        for code, table in I18N.items():
+            self.assertIn("rssiLast", table, f"rssiLast missing in {code}")
+
+    def test_history_tolerates_a_missing_rssi(self):
+        self.assertIn("r.last_rssi === null || r.last_rssi === undefined", HTML)
+
+    def test_unknown_devices_get_an_empty_status_cell(self):
+        self.assertNotIn('badge">—</span>', HTML)
+
+    def test_remote_scan_does_not_trust_the_remote_added_flag(self):
+        body = function_body("manualScan")
+        self.assertIn("(sid === 'local' && !!it.known)", body)
+
+
+class TranslationsTest(unittest.TestCase):
+    def test_all_languages_have_the_same_keys(self):
+        base = set(I18N["uk"])
+        for code, table in I18N.items():
+            self.assertEqual(set(table), base, f"{code} keys differ from uk")
+
+    def test_translations_are_loaded_from_files(self):
+        self.assertIn("const STR = { uk:{}, en:{}, de:{} };", HTML)
+        self.assertIn("const LANG_CODES = ['uk', 'en', 'de'];", HTML)
+        self.assertIn("load('i18n/' + code + '.json')", HTML)
+
+
+if __name__ == "__main__":
+    unittest.main()

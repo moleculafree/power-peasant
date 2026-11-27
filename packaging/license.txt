@@ -1,0 +1,12 @@
+License
+
+Copyright (C) 2026 Molecula Free
+
+Power Peasant is free and open-source software licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+See the LICENSE file for details.
+https://github.com/moleculafree/power-peasant/blob/main/LICENSE

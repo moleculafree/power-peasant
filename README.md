@@ -1,16 +1,26 @@
-# power-peasant
+# Power Peasant
+| ☕ Support me | [![Monobank](https://img.shields.io/badge/Monobank-Закинути_на_каву-black?style=for-the-badge&logo=monobank&logoColor=white)](https://send.monobank.ua/2MXeqRNEPw) | [![PayPal](https://img.shields.io/badge/PayPal-Fuel_the_Project-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://www.paypal.com/donate/?hosted_button_id=J6SPY3YL5RLGE) |
+|:-------------| :---: | :---: |
 
-Monitor for LiFePO4 SMART BMS batteries: per-cell voltages, current,
+
+**power-peasant** is monitor for LiFePO4 SMART BMS batteries: per-cell voltages, current,
 power, SOC, temperature, charge/discharge time, groups and charts. The BMS is read
-directly over Bluetooth.
+directly over Bluetooth. Several Power Peasant servers (a local one plus remote
+instances on other hosts or ports) can be aggregated into one dashboard. Remote
+access uses an access token; batteries and groups are shared explicitly.
 
-No cloud, No phone, No account. Free.
+**No cloud, No phone, No account. Free.**
 
-![Dashboard](docs/images/dashboard.jpg)
+<p align="center">
+  <img src="docs/images/dashboard.jpg" width="32%" alt="Battery Dashboard (Dark Theme)" />
+  <img src="docs/images/dashboard-group.jpg" width="32%" alt="Parallel Battery Group Setup" />
+  <img src="docs/images/server.jpg" width="32%" alt="Remote Servers Configuration (Light Theme)" />
+</p>
 
 **Read in:** [English](docs/en-README.md) · [Українська](docs/uk-README.md)
 
-## Supported batteries
+
+## Verified batteries
 
 Verified on real hardware:
 
@@ -57,3 +67,15 @@ Open **http://127.0.0.1:8791/**
 - [English manual](docs/en-README.md)
 - [Українська інструкція](docs/uk-README.md)
 - [Documentation index](docs/README.md)
+
+### License
+
+Copyright (C) 2026 Molecula Free
+
+Power Peasant is free and open-source software licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+See the LICENSE file for details.

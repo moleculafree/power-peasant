@@ -180,5 +180,69 @@ class SanitizeIdTest(unittest.TestCase):
         self.assertRegex(value, r"^[0-9a-f]{32}$")
 
 
+class UpdateGroupShareTest(unittest.TestCase):
+    def test_shared_flag_is_saved_with_the_edit(self):
+        group = {"id": "g", "name": "G", "mode": "parallel",
+                 "members": [], "shared": False, "data": {}}
+        with mock.patch.object(pq, "GROUPS", [group]), \
+                mock.patch.object(pq, "save_groups_file"), \
+                mock.patch.object(pq, "device_lookup", return_value=({}, {})), \
+                mock.patch.object(pq, "remote_visibility", return_value={}), \
+                mock.patch.object(pq, "aggregate", return_value={}):
+            result = pq.update_group("g", "G2", "series", [], True)
+
+        self.assertTrue(group["shared"])
+        self.assertTrue(result["shared"])
+        self.assertEqual(group["mode"], "series")
+
+
+class DeleteGroupTest(unittest.TestCase):
+    def test_delete_hides_group_and_keeps_history(self):
+        group = pq.make_group({"id": "g", "name": "G",
+                               "members": ["aa"], "shared": True})
+        group["history"].append([1, 2, 3, 4])
+        groups = [group]
+        with mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "save_groups_file") as save:
+            self.assertTrue(pq.delete_group("g"))
+            self.assertEqual(groups, [group])
+
+        self.assertTrue(group["hidden"])
+        self.assertEqual(list(group["history"]), [[1, 2, 3, 4]])
+        self.assertTrue(group["shared"])
+        save.assert_called_once()
+
+    def test_restore_brings_the_same_group_back(self):
+        group = pq.make_group({"id": "g", "name": "G",
+                               "members": ["aa"], "hidden": True})
+        groups = [group]
+        with mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "save_groups_file"):
+            self.assertTrue(pq.restore_group("g"))
+            self.assertEqual([g["id"] for g in groups], ["g"])
+
+        self.assertFalse(group["hidden"])
+
+    def test_unknown_group_returns_false(self):
+        with mock.patch.object(pq, "GROUPS", []), \
+                mock.patch.object(pq, "save_groups_file"):
+            self.assertFalse(pq.delete_group("missing"))
+
+    def test_payload_and_load_keep_the_hidden_flag(self):
+        group = pq.make_group({"id": "g", "name": "G", "hidden": True})
+        with mock.patch.object(pq, "GROUPS", [group]):
+            self.assertTrue(pq.groups_payload()[0]["hidden"])
+        self.assertFalse(pq.make_group({"id": "h", "name": "H"})["hidden"])
+
+    def test_group_list_save_keeps_existing_hidden_state(self):
+        old = pq.make_group({"id": "g", "name": "G", "hidden": True})
+        with mock.patch.object(pq, "GROUPS", [old]), \
+                mock.patch.object(pq, "save_groups_file"):
+            payload = pq.set_groups([{"id": "g", "name": "G",
+                                      "mode": "parallel", "members": [],
+                                      "shared": False}])
+        self.assertTrue(payload[0]["hidden"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -33,11 +33,12 @@
       "defaultWindowSec": 600
     },
     "view": {
-      "metric": "soc",
+      "metric": "cells",
       "chartStyle": "line",
-      "windowSec": 21600,
-      "selected": "2518af88-41bf-42f2-b901-99404eeb529e"
+      "windowSec": 600,
+      "selected": ""
     },
+    "hiddenDevices": [],
     "scan": {
       "onlyBatteries": true
     },
@@ -47,8 +48,23 @@
     }
   },
   "server": {
+    "host": "127.0.0.1",
+    "port": 8791,
     "pollIntervalSec": 2.0,
     "logIntervalSec": 10.0,
-    "historyHours": 2.0
+    "historyHours": 2.0,
+    "allowRemoteScan": false
+  },
+  "servers": {
+    "pollIntervalSec": 2.0,
+    "items": [
+      {
+        "id": "local",
+        "name": "Local",
+        "url": "",
+        "enabled": true,
+        "builtin": true
+      }
+    ]
   }
 }

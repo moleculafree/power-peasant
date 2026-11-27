@@ -84,7 +84,7 @@ start() {
     echo "Started (PID $(cat "$PID_FILE"))."
     echo "URL: $URL"
     if [[ "$HOST" == "0.0.0.0" || "$HOST" == "::" ]]; then
-      echo "Bound to $HOST - open http://<this-host-ip>:$PORT/ from other devices (no auth!)"
+      echo "Bound to $HOST - open http://<this-host-ip>:$PORT/ from other devices (token required for the API)"
     fi
   else
     echo "Started (PID $(cat "$PID_FILE")), but HTTP is not answering yet."

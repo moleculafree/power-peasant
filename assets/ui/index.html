@@ -12,7 +12,7 @@
 
 <div class="wrap">
 
-<div class="btbanner" id="btbanner" style="display:none"><span id="bttext"></span></div>
+
 <div class="updbanner" id="updbanner" style="display:none">
   <span id="updtext"></span>
   <a id="updlink" href="#" target="_blank" rel="noopener" data-i18n="updGet">Завантажити</a>
@@ -26,22 +26,15 @@
   <button class="iconbtn menu-btn" id="menubtn" aria-controls="scanmenu" aria-expanded="false"
           data-i18n-title="menu" data-i18n-aria="menu" aria-label="Menu" title="Menu">☰</button>
   <div class="scanmenu" id="scanmenu">
-    <div class="scanright">
-      <select class="langsel themesel" id="theme" title="Theme">
-        <option value="auto" data-i18n="themeAuto">Авто</option>
-        <option value="dark" data-i18n="themeDark">Темна</option>
-        <option value="light" data-i18n="themeLight">Світла</option>
-      </select>
-      <select class="langsel" id="lang" title="Language">
-        <option value="uk">UA</option>
-        <option value="en">EN</option>
-        <option value="de">DE</option>
-      </select>
-      <button class="iconbtn gear" id="settings" title="Settings" data-i18n-title="settings" data-i18n-aria="settings">⚙</button>
-    </div>
     <div class="menulist">
       <button type="button" class="menuitem" id="menusettings">
         <span class="mi-ic">⚙</span><span data-i18n="settings">Налаштування</span>
+      </button>
+      <button type="button" class="menuitem" id="menuservers">
+        <span class="mi-ic">🖧</span><span data-i18n="serversTitle">Сервери</span>
+      </button>
+      <button type="button" class="menuitem" id="menuair">
+        <span class="mi-ic">📡</span><span data-i18n="airBtn">Етер</span>
       </button>
       <div class="menugroup">
         <div class="menutitle" data-i18n="theme">Тема</div>
@@ -68,7 +61,6 @@
   <span class="spinner tiny" id="statuspin" hidden aria-hidden="true"></span>
   <span class="mut" id="status"></span>
   <button class="iconbtn" id="edit" style="display:none" data-i18n-title="edit" data-i18n-aria="edit">✎ <span data-i18n="edit">Редагувати</span></button>
-  <button class="iconbtn danger" id="remove" style="display:none" data-i18n-title="remove" data-i18n-aria="remove">✕ <span data-i18n="remove">Прибрати</span></button>
 </header>
 
 <div class="grid">
@@ -146,6 +138,7 @@
   <div class="box wide">
     <h3 data-i18n="scanTitle">Пристрої поблизу</h3>
     <div class="scantools">
+      <select class="langsel srvsell" id="sserver" aria-label="Server"></select>
       <div class="seg" id="scantabs">
         <button data-t="air" class="on"></button>
         <button data-t="hist"></button>
@@ -165,16 +158,46 @@
 
 <div class="modal" id="modal">
   <div class="box">
-    <h3 id="mtitle">Нова група</h3>
+    <div class="modalhead">
+      <h3 id="mtitle">Нова група</h3>
+      <button class="iconbtn danger" id="gdel" style="display:none" data-i18n="del">Видалити</button>
+    </div>
+    <div class="hint" id="gremotehint" style="display:none" data-i18n="groupLocalHint">Зміни збережуться як локальна копія; віддалений сервер не змінюється.</div>
     <div class="field"><label data-i18n="name">Назва</label><input id="gname" data-i18n-ph="namePh"></div>
+    <label class="chkrow" style="margin:0 0 12px"><input type="checkbox" id="gshare">
+      <span data-i18n="share">Спільний доступ</span></label>
     <div class="field"><label data-i18n="connection">З'єднання</label>
       <select id="gmode"><option value="parallel" data-i18n="optParallel"></option>
       <option value="series" data-i18n="optSeries"></option></select></div>
     <div class="field"><label data-i18n="batteries">Батареї</label><div class="mlist" id="gmembers"></div></div>
+    <div class="field" id="ghiddenwrap" style="display:none">
+      <div class="fieldhead"><label data-i18n="hiddenGroupsTitle">Видалені групи</label></div>
+      <div class="mlist" id="ghidden"></div>
+    </div>
     <div class="actions">
-      <button class="danger" id="gdel" style="display:none" data-i18n="del">Видалити</button>
       <button class="primary" id="gsave" data-i18n="save">Зберегти</button>
       <button id="gcancel" data-i18n="cancel">Скасувати</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="devmodal">
+  <div class="box">
+    <div class="modalhead">
+      <h3 id="devtitle" data-i18n="editBattery">Редагувати батарею</h3>
+      <button class="iconbtn danger" id="devdel" data-i18n="del">Видалити</button>
+    </div>
+    <div class="field"><label data-i18n="name">Назва</label><input id="devname"></div>
+    <label class="chkrow" style="margin:0 0 12px"><input type="checkbox" id="devshare">
+      <span data-i18n="share">Спільний доступ</span></label>
+    <div class="hint" id="devsharehint" style="display:none"></div>
+    <div class="hint" id="devremotehint" style="display:none" data-i18n="sharedManagedRemote">Ім'я та доступ керуються на віддаленому сервері; «Видалити» ховає батарею лише тут.</div>
+    <div class="field"><label data-i18n="mac">MAC</label><div class="mut" id="devmac"></div></div>
+    <div class="field"><label data-i18n="status">Статус</label><div class="mut" id="devstatus"></div></div>
+    <div class="field"><label data-i18n="serverLabel">Сервер</label><div class="mut" id="devserver"></div></div>
+    <div class="actions">
+      <button class="primary" id="devsave" data-i18n="save">Зберегти</button>
+      <button id="devcancel" data-i18n="cancel">Скасувати</button>
     </div>
   </div>
 </div>
@@ -182,6 +205,7 @@
 <div class="modal" id="bmodal">
   <div class="box">
     <h3 data-i18n="addBatteryTitle">Додати батарею</h3>
+    <div class="field"><label data-i18n="serverLabel">Сервер</label><select id="bserver"></select></div>
     <div class="field"><label data-i18n="search">Пошук</label><input id="bfilter" data-i18n-ph="searchPh"></div>
     <div class="field">
       <div class="fieldhead">
@@ -191,6 +215,76 @@
       <div class="mlist" id="blist"></div>
     </div>
     <div class="actions"><button id="bcancel" data-i18n="close">Закрити</button></div>
+  </div>
+</div>
+
+<div class="modal" id="srvmodal">
+  <div class="box wide" style="max-width:720px">
+    <h3 data-i18n="serversTitle">Сервери</h3>
+    <div class="hint" id="srvnobt" style="display:none" data-i18n="noBluetoothHint">Локального Bluetooth не знайдено — додайте віддалений сервер.</div>
+    <div class="hint" data-i18n="serversHint">Локальний сервер запускається разом із програмою. Додайте віддалений екземпляр за адресою — його батареї з'являться поруч із локальними.</div>
+    <div id="srvlist"></div>
+    <div class="hint" data-i18n="srvLocalHint">Локальний host/порт задаються в data/config.json; аргументи --host/--port мають пріоритет.</div>
+    <div class="srvadd">
+      <input id="srvNewName" data-i18n-ph="srvNamePh" placeholder="Назва">
+      <input id="srvNewUrl" data-i18n-ph="srvUrlPh" placeholder="http://192.168.1.50:8791">
+      <input id="srvNewToken" type="password" data-i18n-ph="tokenPh" placeholder="Токен доступу" autocomplete="new-password">
+      <button class="iconbtn mini" id="srvAdd" type="button" data-i18n="srvAdd">＋ Додати</button>
+    </div>
+    <div class="hint" data-i18n="srvAddHint">Кнопка «Додати» одразу перевіряє та зберігає сервер; «Зберегти» застосовує зміни назв/адрес і видалення.</div>
+    <div class="actions">
+      <button class="primary" id="srvSave" data-i18n="srvApply">Застосувати</button>
+      <button id="srvClose" data-i18n="close">Закрити</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="vismodal">
+  <div class="box wide" style="max-width:680px">
+    <h3 data-i18n="visTitle">Батареї та групи на хабі</h3>
+    <div class="mut" id="visserver"></div>
+    <div class="hint" data-i18n="visSharedHint">Показано лише батареї та групи, дозволені на віддаленому сервері.</div>
+    <div class="vistools">
+      <button class="iconbtn mini" id="visall" data-i18n="visAll">Позначити все</button>
+      <button class="iconbtn mini" id="visnone" data-i18n="visNone">Зняти все</button>
+    </div>
+    <div class="field" style="margin-top:12px">
+      <div class="fieldhead"><label data-i18n="visDevices">Батареї</label>
+        <span class="mut" id="visdevcount"></span></div>
+      <div class="mlist" id="visdevices"></div>
+    </div>
+    <div class="field">
+      <div class="fieldhead"><label data-i18n="visGroups">Групи</label>
+        <span class="mut" id="visgrpcount"></span></div>
+      <div class="mlist" id="visgroups"></div>
+      <div class="hint" data-i18n="visGroupHint">Групи та батареї вибираються незалежно: прихована батарея далі враховується у своїй групі.</div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="vissave" data-i18n="save">Зберегти</button>
+      <button id="visclose" data-i18n="close">Закрити</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="tokenmodal">
+  <div class="box">
+    <h3 data-i18n="tokenTitle">Ключ доступу</h3>
+    <div class="mut" id="tokenserver"></div>
+    <div class="field" style="margin-top:12px">
+      <div class="fieldhead">
+        <label data-i18n="tokenLabel">Токен</label>
+        <button class="iconbtn mini" id="tokengen" type="button" data-i18n="tokenGenerate">Згенерувати</button>
+      </div>
+      <div class="tokenrow">
+        <input id="tokeninput" autocomplete="off" spellcheck="false">
+        <button class="iconbtn mini" id="tokencopy" type="button" data-i18n="tokenCopy">Копіювати</button>
+      </div>
+    </div>
+    <div class="hint" data-i18n="tokenHint">Потрібен для запитів з інших хостів; локальний доступ працює без нього. Порожній токен вимикає захист.</div>
+    <div class="actions">
+      <button class="primary" id="tokensave" data-i18n="save">Зберегти</button>
+      <button id="tokenclose" data-i18n="close">Закрити</button>
+    </div>
   </div>
 </div>
 
@@ -228,6 +322,9 @@
       <div class="field"><label data-i18n="srvPoll">Опитування, с</label><input type="number" step="0.5" id="cfgPoll"></div>
       <div class="field"><label data-i18n="srvLog">Запис CSV, с</label><input type="number" step="1" id="cfgLog"></div>
       <div class="field"><label data-i18n="srvHist">Історія при старті, год</label><input type="number" step="0.5" id="cfgHist"></div>
+      <div class="field"><label data-i18n="srvRemotePoll">Опитування серверів, с</label><input type="number" step="0.5" min="1" max="30" id="cfgRemotePoll"></div>
+      <label class="chkrow"><input type="checkbox" id="cfgAllowScan">
+        <span data-i18n="allowRemoteScan">Дозволити сканування з інших хостів</span></label>
       <div class="field full mut" style="font-size:12px" data-i18n="srvNote">Серверні значення застосуються після перезапуску (CLI має пріоритет).</div>
 
       <button class="iconbtn full" id="cfgAbout" data-i18n="aboutTitle">Про програму</button>
@@ -243,6 +340,8 @@
   <div class="box">
     <h3 id="qtitle"></h3>
     <div class="qtext" id="qtext"></div>
+    <label class="chkrow" id="qextrarow" style="display:none;margin-top:10px">
+      <input type="checkbox" id="qextra"><span id="qextralabel"></span></label>
     <div class="actions">
       <button class="primary" id="qok" data-i18n="ok">OK</button>
       <button id="qcancel" data-i18n="cancel">Скасувати</button>
@@ -261,13 +360,24 @@
   </div>
 </div>
 
+<div class="modal" id="infomodal">
+  <div class="box">
+    <h3 data-i18n="warnTitle">Попередження</h3>
+    <div class="qtext" id="infotext"></div>
+    <div class="actions">
+      <button class="primary" id="infoclose" data-i18n="close">Закрити</button>
+    </div>
+    <div class="infotimer" id="infotimer"><i></i></div>
+  </div>
+</div>
+
 <div class="modal" id="amodal">
   <div class="box aboutbox">
     <div class="about-top">
       <img class="about-logo" src="logo.png" alt="Power Peasant logo">
       <div class="about-info">
         <div class="about-name">Power Peasant</div>
-        <div class="about-desc" data-i18n="aboutDesc">Неофіційний монітор батарей Power Queen.</div>
+        <div class="about-desc" data-i18n="aboutDesc">Монітор smart bms батарей.</div>
         <div class="about-rows">
           <div><span data-i18n="aboutVersion">Версія</span><b id="aboutVersion">--</b></div>
         </div>
@@ -432,269 +542,16 @@ function setWindow(w){
   scheduleViewSave();
 }
 
-const STR = {
-  uk:{
-    edit:"Редагувати", remove:"Прибрати", close:"Закрити", cancel:"Скасувати",
-    save:"Зберегти", del:"Видалити", addBat:"Батарея", addGroup:"Група", airBtn:"Етер", addDo:"＋ Додати",
-    connect:"＋ Під'єднати", none:"немає",
-    scanTitle:"Пристрої поблизу",
-    tabAir:"В етері ({n})", tabHist:"Історія ({n})", clearHistory:"Очистити історію",
-    confirmClear:"Очистити історію знайдених пристроїв?",
-    scanNow:"Сканувати", scanning:"Сканую…", scanDone:"Скан завершено: {n} пристроїв",
-    scanFailed:"Скан не вдався: {err}", added:"Додано: {name}", alreadyAdded:"Уже додано: {name}",
-    addFailed:"Не вдалося додати: {err}",
-    thDevice:"Пристрій", thAddr:"Адреса", thStatus:"Статус", thLast:"Востаннє", thCount:"Разів",
-    stConnected:"під'єднано", stOffline:"offline", stNew:"нова", stRemoved:"прибрано",
-    inAir:"в етері", notInAir:"не в етері", nothingFound:"нічого не знайдено",
-    emptyHistory:"історія порожня", noAvailable:"немає доступних батарей", unnamed:"(без імені)",
-    packVoltage:"Напруга", current:"Струм", currentS:"Струм", power:"Потужність",
-    soc:"SOC", timeLeft:"Час", timeToEmpty:"до розряду", timeToFull:"до заряду", dShort:"д",
-    soc:"SOC", remaining:"Залишок", fullCapacity:"Повна ємність", cellTemp:"Темп. комірок",
-    mosTemp:"Темп. MOSFET", soh:"SOH", cycles:"Цикли", discharged:"Віддано всього",
-    dischargedTip:"Накопичувальний лічильник BMS: скільки Ah батарея віддала за весь час роботи. Під час заряду не змінюється.",
-    protectFault:"Захист / несправність",
-    cells:"Комірки", members:"Елементи", level:"Рівень", voltage:"Напруга",
-    battery:"Батарея", temp:"Темп.", deltaCell:"Δ ком.", cellN:"Комірка {n}",
-    deltaVal:"Δ {v} mV", deltaMax:"Δ макс {v} mV",
-    vSpread:"Δ пакетів {v} mV",
-    vSpreadTip:"Різниця напруг між учасниками групи. Для паралельного з'єднання має бути близько 0; велика різниця означає, що батареї зараз не з'єднані або одна щойно після заряду.",
-    lgMax:"найвища", lgMin:"найнижча", lgLow:"< 3.05 V",
-    balancing:"балансування: {list}", notBalancing:"не балансується",
-    parallel:"паралельно", series:"послідовно", pack:"Напруга", packTab:"Напруга",
-    windowInfo:"вікно {w} · {n} точок", collecting:"збираю дані…", noData:"немає даних у цьому вікні",
-    noCellData:"немає історії по комірках у цьому вікні", histError:"історія недоступна",
-    freshLive:"наживо", freshArchive:"архів", freshWait:"очікування", cellsGroupHint:"у групи немає окремих комірок",
-    bootStarting:"Запуск…", bootWaiting:"Пошук і підключення батарей…", histLoading:"завантаження історії…",
-    waitingData:"очікування даних…", lastHistory:"немає зв'язку · остання історія до {to}",
-    noLink:"немає зв'язку", tryAgain:"Спробувати ще",
-    connTitle:"Немає зв'язку", connBody:"Монітор не відповідає. Перевірте, чи запущений сервер, і спробуйте ще.",
-    moreWindows:"інші вікна",
-    wAll:"Все",
-    rangeAll:"Все · з {from} по {to}", rangeZoom:"Масштаб · з {from} по {to}", rangeStep:"крок {step}", rangeDataFrom:"дані з {from}", rangeDataTo:"по {to}",
-    stLine:"Лінія", stArea:"Площа", stStep:"Східці", stBars:"Стовпці", stDots:"Точки",
-    minShort:"хв", secShort:"с", hourShort:"г", dayShort:"д", yearShort:"р",
-    agoS:"{n} с тому", agoM:"{n} хв тому", agoH:"{n} г тому", agoD:"{n} д тому",
-    liveStatus:"оновлено {time} · опитування #{n}",
-    archiveStatus:"{err} · дані {ago}", archiveOnly:"дані {ago}",
-    staleTitle:"Немає зв'язку. Показано останні отримані дані: {time}.",
-    grpStatus:"група · {on}/{tot} онлайн{part} · {mode}", partial:" · частково",
-    connecting:"з'єднання…", searching:"пошук…", monitorOffline:"монітор офлайн",
-    newGroup:"Нова група", editGroup:"Редагувати групу", name:"Назва", namePh:"Наприклад: Банк 12V",
-    connection:"З'єднання", optParallel:"Паралельно (струм сумується)",
-    optSeries:"Послідовно (напруга сумується)", batteries:"Батареї",
-    online:"online", offline:"offline", noDevices:"немає знайдених батарей",
-    addBatteryTitle:"Додати батарею", search:"Пошук", searchPh:"ім'я або MAC", available:"Доступні",
-    settings:"Налаштування", menu:"Меню", theme:"Тема", language:"Мова",
-    aboutTitle:"Про програму", aboutDesc:"Неофіційний монітор LiFePO4-батарей Power Queen, Redodo і LiTime.",
-    aboutVersion:"Версія", aboutRepo:"Сторінка проекту на github.com", aboutDonate:"Підтримати",
-    aboutSupport:"Підтримати проєкт",
-    checkUpdates:"Перевірити оновлення", updChecking:"Перевіряю…",
-    updAvailable:"Доступна версія {v}", updUpToDate:"У вас остання версія",
-    updError:"Не вдалося перевірити оновлення", updDev:"dev-збірка — перевірку вимкнено",
-    updGet:"Завантажити", updBanner:"Доступна нова версія Power Peasant {v}",
-    themeAuto:"Авто", themeDark:"Темна", themeLight:"Світла",
-    btOff:"Bluetooth вимкнено — увімкніть адаптер, щоб бачити батареї.",
-    btNoAdapter:"Bluetooth-адаптер не знайдено. Під'єднайте адаптер.",
-    btDenied:"Доступ до Bluetooth заборонено системою.",
-    btError:"Bluetooth недоступний: {msg}",
-    secColors:"Кольори", colMax:"Найвища комірка", colMin:"Найнижча комірка",
-    colNormal:"Звичайна комірка", colCritical:"Критична комірка",
-    colNegative:"Від'ємні значення",
-    palette:"Палітра графіка", palAdd:"＋ Додати колір",
-    paletteHint:"Кольори ліній комірок за порядком: комірка 1, 2, … Додавайте й видаляйте кнопками. Якщо кольорів менше, ніж комірок — список повторюється.",
-    secCells:"Комірки", scaleMin:"Шкала від, В", scaleMax:"Шкала до, В",
-    critMv:"Критично низька, mV",
-    secThresholds:"Пороги", dOk:"Δ комірок OK, mV", dWarn:"Δ комірок попередження, mV",
-    pOk:"Δ пакетів OK, mV", pBad:"Δ пакетів погано, mV",
-    secChart:"Графік", defWindow:"Вікно за замовчуванням",
-    zoomReset:"Скинути масштаб",
-    chartHint:"Протягніть — зум · Shift+протягування — прокрутка · Ctrl+колесо — зум · 2× клік — скинути",
-    onlyBatHint:"Приховує телевізори, LED-стрічки, телефони та інші пристрої у списку «В етері».",
-    onlyBatCheck:"Показувати лише батареї",
-    secServer:"Сервер", srvPoll:"Опитування, с", srvLog:"Запис CSV, с",
-    srvHist:"Історія при старті, год",
-    srvNote:"Серверні значення застосуються після перезапуску (CLI має пріоритет).",
-    ok:"OK",
-    viewSaved:"Збережено",
-    viewSaveFailed:"Не вдалося зберегти",
-    confirmRemoveTitle:"Прибрати батарею?",
-    confirmRemoveBody:"«{name}» зникне зі списку (її буде видно у скані).\n• з усіх груп її буде виключено\n• історія в CSV залишиться",
-    confirmClearTitle:"Очистити історію?",
-  },
-  en:{
-    edit:"Edit", remove:"Remove", close:"Close", cancel:"Cancel", save:"Save",
-    del:"Delete", addBat:"Battery", addGroup:"Group", airBtn:"In air", addDo:"＋ Add", connect:"＋ Connect", none:"none",
-    scanTitle:"Devices nearby",
-    tabAir:"In air ({n})", tabHist:"History ({n})", clearHistory:"Clear history",
-    confirmClear:"Clear the discovery history?",
-    scanNow:"Scan", scanning:"Scanning…", scanDone:"Scan complete: {n} devices",
-    scanFailed:"Scan failed: {err}", added:"Added: {name}", alreadyAdded:"Already added: {name}",
-    addFailed:"Could not add: {err}",
-    thDevice:"Device", thAddr:"Address", thStatus:"Status", thLast:"Last seen", thCount:"Times",
-    stConnected:"connected", stOffline:"offline", stNew:"new", stRemoved:"removed",
-    inAir:"in air", notInAir:"not in air", nothingFound:"nothing found",
-    emptyHistory:"history is empty", noAvailable:"no batteries available", unnamed:"(no name)",
-    packVoltage:"Voltage", current:"Current", currentS:"Current", power:"Power", soc:"SOC",
-    timeLeft:"Time", timeToEmpty:"to empty", timeToFull:"to full", dShort:"d",
-    remaining:"Remaining", fullCapacity:"Full capacity", cellTemp:"Cell temp", mosTemp:"MOS temp",
-    soh:"SOH", cycles:"Cycles", discharged:"Total discharged", protectFault:"Protection / fault",
-    dischargedTip:"Lifetime counter from the BMS: Ah delivered since the battery was made. It does not change while charging.",
-    cells:"Cells", members:"Members", level:"Level", voltage:"Voltage", battery:"Battery",
-    temp:"Temp", deltaCell:"Δ cell", cellN:"Cell {n}", deltaVal:"Δ {v} mV", deltaMax:"Δ max {v} mV",
-    vSpread:"Δ packs {v} mV",
-    vSpreadTip:"Voltage difference between group members. For a parallel bank it should be near 0; a large gap means the batteries are not connected right now or one has just been charged.",
-    lgMax:"highest", lgMin:"lowest", lgLow:"< 3.05 V",
-    balancing:"balancing: {list}", notBalancing:"not balancing", parallel:"parallel", series:"series",
-    pack:"Voltage", packTab:"Voltage", windowInfo:"window {w} · {n} points",
-    collecting:"collecting data…", noData:"no data in this window",
-    noCellData:"no per-cell history in this window", histError:"history unavailable",
-    freshLive:"live", freshArchive:"archive", freshWait:"waiting", cellsGroupHint:"groups have no per-cell data",
-    bootStarting:"Starting…", bootWaiting:"Looking for and connecting batteries…", histLoading:"loading history…",
-    waitingData:"waiting for data…", lastHistory:"no link · last history at {to}",
-    noLink:"no link", tryAgain:"Try again",
-    connTitle:"No connection", connBody:"The monitor is not responding. Check that the server is running and try again.",
-    moreWindows:"more windows",
-    wAll:"All",
-    rangeAll:"All · from {from} to {to}", rangeZoom:"Zoom · from {from} to {to}", rangeStep:"step {step}", rangeDataFrom:"data from {from}", rangeDataTo:"to {to}",
-    stLine:"Line", stArea:"Area", stStep:"Step", stBars:"Bars", stDots:"Dots",
-    minShort:"min", secShort:"s", hourShort:"h", dayShort:"d", yearShort:"y",
-    agoS:"{n} s ago", agoM:"{n} min ago", agoH:"{n} h ago", agoD:"{n} d ago",
-    liveStatus:"update {time} · poll #{n}",
-    archiveStatus:"{err} · data {ago}", archiveOnly:"data {ago}",
-    staleTitle:"No link. Showing the last received data: {time}.",
-    grpStatus:"group · {on}/{tot} online{part} · {mode}", partial:" · partial",
-    connecting:"connecting…", searching:"searching…", monitorOffline:"monitor offline",
-    newGroup:"New group", editGroup:"Edit group", name:"Name", namePh:"e.g. Bank 12V",
-    connection:"Connection", optParallel:"Parallel (current adds up)",
-    optSeries:"Series (voltage adds up)", batteries:"Batteries",
-    online:"online", offline:"offline", noDevices:"no batteries found",
-    addBatteryTitle:"Add battery", search:"Search", searchPh:"name or MAC", available:"Available",
-    settings:"Settings", menu:"Menu", theme:"Theme", language:"Language",
-    aboutTitle:"About", aboutDesc:"Unofficial monitor for Power Queen, Redodo and LiTime LiFePO4 batteries.",
-    aboutVersion:"Version", aboutRepo:"Project page on github.com", aboutDonate:"Donate",
-    aboutSupport:"Support the project",
-    checkUpdates:"Check for updates", updChecking:"Checking…",
-    updAvailable:"Version {v} is available", updUpToDate:"You have the latest version",
-    updError:"Update check failed", updDev:"dev build — updates disabled",
-    updGet:"Download", updBanner:"Power Peasant {v} is available",
-    themeAuto:"Auto", themeDark:"Dark", themeLight:"Light",
-    btOff:"Bluetooth is off — enable the adapter to see batteries.",
-    btNoAdapter:"No Bluetooth adapter found. Connect an adapter.",
-    btDenied:"Bluetooth access is denied by the system.",
-    btError:"Bluetooth unavailable: {msg}",
-    secColors:"Colors", colMax:"Highest cell", colMin:"Lowest cell",
-    colNormal:"Normal cell", colCritical:"Critical cell",
-    colNegative:"Negative values",
-    palette:"Chart palette", palAdd:"＋ Add color",
-    paletteHint:"Line colors for the cell chart, in order: cell 1, 2, … Add or remove them with the buttons. If there are fewer colors than cells, the list repeats.",
-    secCells:"Cells", scaleMin:"Scale from, V", scaleMax:"Scale to, V",
-    critMv:"Critically low, mV",
-    secThresholds:"Thresholds", dOk:"Cell Δ OK, mV", dWarn:"Cell Δ warning, mV",
-    pOk:"Pack Δ OK, mV", pBad:"Pack Δ bad, mV",
-    secChart:"Chart", defWindow:"Default window",
-    zoomReset:"Reset zoom",
-    chartHint:"Drag: zoom · Shift+drag: pan · Ctrl+wheel: zoom · 2×click: reset",
-    onlyBatHint:"Hides TVs, LED strips, phones and other devices in the “In air” list.",
-    onlyBatCheck:"Show only batteries",
-    secServer:"Server", srvPoll:"Poll interval, s", srvLog:"CSV row interval, s",
-    srvHist:"History on start, h",
-    srvNote:"Server values apply after a restart (CLI takes precedence).",
-    ok:"OK",
-    viewSaved:"Saved",
-    viewSaveFailed:"Could not save",
-    confirmRemoveTitle:"Remove battery?",
-    confirmRemoveBody:"“{name}” will disappear from the list (still visible in scan).\n• removed from all groups\n• CSV history is kept",
-    confirmClearTitle:"Clear history?",
-  },
-  de:{
-    edit:"Bearbeiten", remove:"Entfernen", close:"Schließen", cancel:"Abbrechen",
-    save:"Speichern", del:"Löschen", addBat:"Batterie", addGroup:"Gruppe", airBtn:"Im Funk", addDo:"＋ Hinzufügen",
-    connect:"＋ Verbinden", none:"keine",
-    scanTitle:"Geräte in der Nähe",
-    tabAir:"Im Funk ({n})", tabHist:"Verlauf ({n})", clearHistory:"Verlauf löschen",
-    confirmClear:"Verlauf der gefundenen Geräte löschen?",
-    scanNow:"Scannen", scanning:"Scanne…", scanDone:"Scan abgeschlossen: {n} Geräte",
-    scanFailed:"Scan fehlgeschlagen: {err}", added:"Hinzugefügt: {name}",
-    alreadyAdded:"Bereits hinzugefügt: {name}", addFailed:"Hinzufügen fehlgeschlagen: {err}",
-    thDevice:"Gerät", thAddr:"Adresse", thStatus:"Status", thLast:"Zuletzt", thCount:"Male",
-    stConnected:"verbunden", stOffline:"offline", stNew:"neu", stRemoved:"entfernt",
-    inAir:"im Funk", notInAir:"nicht im Funk", nothingFound:"nichts gefunden",
-    emptyHistory:"Verlauf ist leer", noAvailable:"keine Batterien verfügbar", unnamed:"(ohne Namen)",
-    packVoltage:"Spannung", current:"Strom", currentS:"Strom", power:"Leistung", soc:"SOC",
-    timeLeft:"Zeit", timeToEmpty:"bis leer", timeToFull:"bis voll", dShort:"T",
-    remaining:"Rest", fullCapacity:"Volle Kapazität", cellTemp:"Zellentemp.", mosTemp:"MOS-Temp.",
-    soh:"SOH", cycles:"Zyklen", discharged:"Gesamt entladen", protectFault:"Schutz / Fehler",
-    dischargedTip:"Lebensdauer-Zähler des BMS: abgegebene Ah seit der Herstellung. Ändert sich beim Laden nicht.",
-    cells:"Zellen", members:"Mitglieder", level:"Niveau", voltage:"Spannung", battery:"Batterie",
-    temp:"Temp", deltaCell:"Δ Zelle", cellN:"Zelle {n}", deltaVal:"Δ {v} mV", deltaMax:"Δ max {v} mV",
-    vSpread:"Δ Packs {v} mV",
-    vSpreadTip:"Spannungsunterschied zwischen den Gruppenmitgliedern. Bei Parallelschaltung nahe 0; ein großer Unterschied heißt, sie sind gerade nicht verbunden oder eine wurde eben geladen.",
-    lgMax:"höchste", lgMin:"niedrigste", lgLow:"< 3.05 V",
-    balancing:"Balancing: {list}", notBalancing:"kein Balancing",
-    parallel:"parallel", series:"seriell", pack:"Spannung", packTab:"Spannung",
-    windowInfo:"Fenster {w} · {n} Punkte", collecting:"Daten werden gesammelt…",
-    noData:"keine Daten in diesem Zeitraum",
-    noCellData:"keine Zellspannungs-Historie in diesem Zeitraum", histError:"Verlauf nicht verfügbar",
-    freshLive:"live", freshArchive:"Archiv", freshWait:"Warten", cellsGroupHint:"Gruppen haben keine Zellspannungen",
-    bootStarting:"Start…", bootWaiting:"Suche und verbinde Batterien…", histLoading:"Verlauf wird geladen…",
-    waitingData:"warten auf Daten…", lastHistory:"keine Verbindung · letzter Verlauf bis {to}",
-    noLink:"keine Verbindung", tryAgain:"Erneut versuchen",
-    connTitle:"Keine Verbindung", connBody:"Der Monitor antwortet nicht. Prüfen Sie, ob der Server läuft, und versuchen Sie es erneut.",
-    moreWindows:"weitere Zeitfenster",
-    wAll:"Alle",
-    rangeAll:"Alle · von {from} bis {to}", rangeZoom:"Zoom · von {from} bis {to}", rangeStep:"Schritt {step}", rangeDataFrom:"Daten ab {from}", rangeDataTo:"bis {to}",
-    stLine:"Linie", stArea:"Fläche", stStep:"Stufen", stBars:"Balken", stDots:"Punkte",
-    minShort:"Min", secShort:"s", hourShort:"Std", dayShort:"T", yearShort:"J",
-    agoS:"vor {n} s", agoM:"vor {n} Min", agoH:"vor {n} Std", agoD:"vor {n} T",
-    liveStatus:"Aktualisiert {time} · Abfrage #{n}",
-    archiveStatus:"{err} · Daten {ago}", archiveOnly:"Daten {ago}",
-    staleTitle:"Keine Verbindung. Zuletzt empfangene Daten: {time}.",
-    grpStatus:"Gruppe · {on}/{tot} online{part} · {mode}", partial:" · teilweise",
-    connecting:"Verbinde…", searching:"Suche…", monitorOffline:"Monitor offline",
-    newGroup:"Neue Gruppe", editGroup:"Gruppe bearbeiten", name:"Name", namePh:"z. B. Bank 12V",
-    connection:"Verbindung", optParallel:"Parallel (Ströme addieren)",
-    optSeries:"Seriell (Spannungen addieren)", batteries:"Batterien",
-    online:"online", offline:"offline", noDevices:"keine Batterien gefunden",
-    addBatteryTitle:"Batterie hinzufügen", search:"Suche", searchPh:"Name oder MAC",
-    available:"Verfügbar",
-    settings:"Einstellungen", menu:"Menü", theme:"Design", language:"Sprache",
-    aboutTitle:"Über", aboutDesc:"Inoffizieller Monitor für Power-Queen-, Redodo- und LiTime-LiFePO4-Batterien.",
-    aboutVersion:"Version", aboutRepo:"Projektseite auf github.com", aboutDonate:"Spenden",
-    aboutSupport:"Projekt unterstützen",
-    checkUpdates:"Nach Updates suchen", updChecking:"Prüfe…",
-    updAvailable:"Version {v} ist verfügbar", updUpToDate:"Sie haben die neueste Version",
-    updError:"Update-Prüfung fehlgeschlagen", updDev:"dev-Build — Updates deaktiviert",
-    updGet:"Herunterladen", updBanner:"Power Peasant {v} ist verfügbar",
-    themeAuto:"Auto", themeDark:"Dunkel", themeLight:"Hell",
-    btOff:"Bluetooth ist aus — schalten Sie den Adapter ein.",
-    btNoAdapter:"Kein Bluetooth-Adapter gefunden. Adapter anschließen.",
-    btDenied:"Bluetooth-Zugriff wurde vom System verweigert.",
-    btError:"Bluetooth nicht verfügbar: {msg}",
-    secColors:"Farben", colMax:"Höchste Zelle", colMin:"Niedrigste Zelle",
-    colNormal:"Normale Zelle", colCritical:"Kritische Zelle",
-    colNegative:"Negative Werte",
-    palette:"Diagrammpalette", palAdd:"＋ Farbe hinzufügen",
-    paletteHint:"Linienfarben für das Zellen-Diagramm, der Reihe nach: Zelle 1, 2, … Mit den Knöpfen hinzufügen/entfernen. Bei weniger Farben als Zellen wiederholt sich die Liste.",
-    secCells:"Zellen", scaleMin:"Skala von, V", scaleMax:"Skala bis, V",
-    critMv:"Kritisch niedrig, mV",
-    secThresholds:"Schwellen", dOk:"Zellen-Δ OK, mV", dWarn:"Zellen-Δ Warnung, mV",
-    pOk:"Pack-Δ OK, mV", pBad:"Pack-Δ schlecht, mV",
-    secChart:"Diagramm", defWindow:"Standardfenster",
-    zoomReset:"Zoom zurücksetzen",
-    chartHint:"Ziehen: Zoom · Umschalt+Ziehen: Pan · Strg+Mausrad: Zoom · 2×: Reset",
-    onlyBatHint:"Blendet TVs, LED-Streifen, Telefone und andere Geräte in der Liste „Im Funk“ aus.",
-    onlyBatCheck:"Nur Batterien anzeigen",
-    secServer:"Server", srvPoll:"Abfrageintervall, s", srvLog:"CSV-Intervall, s",
-    srvHist:"Verlauf beim Start, Std",
-    srvNote:"Serverwerte gelten nach einem Neustart (CLI hat Vorrang).",
-    ok:"OK",
-    viewSaved:"Gespeichert",
-    viewSaveFailed:"Speichern fehlgeschlagen",
-    confirmRemoveTitle:"Batterie entfernen?",
-    confirmRemoveBody:"„{name}“ verschwindet aus der Liste (bleibt im Scan sichtbar).\n• wird aus allen Gruppen entfernt\n• CSV-Verlauf bleibt erhalten",
-    confirmClearTitle:"Verlauf löschen?",
-  }
-};
+const STR = { uk:{}, en:{}, de:{} };
+const LANG_CODES = ['uk', 'en', 'de'];
+// Translations live in i18n/<code>.json next to this page.
+async function loadTranslations(load){
+  await Promise.all(LANG_CODES.map(async code => {
+    const table = await load('i18n/' + code + '.json');
+    if(table && typeof table === 'object') Object.assign(STR[code], table);
+    else console.warn('i18n ' + code + ' is unavailable');
+  }));
+}
 
 let lang = localStorage.getItem('pq_lang') || 'en';
 function t(k, vars){
@@ -710,7 +567,6 @@ function applyStatic(){
   document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
   document.querySelectorAll('[data-i18n-html]').forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });
   document.documentElement.lang = lang;
-  const ls = $('lang'); if(ls) ls.value = lang;
   document.querySelectorAll('input[name=lang]').forEach(r => { r.checked = r.value === lang; });
 }
 
@@ -722,7 +578,6 @@ function resolvedTheme(){
 }
 function applyTheme(){
   document.documentElement.setAttribute('data-theme', resolvedTheme());
-  const sel = $('theme'); if(sel) sel.value = themePref;
   document.querySelectorAll('input[name=theme]').forEach(r => { r.checked = r.value === themePref; });
 }
 function onThemeChange(){
@@ -736,6 +591,11 @@ if(themeMq){
 }
 
 let devices = [], groups = [], sel = null, metric = 'cells', winSec = 600;
+let servers = [], emptyPrompted = false, srvDraft = [], hiddenGroups = [];
+let visServer = null, visData = null;
+let tokenIndex = null;
+let infoTimer = null, infoSig = '', infoDismissed = '', infoShownAt = 0;
+const INFO_TIMEOUT_MS = 12000;
 let lastDeviceMetric = 'cells';   // remember the tab used for batteries, not groups
 let chartStyle = 'line';
 let hist = {}, histMeta = {}, hover = null, hoverY = null, geom = null, editing = null;
@@ -814,9 +674,13 @@ function setZoom(a, b){
 }
 let booted = false, bootCancelled = false, bootTimer = null, serverDown = false;
 let bootWaiting = false, bootWaitTimer = null, bootStartTs = 0;
-let scan = {ts:0, items:[], seen:[]}, scanRenderedTs = -1, scanMode = 'air';
+let scan = {ts:0, items:[], seen:[]}, scanRenderedTs = -1, scanRenderedSig = '', scanMode = 'air';
+let scanLive = [], scanLiveTs = {};
+let histItems = [], histTotal = 0, histKey = '', histScanTs = -1, histBusy = false, histSeq = 0;
+let scanSort = { air: {key:'rssi', dir:-1}, hist: {key:'last', dir:-1} };
+let scanPage = { air: 0, hist: 0 };
+const SCAN_PAGE = 50;
 let battTs = -1;
-let bt = null;
 
 function items(){ return groups.concat(devices); }
 function cur(){ return items().find(x => x.id === sel); }
@@ -891,9 +755,12 @@ function updateBusy(){
 function applyData(s){
   const prev = sel;
   devices = s.devices || [];
-  groups = (s.groups || []).map(g => ({...g, kind:'group'}));
+  const allGroups = (s.groups || []).map(g => ({...g, kind:'group'}));
+  hiddenGroups = allGroups.filter(g => g.hidden && (g.server || 'local') === 'local');
+  groups = allGroups.filter(g => !(g.hidden && (g.server || 'local') === 'local'));
+  servers = s.servers || [];
   if(s.scan) scan = s.scan;
-  bt = s.bluetooth || null;
+  syncServerSelects();
   if(!sel || !items().some(x => x.id === sel)){
     const all = items();
     sel = (viewSelected && all.some(x => x.id === viewSelected)) ? viewSelected
@@ -905,7 +772,9 @@ function applyData(s){
     battTs = scan.ts; renderBatteryList();
   }
   if($('smodal').classList.contains('show')) renderScan();
+  if($('srvmodal').classList.contains('show')) refreshServerBadges();
   bootGate(s);
+  maybePromptEmpty();
 }
 
 async function poll(){
@@ -962,6 +831,33 @@ function finishBoot(){
   // show the mask at least for a moment, so a cached page cannot flash
   const wait = Math.max(0, 300 - (performance.now() - bootStartTs));
   if(wait) setTimeout(hideBoot, wait); else hideBoot();
+  maybePromptEmpty();
+}
+
+let emptyProbeTried = false, emptyProbeRunning = false;
+async function maybePromptEmpty(){
+  if(emptyPrompted || !booted || serverDown || emptyProbeRunning) return;
+  if((servers || []).some(s => s.id !== 'local' && (!s.status || s.status === 'starting'))) return;
+  if(devices.length || groups.length) return;
+  if($('bmodal').classList.contains('show') || $('smodal').classList.contains('show')
+     || $('srvmodal').classList.contains('show') || $('devmodal').classList.contains('show')) return;
+  const local = (servers || []).find(s => s.id === 'local') || {};
+  let bt = local.bluetooth || {};
+  if(!bt.checked && !emptyProbeTried){
+    emptyProbeTried = true;
+    emptyProbeRunning = true;
+    try{
+      const res = await postJson('/api/bluetooth/check');
+      if(res.ok && res.data) bt = res.data;
+    }catch(e){}
+    emptyProbeRunning = false;
+    if(emptyPrompted) return;
+  }
+  emptyPrompted = true;
+  setTimeout(() => {
+    if(bt.ok === false) openServers('no-bluetooth');
+    else openBatteryModal();
+  }, 220);
 }
 
 function waitForBootData(){
@@ -1209,6 +1105,558 @@ function capLabel(x){
   return `${on} Ah (${d.online}/${d.members_total})`;
 }
 
+function serverBadge(x){
+  if(!x || !x.server || servers.length < 2) return '';
+  const name = (x.server === 'local' && (!x.server_name || x.server_name === 'Local'))
+    ? t('srvLocal') : (x.server_name || x.server);
+  return ` <span class="badge srvbadge" title="${esc(name)}">${esc(name)}</span>`;
+}
+
+function serverDisplayName(s){
+  if(!s) return '';
+  if(s.id === 'local' && (!s.name || s.name === 'Local')) return t('srvLocal');
+  return s.name || s.url || s.id;
+}
+
+function serverUrl(s){
+  if(s && s.builtin){
+    const host = s.host || '127.0.0.1';
+    const port = s.port || 8791;
+    return `http://${host}:${port}/`;
+  }
+  return (s && s.url) || '';
+}
+
+function scanReasonText(reason){
+  if(reason === 'no_permission') return t('scanNoPermission');
+  if(reason === 'no_bluetooth') return t('scanNoBluetooth');
+  return t('srvUnreachableShort');
+}
+
+function serverCanScan(s){
+  if(!s) return false;
+  return s.id === 'local' ? s.scan_allowed !== false : !!s.scan_allowed;
+}
+
+function fillServerSelect(el, value, withAll, scanOnly){
+  if(!el) return;
+  const sig = lang + '|' + servers.map(s =>
+    [s.id, serverDisplayName(s), scanOnly ? (serverCanScan(s) ? 1 : 0) : 1,
+     s.scan_reason || ''].join('\u0001')).join('\u0002');
+  if(el.dataset.sig !== sig){
+    el.innerHTML = (withAll ? `<option value="all">${esc(t('allServers'))}</option>` : '')
+      + servers.map(s => {
+        const ok = !scanOnly || serverCanScan(s);
+        const title = ok ? '' : ` title="${esc(scanReasonText(s.scan_reason))}"`;
+        return `<option value="${esc(s.id)}"${ok ? '' : ' disabled'}${title}>${esc(serverDisplayName(s))}</option>`;
+      }).join('');
+    el.dataset.sig = sig;
+  }
+  const usable = [...el.options].filter(o => !o.disabled);
+  if(value && usable.some(o => o.value === value)) el.value = value;
+  else if(usable.length) el.value = usable[0].value;
+}
+
+function syncServerSelects(){
+  fillServerSelect($('sserver'), $('sserver') ? $('sserver').value : 'all', true, true);
+  fillServerSelect($('bserver'), $('bserver') ? $('bserver').value : 'all', true, false);
+  syncScanButtons();
+}
+
+function syncScanButtons(){
+  const pick = (el) => {
+    const target = el ? el.value : 'all';
+    if(target === 'all'){
+      const list = servers || [];
+      const ok = list.some(serverCanScan);
+      const reason = ok ? '' : ((list.find(s => s.scan_reason) || {}).scan_reason || '');
+      return {ok, reason};
+    }
+    const srv = (servers || []).find(s => s.id === target);
+    return {ok: serverCanScan(srv), reason: srv ? srv.scan_reason : ''};
+  };
+  const b = pick($('bserver')), s = pick($('sserver'));
+  if($('bscan')){
+    $('bscan').disabled = !b.ok;
+    $('bscan').title = b.ok ? '' : scanReasonText(b.reason || 'no_permission');
+  }
+  if($('sscan')){
+    $('sscan').disabled = !s.ok;
+    $('sscan').title = s.ok ? '' : scanReasonText(s.reason || 'no_permission');
+  }
+}
+
+function scanStale(target){
+  const now = Date.now() / 1000;
+  const list = (servers || []).filter(s => target === 'all' || !target || s.id === target);
+  if(!list.length) return !(scan.ts && now - scan.ts < 20);
+  return list.some(s => !s.scan_ts || now - Number(s.scan_ts) > 20);
+}
+
+function serverStatusBadge(s){
+  const st = s && s.status;
+  const cls = (st === 'online' || st === 'local') ? 'ok' : (st === 'offline' ? 'bad' : '');
+  const label = st === 'local' ? t('srvLocal') : st === 'online' ? t('online')
+              : st === 'offline' ? t('offline') : t('connecting');
+  const extra = [s && s.version ? `${t('srvVersion')} ${s.version}` : '',
+                 s && s.error ? s.error : ''].filter(Boolean).join(' · ');
+  return `<span class="badge ${cls}" data-srvstatus="${esc(s && s.id || '')}" title="${esc(extra)}">${esc(label)}</span>`;
+}
+
+function syncServerDraft(){
+  document.querySelectorAll('[data-srvname]').forEach(inp => {
+    if(srvDraft[+inp.dataset.srvname]) srvDraft[+inp.dataset.srvname].name = inp.value;
+  });
+  document.querySelectorAll('[data-srvurl]').forEach(inp => {
+    if(!inp.disabled && srvDraft[+inp.dataset.srvurl])
+      srvDraft[+inp.dataset.srvurl].url = inp.value;
+  });
+}
+
+function renderServerRows(){
+  const list = $('srvlist'); if(!list) return;
+  list.innerHTML = srvDraft.map((s, i) => `
+    <div class="srvrow" data-i="${i}">
+      <input class="srvname" data-srvname="${i}" value="${esc(s.name || '')}" placeholder="${esc(t('srvNamePh'))}">
+      <input class="srvurl" data-srvurl="${i}" value="${esc(serverUrl(s))}" placeholder="${s.builtin ? '' : esc(t('srvUrlPh'))}" ${s.builtin ? 'disabled' : ''} title="${s.builtin ? esc(t('srvLocalHint')) : ''}">
+      <div class="srvbadges">${s.id
+        ? `${serverStatusBadge(s)}${serverBtBadge(s)}`
+        : `<span class="badge">${esc(t('srvUnsaved'))}</span>`}</div>
+      ${s.builtin || !s.id ? '' : `<button class="iconbtn mini" type="button" data-srvvis="${i}" title="${esc(t('srvChoose'))} ${s.devices ?? 0}/${s.devices_total ?? 0}">${esc(t('srvChoose'))}</button>`}
+      <button class="iconbtn mini${s.has_token === false ? ' tokempty' : ''}" type="button" data-srvtoken="${i}"
+              title="${esc(s.has_token === false ? t('tokMissing') : t('tokenTitle'))}" ${s.id ? '' : 'disabled'}>🔑</button>
+      ${s.builtin ? '' : `<button class="iconbtn mini danger" type="button" data-srvdel="${i}" title="${esc(t('del'))}">−</button>`}
+    </div>`).join('');
+  list.querySelectorAll('[data-srvname]').forEach(inp =>
+    inp.oninput = () => { srvDraft[+inp.dataset.srvname].name = inp.value; });
+  list.querySelectorAll('[data-srvurl]').forEach(inp =>
+    inp.oninput = () => { srvDraft[+inp.dataset.srvurl].url = inp.value; });
+  list.querySelectorAll('[data-srvdel]').forEach(btn =>
+    btn.onclick = () => { srvDraft.splice(+btn.dataset.srvdel, 1); renderServerRows(); });
+  list.querySelectorAll('[data-srvvis]').forEach(btn =>
+    btn.onclick = () => {
+      syncServerDraft();
+      const srv = srvDraft[+btn.dataset.srvvis];
+      if(srv && srv.id) openVisibility(srv.id);
+    });
+  list.querySelectorAll('[data-srvtoken]').forEach(btn =>
+    btn.onclick = () => { syncServerDraft(); openToken(+btn.dataset.srvtoken); });
+}
+
+function refreshServerBadges(){
+  const list = $('srvlist'); if(!list) return;
+  list.querySelectorAll('.srvrow').forEach(row => {
+    const draft = srvDraft[+row.dataset.i];
+    if(!draft) return;
+    const live = (servers || []).find(s => s.id === draft.id) || draft;
+    const box = row.querySelector('.srvbadges');
+    if(!box) return;
+    const badge = box.querySelector('[data-srvstatus]');
+    if(badge){
+      const st = live.status;
+      badge.className = 'badge ' + ((st === 'online' || st === 'local') ? 'ok'
+                                    : (st === 'offline' ? 'bad' : ''));
+      badge.textContent = st === 'local' ? t('srvLocal') : st === 'online' ? t('online')
+                        : st === 'offline' ? t('offline') : t('connecting');
+      badge.title = [live.version ? `${t('srvVersion')} ${live.version}` : '',
+                     live.error || ''].filter(Boolean).join(' · ');
+    }
+    const bt = box.querySelector('[data-srvbt]');
+    const btHtml = serverBtBadge(live);
+    if(bt){
+      if(btHtml) bt.outerHTML = btHtml; else bt.remove();
+    } else if(btHtml){
+      box.insertAdjacentHTML('beforeend', btHtml);
+    }
+  });
+}
+
+async function openServers(reason){
+  setMenu(false);
+  emptyPrompted = true;
+  try{
+    const r = await fetch('/api/servers', {cache:'no-store'});
+    const d = await r.json();
+    if(d && d.ok && Array.isArray(d.servers)) servers = d.servers;
+  }catch(e){}
+  srvDraft = (servers.length ? servers : [{id:'local', name:t('srvLocal'), url:'',
+                                           builtin:true, status:'local'}]).map(s => ({...s}));
+  $('srvnobt').style.display = reason === 'no-bluetooth' ? '' : 'none';
+  $('srvNewName').value = '';
+  $('srvNewUrl').value = '';
+  $('srvNewToken').value = '';
+  renderServerRows();
+  $('srvmodal').classList.add('show');
+}
+
+function serverEntry(s){
+  return {id: s.id || '', name: (s.name || '').trim(),
+          url: s.builtin ? '' : (s.url || '').trim(),
+          enabled: s.enabled !== false, token: s.token || '',
+          visibleDevices: s.visibleDevices, visibleGroups: s.visibleGroups,
+          hiddenDevices: s.hiddenDevices, hiddenGroups: s.hiddenGroups};
+}
+
+let addServerBusy = false;
+
+function serverAddError(data, url){
+  const target = (data && data.url) || url || '';
+  if(data && data.error === 'invalid_url') return t('srvBadUrl', {url: target});
+  if(data && data.error === 'duplicate') return t('srvDuplicate', {url: target});
+  if(data && data.error === 'incompatible') return t('srvIncompatible', {url: target});
+  if(data && data.error === 'limit') return t('srvLimit');
+  return t('srvSaveFailed') + (data && data.error ? ': ' + data.error : '');
+}
+
+async function addServerNow(){
+  if(addServerBusy) return;
+  const name = ($('srvNewName').value || '').trim();
+  const url = ($('srvNewUrl').value || '').trim();
+  const token = ($('srvNewToken').value || '').trim();
+  if(!url){
+    showToast(t('srvUrlRequired', {name: name || '—'}), true);
+    $('srvNewUrl').focus();
+    return;
+  }
+  addServerBusy = true;
+  const btn = $('srvAdd');
+  const saveBtn = $('srvSave');
+  const label = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = t('srvChecking'); }
+  if(saveBtn) saveBtn.disabled = true;
+  try{
+    const res = await postJson('/api/servers/add', {name, url, token});
+    const data = res.data || {};
+    if(res.ok && data.ok && data.server){
+      const srv = data.server;
+      syncServerDraft();
+      servers = (servers || []).filter(s => s.id !== srv.id).concat(srv);
+      srvDraft = (srvDraft || []).filter(s => s.id !== srv.id).concat({...srv});
+      renderServerRows();
+      $('srvNewName').value = '';
+      $('srvNewUrl').value = '';
+      $('srvNewToken').value = '';
+      syncServerSelects();
+      const display = serverDisplayName(srv);
+      if(data.warning === 'unauthorized')
+        showToast(t('srvAddedToken', {name: display}), true);
+      else if(data.warning === 'unreachable')
+        showToast(t('srvUnreachable', {list: srv.url || display}), true);
+      else
+        showToast(t('srvAdded', {name: display}));
+      await poll();
+    } else {
+      showToast(serverAddError(data, url), true);
+    }
+  } finally {
+    addServerBusy = false;
+    if(btn){ btn.disabled = false; btn.textContent = label; }
+    if(saveBtn) saveBtn.disabled = false;
+  }
+}
+
+async function saveServers(){
+  if(addServerBusy){ showToast(t('srvChecking'), true); return; }
+  syncServerDraft();
+  const blank = s => !(s.url || '').trim() && !(s.name || '').trim()
+                      && !(s.token || '').trim();
+  const missing = srvDraft.find(s => !s.builtin && !blank(s) && !(s.url || '').trim());
+  if(missing){
+    showToast(t('srvUrlRequired', {name: missing.name || missing.id || '—'}), true);
+    $('srvmodal').classList.add('show');
+    const inp = document.querySelector(`#srvlist .srvrow[data-i="${srvDraft.indexOf(missing)}"] [data-srvurl]`);
+    if(inp) inp.focus();
+    return;
+  }
+  const items = srvDraft
+    .filter(s => s.builtin || !blank(s))
+    .map(serverEntry);
+  const res = await postJson('/api/servers', {servers: items});
+  const data = res.data || {};
+  if(res.ok && data.ok){
+    servers = data.servers || servers;
+    syncServerSelects();
+    const dropped = Array.isArray(data.dropped) ? data.dropped : [];
+    if(dropped.length){
+      // keep the rejected rows in the dialog so the address can be fixed
+      const retry = dropped.map(d => ({id:'', name: d.name || '', url: d.url || '',
+                                       token:'', visibleDevices: [], visibleGroups: [],
+                                       enabled:true}));
+      srvDraft = servers.map(s => ({...s})).concat(retry);
+      renderServerRows();
+      $('srvmodal').classList.add('show');
+      showToast(t('srvDropped',
+        {list: dropped.map(d => d.name || d.url || '—').join(', ')}), true);
+      await poll();
+      return;
+    }
+    srvDraft = servers.map(s => ({...s}));
+    renderServerRows();
+    $('srvmodal').classList.remove('show');
+    showToast(t('srvSaved'));
+    if(data.warnings && data.warnings.length)
+      showToast(t('srvUnreachable', {list: data.warnings.join(', ')}), true);
+    if(data.auth && data.auth.length)
+      showToast(t('srvAuthNeeded') + ': ' + data.auth.join(', '), true);
+    await poll();
+    render();
+  } else {
+    showToast(t('srvSaveFailed') + (data.error ? ': ' + data.error : ''), true);
+  }
+}
+
+function renderVisList(target, items, selected, kind){
+  const box = $(target); if(!box) return;
+  if(!items.length){
+    box.innerHTML = `<div class="brow mut">${t(kind === 'dev' ? 'visNoDevices' : 'visNoGroups')}</div>`;
+    return;
+  }
+  box.innerHTML = items.map(x => {
+    const checked = selected.has(x.id) ? 'checked' : '';
+    const extra = kind === 'dev'
+      ? (x.connected ? t('online') : t('offline'))
+      : `${x.online}/${x.members}`;
+    return `<label><input type="checkbox" value="${esc(x.id)}" ${checked}>
+      <span class="nm" title="${esc(x.name)}">${esc(x.name || x.id)}</span>
+      <span class="st">${esc(extra)}</span></label>`;
+  }).join('');
+  box.querySelectorAll('input').forEach(x => x.onchange = visCounts);
+}
+
+function visCounts(){
+  const dev = [...document.querySelectorAll('#visdevices input')];
+  const grp = [...document.querySelectorAll('#visgroups input')];
+  $('visdevcount').textContent = `${dev.filter(x => x.checked).length}/${dev.length}`;
+  $('visgrpcount').textContent = `${grp.filter(x => x.checked).length}/${grp.length}`;
+}
+
+async function openVisibility(sid){
+  syncServerDraft();
+  const srv = (srvDraft || []).find(s => s.id === sid);
+  if(!srv) return;
+  visServer = sid;
+  visData = null;
+  $('visserver').textContent = `${serverDisplayName(srv)} · ${srv.url || ''}`;
+  $('visdevices').innerHTML = '<div class="brow mut">…</div>';
+  $('visgroups').innerHTML = '<div class="brow mut">…</div>';
+  $('visdevcount').textContent = '';
+  $('visgrpcount').textContent = '';
+  $('vismodal').classList.add('show');
+  try{
+    const r = await fetch('/api/servers/catalog?server=' + encodeURIComponent(sid),
+                          {cache:'no-store'});
+    const d = await r.json();
+    if(!d.ok) throw new Error(d.error || 'error');
+    visData = d;
+    const allD = d.devices.map(x => x.id);
+    const allG = d.groups.map(x => x.id);
+    const visD = (srv.visibleDevices === null || srv.visibleDevices === undefined)
+      ? allD : allD.filter(id => srv.visibleDevices.includes(id));
+    const visG = (srv.visibleGroups === null || srv.visibleGroups === undefined)
+      ? allG : allG.filter(id => srv.visibleGroups.includes(id));
+    const hidD = new Set(srv.hiddenDevices || []);
+    const hidG = new Set(srv.hiddenGroups || []);
+    const selD = new Set(visD.filter(id => !hidD.has(id)));
+    const selG = new Set(visG.filter(id => !hidG.has(id)));
+    renderVisList('visdevices', d.devices, selD, 'dev');
+    renderVisList('visgroups', d.groups, selG, 'grp');
+    visCounts();
+  }catch(e){
+    $('visdevices').innerHTML =
+      `<div class="brow mut">${esc(t('visLoadFailed', {err: e.message || e}))}</div>`;
+    $('visgroups').innerHTML = '';
+  }
+}
+
+async function saveVisibility(){
+  if(!visServer || !visData) return;
+  const dev = [...document.querySelectorAll('#visdevices input:checked')].map(x => x.value);
+  const grp = [...document.querySelectorAll('#visgroups input:checked')].map(x => x.value);
+  const res = await postJson('/api/servers/visibility', {
+    server: visServer, visibleDevices: dev, visibleGroups: grp
+  });
+  if(res.ok && res.data && res.data.ok){
+    const srv = res.data.server;
+    servers = (servers || []).map(s => s.id === visServer ? {...s, ...srv} : s);
+    srvDraft = (srvDraft || []).map(s => s.id === visServer ? {...s, ...srv} : s);
+    $('vismodal').classList.remove('show');
+    showToast(t('viewSaved'));
+    await poll();
+    render();
+  } else {
+    showToast(t('viewSaveFailed'), true);
+  }
+}
+
+function visCheckAll(on){
+  document.querySelectorAll('#visdevices input, #visgroups input')
+    .forEach(x => { x.checked = on; });
+  visCounts();
+}
+
+function openToken(i){
+  syncServerDraft();
+  const srv = srvDraft[i];
+  if(!srv) return;
+  tokenIndex = i;
+  $('tokenserver').textContent =
+    `${serverDisplayName(srv)} · ${srv.url || t('srvLocal')}`;
+  const locked = srv.token === undefined;
+  $('tokeninput').value = srv.token || '';
+  $('tokeninput').disabled = locked;
+  $('tokensave').disabled = locked;
+  $('tokengen').style.display = (srv.builtin && !locked) ? '' : 'none';
+  $('tokenmodal').classList.add('show');
+  setTimeout(() => { if(!locked) $('tokeninput').focus(); }, 50);
+}
+
+async function saveToken(){
+  const srv = srvDraft[tokenIndex];
+  if(!srv || srv.token === undefined) return;
+  const token = ($('tokeninput').value || '').trim();
+  const res = srv.builtin
+    ? await postJson('/api/server/token', {token})
+    : await postJson('/api/servers/token', {server: srv.id, token});
+  if(res.ok && res.data && res.data.ok){
+    const saved = res.data.token !== undefined ? res.data.token : token;
+    srv.token = saved;
+    srv.has_token = !!saved;
+    srvDraft = (srvDraft || []).map(x => x.id === srv.id
+      ? {...x, token: saved, has_token: !!saved} : x);
+    servers = (servers || []).map(x => x.id === srv.id
+      ? {...x, token: saved, has_token: !!saved} : x);
+    if($('srvmodal').classList.contains('show')) renderServerRows();
+    $('tokenmodal').classList.remove('show');
+    showToast(t('viewSaved'));
+    await poll();
+    render();
+  } else {
+    showToast(t('viewSaveFailed'), true);
+  }
+}
+
+async function generateToken(){
+  const srv = srvDraft[tokenIndex];
+  if(!srv || !srv.builtin) return;
+  const res = await postJson('/api/server/token', {generate: true});
+  if(res.ok && res.data && res.data.ok){
+    const token = res.data.token || '';
+    $('tokeninput').value = token;
+    srv.token = token;
+    srv.has_token = !!token;
+    srvDraft = (srvDraft || []).map(x => x.id === srv.id
+      ? {...x, token, has_token: !!token} : x);
+    servers = (servers || []).map(x => x.id === srv.id
+      ? {...x, token, has_token: !!token} : x);
+    if($('srvmodal').classList.contains('show')) renderServerRows();
+    showToast(t('viewSaved'));
+  } else {
+    showToast(t('viewSaveFailed'), true);
+  }
+}
+
+async function copyToken(){
+  const value = $('tokeninput').value || '';
+  try{
+    await navigator.clipboard.writeText(value);
+    showToast(t('tokenCopied'));
+  }catch(e){
+    $('tokeninput').select();
+    showToast(t('viewSaveFailed'), true);
+  }
+}
+
+function btMessage(b){
+  if(!b) return '';
+  if(b.reason === 'off') return t('btOff');
+  if(b.reason === 'no_adapter') return t('btNoAdapter');
+  if(b.reason === 'denied') return t('btDenied');
+  return t('btError', {msg: b.message || 'unknown'});
+}
+
+function btShort(b){
+  if(!b || b.ok !== false) return '';
+  if(b.reason === 'off') return t('btShortOff');
+  if(b.reason === 'no_adapter') return t('btShortNoAdapter');
+  if(b.reason === 'denied') return t('btShortDenied');
+  return t('btShortError');
+}
+
+function serverBtBadge(s){
+  const b = (s && s.bluetooth) || {};
+  if(b.ok === true) return `<span class="badge ok" data-srvbt>${esc(t('btOk'))}</span>`;
+  if(b.ok === false && Number(b.checked || 0) > 0)
+    return `<span class="badge bad" data-srvbt title="${esc(btMessage(b))}">${esc(btShort(b))}</span>`;
+  return '';
+}
+
+function infoOtherOpen(){
+  return [...document.querySelectorAll('.modal.show')]
+    .some(m => m.id !== 'infomodal');
+}
+
+function closeInfo(dismiss){
+  const modal = $('infomodal');
+  if(!modal) return;
+  modal.classList.remove('show');
+  clearTimeout(infoTimer);
+  infoTimer = null;
+  if(dismiss) infoDismissed = infoSig;
+}
+
+function resetInfo(){
+  if($('infomodal') && $('infomodal').classList.contains('show')) closeInfo(false);
+  infoSig = '';
+  infoDismissed = '';
+}
+
+function showInfoLines(lines){
+  if(!lines.length){ resetInfo(); return; }
+  if(!booted || infoOtherOpen()) return;
+  const sig = lines.join('\n');
+  if(sig === infoDismissed) return;
+  const open = $('infomodal').classList.contains('show');
+  if(open && sig === infoSig){
+    // keep the running timeout; also work if timers are throttled in a background tab
+    if(Date.now() - infoShownAt >= INFO_TIMEOUT_MS) closeInfo(true);
+    return;
+  }
+  if(sig !== infoSig || !open){
+    infoSig = sig;
+    infoShownAt = Date.now();
+    $('infotext').innerHTML = lines.map(l => `<div>${esc(l)}</div>`).join('');
+    $('infotimer').innerHTML = '<i></i>';   // restart the countdown
+  }
+  $('infomodal').classList.add('show');
+  clearTimeout(infoTimer);
+  infoTimer = setTimeout(() => closeInfo(true), INFO_TIMEOUT_MS);
+}
+
+function renderServerWarnings(){
+  const lines = [];
+  const remotes = (servers || []).filter(s => s.id !== 'local');
+  for(const s of servers || []){
+    if(s.id === 'local'){
+      const b = s.bluetooth || {};
+      // a pure hub without local batteries must not nag about its own adapter
+      if(b.ok === false && Number(b.checked || 0) > 0
+         && (!remotes.length || Number(s.devices || 0) > 0)){
+        lines.push(btMessage(b));
+      }
+      continue;
+    }
+    if(s.status === 'offline'){
+      lines.push(`${serverDisplayName(s)}: ${t('srvUnreachableShort')}`);
+      continue;
+    }
+    const b = s.bluetooth || {};
+    if(b.ok === false && Number(b.checked || 0) > 0)
+      lines.push(`${serverDisplayName(s)}: ${btMessage(b)}`);
+  }
+  if(!lines.length){ resetInfo(); return; }
+  showInfoLines(lines);
+}
+
 function chip(x){
   const st = connState(x);
   const on = st === 'live';
@@ -1219,8 +1667,8 @@ function chip(x){
   const title = (has && !on) ? archiveTitle(x) : name;
   return `<div class="chip ${x.kind==='group'?'grp':''} ${x.id===sel?'sel':''} ${has&&!on?'stale':''}" data-id="${x.id}" aria-busy="${st==='connecting'}" title="${esc(title)}">
     <span class="dot ${on?'on':(st==='offline'?'off':'wait')}"></span>
-    <span class="nm" title="${esc(name)}">${short}${cap ? ' <span class="cap">'+cap+'</span>' : ''}</span>
-    <span class="soc">${has ? x.data.soc+'%' : '--'}</span>
+    <span class="nm" title="${esc(name)}">${short}${cap ? ' <span class="cap">'+cap+'</span>' : ''}</span>${serverBadge(x)}
+    <span class="soc">${has ? x.data.soc+'%' : '--'}</span>${x.shared ? `<span class="chipshare" title="${esc(t('share'))}">⇄</span>` : ''}
   </div>`;
 }
 
@@ -1266,12 +1714,10 @@ function renderChips(){
     `<div class="chipbtns">
        <div class="chip add" id="addbat"><span>＋</span><span class="nm">${t('addBat')}</span></div>
        <div class="chip add grpbtn" id="addgrp"><span>＋</span><span class="nm">${t('addGroup')}</span></div>
-       <div class="chip add airbtn" id="airbtn"><span>📡</span><span class="nm">${t('airBtn')}</span></div>
      </div>`;
   document.querySelectorAll('.chip[data-id]').forEach(el => el.onclick = () => select(el.dataset.id));
   $('addgrp').onclick = () => openModal(null);
   $('addbat').onclick = () => openBatteryModal();
-  $('airbtn').onclick = openScan;
 }
 
 function ago(ts){
@@ -1282,64 +1728,249 @@ function ago(ts){
   return t('agoD', {n: Math.round(s/86400)});
 }
 
-function renderScan(){
-  const items = scan.items || [];
-  const seen = scan.seen || [];
-  const onlyBat = !!(cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries);
-  const chk = $('chkOnlyBat');
-  if(chk) chk.checked = onlyBat;
-  const air = onlyBat ? items.filter(i => isBatName(i.name || i.label || '')) : items;
-  const tabAir = document.querySelector('#scantabs [data-t="air"]');
-  const tabHist = document.querySelector('#scantabs [data-t="hist"]');
-  if(tabAir) tabAir.textContent = t('tabAir', {n: air.length});
-  if(tabHist) tabHist.textContent = t('tabHist', {n: seen.length});
-  $('clearhist').style.display = (scanMode === 'hist') ? '' : 'none';
-  if(!$('smodal').classList.contains('show') || scan.ts === scanRenderedTs) return;
-  scanRenderedTs = scan.ts;
+function scanSortValue(mode, key, r){
+  if(key === 'name') return String(r.name || r.label || '').replace(/^P-/, '').toLowerCase();
+  if(key === 'addr') return String(r.address || r.uid || '').toLowerCase();
+  if(key === 'rssi') return Number(mode === 'hist' ? r.last_rssi : r.rssi) || -999;
+  if(key === 'last') return Number(r.last_seen) || 0;
+  if(key === 'count') return Number(r.count) || 0;
+  if(key === 'status'){
+    if(r.connected) return 0;
+    if(r.ffe0) return 1;
+    if(r.known) return 2;
+    if(r.ignored) return 3;
+    return 4;
+  }
+  return '';
+}
 
-  if(scanMode === 'hist'){
-    $('scanlist').innerHTML =
-      `<div class="row seen head"><div>${t('thDevice')}</div><div>${t('thAddr')}</div>
-       <div class="num">${t('thLast')}</div><div class="num">${t('thCount')}</div>
-       <div class="num">RSSI</div></div>` +
-      (seen.length ? seen.slice(0, 150).map(r => {
+function sortScanRows(mode, rows){
+  const s = scanSort[mode] || {key:'name', dir:1};
+  const dir = s.dir < 0 ? -1 : 1;
+  return rows.slice().sort((a, b) => {
+    const av = scanSortValue(mode, s.key, a);
+    const bv = scanSortValue(mode, s.key, b);
+    if(av < bv) return -1 * dir;
+    if(av > bv) return 1 * dir;
+    return String(a.address || a.uid || '')
+      .localeCompare(String(b.address || b.uid || ''));
+  });
+}
+
+function scanHead(mode, key, label, cls){
+  const s = scanSort[mode] || {};
+  const arrow = s.key === key ? (s.dir < 0 ? ' ▼' : ' ▲') : '';
+  return `<div class="${cls || ''}"><button type="button" class="scansort"
+    data-sort="${key}">${esc(label)}${arrow}</button></div>`;
+}
+
+function scanPager(mode, total){
+  const pages = Math.max(1, Math.ceil(total / SCAN_PAGE));
+  if(pages <= 1) return '';
+  const page = Math.min(scanPage[mode] || 0, pages - 1);
+  return `<div class="scanpage">
+    <button class="iconbtn mini" type="button" data-page="-1" ${page ? '' : 'disabled'}
+      title="${esc(t('prevPage'))}">‹</button>
+    <span class="mut">${page + 1} / ${pages}</span>
+    <button class="iconbtn mini" type="button" data-page="1" ${page < pages - 1 ? '' : 'disabled'}
+      title="${esc(t('nextPage'))}">›</button>
+  </div>`;
+}
+
+function setScanSort(key){
+  const mode = scanMode;
+  const cur = scanSort[mode] || {key, dir:-1};
+  const natural = (key === 'name' || key === 'addr' || key === 'status') ? 1 : -1;
+  scanSort[mode] = {key, dir: cur.key === key ? -cur.dir : natural};
+  scanPage[mode] = 0;
+  scanRenderedTs = -1;
+  renderScan();
+}
+
+function setScanPage(delta){
+  const mode = scanMode;
+  scanPage[mode] = Math.max(0, (scanPage[mode] || 0) + delta);
+  scanRenderedTs = -1;
+  renderScan();
+}
+
+function historyKey(){
+  const server = $('sserver') ? $('sserver').value : 'all';
+  const page = Math.max(0, scanPage.hist || 0);
+  const sort = (scanSort.hist && scanSort.hist.key) || 'last';
+  const dir = (scanSort.hist && scanSort.hist.dir) < 0 ? 'desc' : 'asc';
+  const only = (cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries) ? 1 : 0;
+  return [server, page, sort, dir, only].join('|');
+}
+
+async function loadScanHistory(){
+  if(histBusy) return;
+  const server = $('sserver') ? $('sserver').value : 'all';
+  const page = Math.max(0, scanPage.hist || 0);
+  const sort = (scanSort.hist && scanSort.hist.key) || 'last';
+  const dir = (scanSort.hist && scanSort.hist.dir) < 0 ? 'desc' : 'asc';
+  const only = (cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries) ? 1 : 0;
+  const key = [server, page, sort, dir, only].join('|');
+  const seq = ++histSeq;
+  const scanTs = scan.ts;
+  histBusy = true;
+  histKey = key;
+  try{
+    const url = '/api/scan/history?server=' + encodeURIComponent(server)
+      + '&offset=' + (page * SCAN_PAGE) + '&limit=' + SCAN_PAGE
+      + '&sort=' + encodeURIComponent(sort) + '&dir=' + dir + '&only=' + only;
+    const r = await fetch(url, {cache:'no-store'});
+    const d = await r.json();
+    if(seq !== histSeq) return;
+    if(d && d.ok){
+      histItems = Array.isArray(d.items) ? d.items : [];
+      histTotal = Number(d.total || 0);
+    } else {
+      histItems = []; histTotal = 0;
+    }
+    histScanTs = scanTs;
+  }catch(e){
+    if(seq === histSeq){ histItems = []; histTotal = 0; histScanTs = scanTs; }
+  }
+  histBusy = false;
+  if(seq === histSeq) renderScan();
+}
+
+function wireScanTable(){
+  document.querySelectorAll('#scanlist [data-sort]').forEach(b =>
+    b.onclick = () => setScanSort(b.dataset.sort));
+  document.querySelectorAll('#scanlist [data-page]').forEach(b =>
+    b.onclick = () => setScanPage(+b.dataset.page));
+}
+
+function renderHistory(){
+  const head = `<div class="row seen head">` +
+    scanHead('hist', 'name', t('thDevice')) +
+    scanHead('hist', 'addr', t('thAddr')) +
+    scanHead('hist', 'last', t('thLast'), 'num') +
+    scanHead('hist', 'count', t('thCount'), 'num') +
+    scanHead('hist', 'rssi', 'RSSI', 'num') + `</div>`;
+  const body = histBusy && !histItems.length
+    ? `<div class="row seen"><div class="mut">…</div></div>`
+    : histItems.length ? histItems.map(r => {
         const nm = r.name ? r.name.replace(/^P-/,'') : (r.label || t('unnamed'));
         const when = r.in_air ? `<span class="badge ok">${t('inAir')}</span>` : ago(r.last_seen);
+        const bms = r.ffe0 ? '<span class="badge grp">BMS</span>' : '';
         const badges = [
           r.connected ? `<span class="badge ok">${t('stConnected')}</span>` : '',
-          r.ignored ? `<span class="badge">${t('stRemoved')}</span>` : '',
-          r.ffe0 ? '<span class="badge grp">BMS</span>' : ''
+          r.known ? `<span class="badge ok">${t('stAdded')}</span>` : '',
+          r.ignored ? `<span class="badge">${t('stRemoved')}</span>` : ''
         ].filter(Boolean).join(' ');
-        const addBtn = (r.ffe0 && isBatName(r.name) && (!r.known || r.ignored))
-          ? ` <button class="iconbtn mini" data-add="${r.address}">${t('addDo')}</button>` : '';
-        return `<div class="row seen ${r.known?'lnk':''}" data-id="${r.address}" data-known="${r.known?1:0}">
-          <div>${nm} ${badges}${addBtn}</div>
+        const addBtn = (r.ffe0 && isBatName(r.name) && (r.server || 'local') === 'local'
+                        && (!r.known || r.ignored))
+          ? ` <button class="iconbtn mini" data-add="${r.address}" data-server="local">${t('addDo')}</button>` : '';
+        return `<div class="row seen ${r.known?'lnk':''}" data-id="${r.uid || r.address}" data-known="${r.known?1:0}">
+          <div>${nm}${bms ? ' ' + bms : ''}${serverBadge(r)}${badges ? ' ' + badges : ''}${addBtn}</div>
           <div class="mut">${r.address}</div>
           <div class="num">${when}</div>
           <div class="num">${r.count}</div>
-          <div class="num">${r.last_rssi} dBm</div></div>`;
-      }).join('') : `<div class="row seen"><div class="mut">${t('emptyHistory')}</div></div>`);
+          <div class="num">${r.last_rssi === null || r.last_rssi === undefined ? '—' : r.last_rssi + ' dBm'}</div></div>`;
+      }).join('') : `<div class="row seen"><div class="mut">${t('emptyHistory')}</div></div>`;
+  const pages = Math.max(1, Math.ceil(histTotal / SCAN_PAGE));
+  if((scanPage.hist || 0) >= pages) scanPage.hist = pages - 1;
+  $('scanlist').innerHTML = head + body + scanPager('hist', histTotal);
+  wireScanTable();
+}
+
+function renderScan(){
+  const filter = $('sserver') ? $('sserver').value : 'all';
+  const keep = x => !filter || filter === 'all' || x.server === filter;
+  const byUid = new Map();
+  const seenByUid = new Map();
+  (scan.seen || []).forEach(r => {
+    const key = r.uid || r.address;
+    if(key) seenByUid.set(key, r);
+  });
+  (scan.items || []).forEach(i => byUid.set(i.uid || i.address, i));
+  (scanLive || []).forEach(i => {
+    const key = i.uid || i.address;
+    byUid.set(key, {...(byUid.get(key) || {}), ...i, in_air: true});
+  });
+  // A connected battery does not advertise, so merge online configured devices
+  // into "In air" and reuse the RSSI of their last advertisement (if known).
+  (devices || []).forEach(d => {
+    const key = d.id;
+    const row = byUid.get(key);
+    if(row){
+      byUid.set(key, {...row, known: true,
+                      connected: !!row.connected || isOnline(d),
+                      label: row.label || d.name});
+      return;
+    }
+    if(!isOnline(d)) return;
+    const last = seenByUid.get(key) || {};
+    const rssi = (last.last_rssi === null || last.last_rssi === undefined)
+      ? null : last.last_rssi;
+    byUid.set(key, {
+      uid: key, address: deviceRawId(d), name: d.name || key, label: d.name || '',
+      server: d.server || 'local', server_name: d.server_name || '',
+      connected: true, known: true, in_air: true, ffe0: true,
+      rssi, rssi_stale: rssi !== null, last_seen: last.last_seen ?? null,
+      ignored: false
+    });
+  });
+  const items = [...byUid.values()].filter(keep);
+  const onlyBat = !!(cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries);
+  const chk = $('chkOnlyBat');
+  if(chk) chk.checked = onlyBat;
+  const air = onlyBat ? items.filter(i => i.known || isBatName(i.name || i.label || '')) : items;
+  const tabAir = document.querySelector('#scantabs [data-t="air"]');
+  const tabHist = document.querySelector('#scantabs [data-t="hist"]');
+  if(tabAir) tabAir.textContent = t('tabAir', {n: air.length});
+  if(tabHist) tabHist.textContent = t('tabHist', {n: histKey ? histTotal : Number(scan.seen_total || 0)});
+  $('clearhist').style.display = (scanMode === 'hist') ? '' : 'none';
+  if(!$('smodal').classList.contains('show')) return;
+
+  if(scanMode === 'hist'){
+    const key = historyKey();
+    if(key !== histKey && !histBusy){ histItems = []; histTotal = 0; }
+    if((key !== histKey || scan.ts !== histScanTs) && !histBusy) loadScanHistory();
+    renderHistory();
     return;
   }
 
-  $('scanlist').innerHTML =
-    `<div class="row scan head"><div>${t('thDevice')}</div><div>${t('thAddr')}</div>
-     <div class="num">RSSI</div><div class="num">${t('thStatus')}</div></div>` +
-    (air.length ? air.map(i => {
-      const status = i.connected ? `<span class="badge ok">${t('stConnected')}</span>`
-        : i.known ? `<span class="badge bad">${t('stOffline')}</span>`
-        : i.ignored ? `<span class="badge">${t('stRemoved')}</span>`
-        : (i.ffe0 ? `<span class="badge warn">${t('stNew')}</span>` : '<span class="badge">—</span>');
-      const action = (i.ffe0 && isBatName(i.name) && (!i.known || i.ignored))
-        ? `<button class="iconbtn mini" data-add="${i.address}">${t('connect')}</button>`
-        : status;
-      const nm = i.name ? i.name.replace(/^P-/,'') : (i.label || t('unnamed'));
-      return `<div class="row scan ${i.known?'lnk':''}" data-id="${i.address}" data-known="${i.known?1:0}">
-        <div>${nm}${i.ignored?' <span class="badge">'+t('stRemoved')+'</span>':''} ${i.ffe0?'<span class="badge grp">BMS</span>':''}</div>
-        <div class="mut">${i.address}</div>
-        <div class="num">${i.rssi} dBm</div>
-        <div class="num">${action}</div></div>`;
-    }).join('') : `<div class="row scan"><div class="mut">${t('nothingFound')}</div></div>`);
+  const onlineSig = (devices || []).filter(isOnline).map(d => d.id).join(',');
+  if(scan.ts === scanRenderedTs && onlineSig === scanRenderedSig) return;
+  scanRenderedTs = scan.ts;
+  scanRenderedSig = onlineSig;
+  const mode = 'air';
+  const rows = sortScanRows(mode, air);
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / SCAN_PAGE));
+  if((scanPage[mode] || 0) >= pages) scanPage[mode] = pages - 1;
+  const page = Math.max(0, scanPage[mode] || 0);
+  const pageRows = rows.slice(page * SCAN_PAGE, (page + 1) * SCAN_PAGE);
+  const head = `<div class="row scan head">` +
+    scanHead('air', 'name', t('thDevice')) +
+    scanHead('air', 'addr', t('thAddr')) +
+    scanHead('air', 'rssi', 'RSSI', 'num') +
+    scanHead('air', 'status', t('thStatus'), 'num') + `</div>`;
+  const body = pageRows.length ? pageRows.map(i => {
+    const status = i.connected ? `<span class="badge ok">${t('stConnected')}</span>`
+      : i.known ? `<span class="badge bad">${t('stOffline')}</span>`
+      : i.ignored ? `<span class="badge">${t('stRemoved')}</span>`
+      : (i.ffe0 ? `<span class="badge warn">${t('stNew')}</span>` : '');
+    const action = (i.ffe0 && isBatName(i.name) && (i.server || 'local') === 'local'
+                    && (!i.known || i.ignored))
+      ? `<button class="iconbtn mini" data-add="${i.address}" data-server="local">${t('connect')}</button>`
+      : status;
+    const nm = i.name ? i.name.replace(/^P-/,'') : (i.label || t('unnamed'));
+    const rssiEmpty = i.rssi === null || i.rssi === undefined;
+    const rssi = rssiEmpty ? '—' : `${i.rssi} dBm${i.rssi_stale ? '*' : ''}`;
+    const rssiTitle = i.rssi_stale ? ` title="${esc(t('rssiLast'))}"` : '';
+    return `<div class="row scan ${i.known?'lnk':''}" data-id="${i.uid || i.address}" data-known="${i.known?1:0}">
+      <div>${nm}${i.ffe0?' <span class="badge grp">BMS</span>':''}${serverBadge(i)}${i.known?` <span class="badge ok">${t('stAdded')}</span>`:''}${i.ignored?' <span class="badge">'+t('stRemoved')+'</span>':''}</div>
+      <div class="mut">${i.address}</div>
+      <div class="num${i.rssi_stale ? ' mut' : ''}"${rssiTitle}>${rssi}</div>
+      <div class="num">${action}</div></div>`;
+  }).join('') : `<div class="row scan"><div class="mut">${t('nothingFound')}</div></div>`;
+  $('scanlist').innerHTML = head + body + scanPager(mode, total);
+  wireScanTable();
 }
 
 function select(id){
@@ -1372,9 +2003,10 @@ function memberRow(m){
   const on = m.connected && m.pack_v !== undefined;
   const has = m.pack_v !== undefined;
   const temp = m.cell_temp_c === null || m.cell_temp_c === undefined ? '--' : m.cell_temp_c+'°C';
-  return `<div class="row mem ${has && !on ? 'stale' : ''}" data-dev="${m.id||''}"
+  const known = m.id && devices.some(d => d.id === m.id);
+  return `<div class="row mem ${has && !on ? 'stale' : ''}" data-dev="${known ? m.id : ''}"
        title="${has && !on ? esc(archiveTitle(m)) : ''}">
-    <div><span class="dot ${on?'on':(has?'off':'off')}"></span> ${m.name.replace('12100BNNA70-','')}</div>
+    <div><span class="dot ${on?'on':(has?'off':'off')}"></span> ${m.name.replace('12100BNNA70-','')}${serverBadge(m)}</div>
     <div class="num">${has ? fmt(m.pack_v,3)+' V' : '--'}</div>
     <div class="num">${has ? (m.current_a>0?'+':'')+fmt(m.current_a,2)+' A' : '--'}</div>
     <div class="num">${has ? m.soc+' %' : '--'}</div>
@@ -1404,21 +2036,10 @@ async function openAbout(){
   $('amodal').classList.add('show');
 }
 
-function renderBt(){
-  const el = $('btbanner'), txt = $('bttext');
-  if(!bt || bt.ok !== false){ el.style.display = 'none'; return; }
-  el.style.display = '';
-  el.className = 'btbanner' + ((bt.reason === 'off' || bt.reason === 'denied') ? '' : ' bad');
-  if(bt.reason === 'off') txt.textContent = t('btOff');
-  else if(bt.reason === 'no_adapter') txt.textContent = t('btNoAdapter');
-  else if(bt.reason === 'denied') txt.textContent = t('btDenied');
-  else txt.textContent = t('btError', {msg: bt.message || 'unknown'});
-}
-
 function render(){
   renderChips();
   renderScan();
-  renderBt();
+  renderServerWarnings();
   renderRange();
   const x = cur();
   const st = connState(x);
@@ -1426,12 +2047,12 @@ function render(){
   const avail = hasData(x);
   const g = isGroup(x);
   $('dot').className = 'dot ' + ((serverDown || st === 'offline') ? 'off' : (on ? 'on' : 'wait'));
-  $('name').textContent = x ? (isGroup(x) && capLabel(x) ? `${x.name} · ${capLabel(x)}` : x.name.replace(/^P-/, '')) : 'Power Peasant';
-  $('edit').style.display = g ? '' : 'none';
-  $('remove').style.display = (x && !g) ? '' : 'none';
+  const pageTitle = x ? (isGroup(x) && capLabel(x) ? `${x.name} · ${capLabel(x)}` : x.name.replace(/^P-/, '')) : 'Power Peasant';
+  $('name').textContent = (x && x.remote) ? `${pageTitle} · ${x.server_name || x.server}` : pageTitle;
+  $('edit').style.display = x ? '' : 'none';
   let statusText;
   if(serverDown) statusText = t('monitorOffline');
-  else if(!x) statusText = t('searching');
+  else if(!x) statusText = t('noBatteries');
   else if(on) statusText = g
     ? t('grpStatus', {on:x.data.online, tot:x.data.members_total,
                       part:(x.data.partial ? t('partial') : ''),
@@ -1834,20 +2455,70 @@ function drawChart(){
 }
 
 // ---- add battery modal ----
+let battCatalog = {};
+
+function catalogErrorText(err){
+  const text = String(err || '');
+  if(/401|unauthor|token/i.test(text)) return t('srvAuthNeeded');
+  if(/not responded|unreachable|timed out|refused/i.test(text)) return t('srvUnreachableShort');
+  return text;
+}
+
 function batteryCandidates(){
   const map = new Map();
   (scan.items || []).forEach(i => {
-    if(i.ffe0 && !i.known && isBatName(i.name)) map.set(i.address, {
-      address:i.address, name:i.name, rssi:i.rssi, ignored:!!i.ignored, in_air:true
-    });
+    if((i.server || 'local') !== 'local') return;
+    if(i.ffe0 && !i.known && isBatName(i.name)){
+      const uid = i.uid || i.address;
+      map.set(uid, {
+        uid, address:i.address, name:i.name, rssi:i.rssi, ignored:!!i.ignored,
+        in_air:true, server:i.server || 'local', server_name:i.server_name || ''
+      });
+    }
   });
   (scan.seen || []).forEach(r => {
+    if((r.server || 'local') !== 'local') return;
     if(!r.ffe0 || r.known || !isBatName(r.name)) return;
-    const c = map.get(r.address);
+    const uid = r.uid || r.address;
+    const c = map.get(uid);
     if(c){ c.ignored = !!r.ignored; c.name = c.name || r.name; }
-    else map.set(r.address, {
-      address:r.address, name:r.name, rssi:r.last_rssi, ignored:!!r.ignored,
-      in_air:false, last_seen:r.last_seen
+    else map.set(uid, {
+      uid, address:r.address, name:r.name, rssi:r.last_rssi, ignored:!!r.ignored,
+      in_air:false, last_seen:r.last_seen,
+      server:r.server || 'local', server_name:r.server_name || ''
+    });
+  });
+  const local = (servers || []).find(s => s.id === 'local');
+  (local && local.hidden_devices || []).forEach(d => {
+    const uid = d.address || d.id;
+    const c = map.get(uid);
+    if(c){ c.hiddenLocal = true; c.shown = false; return; }
+    map.set(uid, {
+      uid, address: uid, name: d.name || uid, rssi: null, ignored: false,
+      in_air: false, last_seen: null, server: 'local', server_name: '',
+      hiddenLocal: true, shown: false, shared: !!d.shared
+    });
+  });
+  Object.entries(battCatalog).forEach(([sid, data]) => {
+    if(!data || data.error) return;
+    const srv = (servers || []).find(s => s.id === sid) || {};
+    const sname = serverDisplayName(srv) || (data.server && data.server.name) || sid;
+    (data.devices || []).forEach(d => {
+      const uid = sid + '/' + d.id;
+      const shown = (devices || []).some(x => x.id === uid);
+      const c = map.get(uid);
+      if(c){
+        c.remoteKnown = true;
+        c.shown = shown;
+        c.server = sid;
+        c.server_name = sname;
+        return;
+      }
+      map.set(uid, {
+        uid, address: d.id, name: d.name || d.id, rssi: null, ignored: false,
+        in_air: false, last_seen: null, server: sid, server_name: sname,
+        remoteKnown: true, shown, shared: d.shared !== false
+      });
     });
   });
   return [...map.values()].sort((a,b) =>
@@ -1856,27 +2527,96 @@ function batteryCandidates(){
 
 function renderBatteryList(){
   const q = ($('bfilter').value || '').trim().toLowerCase();
+  const srv = $('bserver') ? $('bserver').value : 'all';
   const list = batteryCandidates().filter(c =>
-    !q || (c.name||'').toLowerCase().includes(q) || c.address.toLowerCase().includes(q));
-  $('blist').innerHTML = list.length ? list.map(c => `
-    <div class="brow">
+    (srv === 'all' || !srv || c.server === srv) &&
+    (!q || (c.name||'').toLowerCase().includes(q) || c.address.toLowerCase().includes(q)));
+  const errors = Object.entries(battCatalog)
+    .filter(([sid, d]) => d && d.error && (srv === 'all' || srv === sid))
+    .map(([sid, d]) => {
+      const server = (servers || []).find(s => s.id === sid) || {};
+      return `<div class="brow mut"><div class="nm">${esc(serverDisplayName(server) || sid)}
+        <div class="mut">${esc(catalogErrorText(d.error))}</div></div></div>`;
+    });
+  $('blist').innerHTML = (list.length || errors.length) ? list.map(c => {
+    const shown = !!c.shown;
+    const action = c.remoteKnown
+      ? (shown ? `<span class="badge ok">${esc(t('battOnHub'))}</span>`
+               : `<button class="iconbtn mini" data-bshow="${esc(c.server)}"
+                    data-bid="${esc(c.address)}">${esc(t('addDo'))}</button>`)
+      : `<button class="iconbtn mini" data-badd="${esc(c.address)}"
+           data-bserver="${esc(c.server)}"${c.hiddenLocal ? ' data-bhidden="1"' : ''}>${esc(t('addDo'))}</button>`;
+    const sub = c.in_air ? `${c.address} · ${c.rssi} dBm`
+      : c.last_seen ? `${c.address} · ${ago(c.last_seen)}` : c.address;
+    return `<div class="brow">
       <div class="nm">
-        <div>${c.name ? c.name.replace(/^P-/,'') : t('unnamed')}</div>
-        <div class="mut">${c.address} · ${c.in_air ? (c.rssi + ' dBm') : ago(c.last_seen)}</div>
+        <div>${c.name ? esc(c.name.replace(/^P-/,'')) : esc(t('unnamed'))}${serverBadge(c)}${c.shared ? ` <span class="browshare" title="${esc(t('share'))}">⇄</span>` : ''}</div>
+        <div class="mut">${esc(sub)}</div>
       </div>
       <div>${c.ignored ? `<span class="badge">${t('stRemoved')}</span>` : ''}
-           ${c.in_air ? `<span class="badge ok">${t('inAir')}</span>` : `<span class="badge">${t('notInAir')}</span>`}</div>
-      <button class="iconbtn mini" data-badd="${c.address}">${t('addDo')}</button>
-    </div>`).join('')
+           ${c.remoteKnown || c.hiddenLocal ? '' : (c.in_air ? `<span class="badge ok">${t('inAir')}</span>`
+                                            : `<span class="badge">${t('notInAir')}</span>`)}</div>
+      ${action}
+    </div>`;
+  }).join('') + errors.join('')
     : `<div class="brow mut">${t('noAvailable')}</div>`;
   document.querySelectorAll('[data-badd]').forEach(b => b.onclick = () => addBattery(b));
+  document.querySelectorAll('[data-bshow]').forEach(b => b.onclick = () => addRemoteBattery(b));
+}
+
+async function loadBatteryCatalog(){
+  const remotes = (servers || []).filter(s => s.id !== 'local');
+  battCatalog = {};
+  await Promise.all(remotes.map(async s => {
+    try{
+      const r = await fetch('/api/servers/catalog?server=' + encodeURIComponent(s.id),
+                            {cache:'no-store'});
+      const d = await r.json();
+      battCatalog[s.id] = (d && d.ok) ? d : {error: (d && d.error) || 'error'};
+    }catch(e){
+      battCatalog[s.id] = {error: String(e)};
+    }
+  }));
+  if($('bmodal').classList.contains('show')) renderBatteryList();
+}
+
+async function addRemoteBattery(btn){
+  const label = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = '…'; }
+  const res = await postJson('/api/servers/show', {
+    server: btn.dataset.bshow, kind: 'device', id: btn.dataset.bid
+  });
+  if(res.ok && res.data && res.data.ok){
+    showToast(t('added', {name: btn.dataset.bid}));
+  } else {
+    showToast(t('addFailed', {err: apiError(res)}), true);
+  }
+  await poll();
+  renderBatteryList(); render();
+  if(btn && btn.isConnected){ btn.disabled = false; btn.textContent = label; }
+}
+
+async function unhideLocalBattery(btn){
+  const label = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = '…'; }
+  const addr = btn.dataset.badd;
+  const res = await postJson('/api/devices/update', {address: addr, hidden: false});
+  if(res.ok && res.data && res.data.ok){
+    showToast(t('added', {name: res.data.name || addr}));
+  } else {
+    showToast(t('addFailed', {err: apiError(res)}), true);
+  }
+  await poll();
+  battTs = -1;
+  renderBatteryList(); render();
+  if(btn && btn.isConnected){ btn.disabled = false; btn.textContent = label; }
 }
 
 // single add path for every "＋ Add" button (battery dialog and scan history)
-async function addDeviceByAddr(addr, btn){
+async function addDeviceByAddr(addr, btn, server){
   const label = btn ? btn.textContent : '';
   if(btn){ btn.disabled = true; btn.textContent = '…'; }
-  const res = await postJson('/api/devices', {address: addr});
+  const res = await postJson('/api/devices', {address: addr, server: server || 'local'});
   if(res.ok && res.data && res.data.ok){
     const dup = res.data.added === false;
     showToast(t(dup ? 'alreadyAdded' : 'added', {name: res.data.name || addr}));
@@ -1889,96 +2629,311 @@ async function addDeviceByAddr(addr, btn){
   if(btn && btn.isConnected){ btn.disabled = false; btn.textContent = label; }
 }
 
-function addBattery(btn){ return addDeviceByAddr(btn.dataset.badd, btn); }
+function addBattery(btn){
+  if(btn.dataset.bhidden === '1') return unhideLocalBattery(btn);
+  return addDeviceByAddr(btn.dataset.badd, btn, btn.dataset.bserver || 'local');
+}
 
 function openBatteryModal(){
   $('bfilter').value = '';
+  emptyPrompted = true;
   battTs = -1;
+  battCatalog = {};
+  syncServerSelects();
   renderBatteryList();
   $('bmodal').classList.add('show');
   setTimeout(() => $('bfilter').focus(), 50);
+  loadBatteryCatalog();
+  const target = $('bserver') ? $('bserver').value : 'all';
+  const srv = (servers || []).find(s => s.id === target);
+  const canScan = target === 'all' ? (servers || []).some(serverCanScan) : serverCanScan(srv);
+  if(canScan && scanStale(target)) manualScan(null, target);
 }
 
 // ---- groups modal ----
 function openModal(group){
   editing = group;
+  const remote = !!(group && group.remote);
+  const poolValue = d => remote
+    ? (d.address || String(d.id).slice(String(group.server).length + 1))
+    : d.id;
+  const base = remote ? devices.filter(d => d.server === group.server) : devices;
+  const poolMap = new Map();
+  base.forEach(d => poolMap.set(poolValue(d), d));
+  // keep hidden members available in the editor: hiding a chip must not drop it
+  if(group){
+    (group.data && group.data.members || []).forEach(m => {
+      const id = String(m.id || '');
+      const sid = m.server || group.server || 'local';
+      const key = remote
+        ? id.replace(new RegExp('^' + String(group.server) + '/'), '')
+        : id;
+      if(!key || poolMap.has(key)) return;
+      poolMap.set(key, {
+        id, address: remote ? key : undefined, name: m.name || key,
+        connected: !!m.connected, server: sid, server_name: m.server_name || ''
+      });
+    });
+  }
+  const pool = [...poolMap.values()];
   $('mtitle').textContent = group ? t('editGroup') : t('newGroup');
   $('gname').value = group ? group.name : '';
+  $('gshare').checked = group ? (!remote && !!group.shared) : false;
   $('gmode').value = group ? (group.data && group.data.mode || 'parallel') : 'parallel';
-  const members = new Set(group ? (group.members || []) : []);
-  $('gmembers').innerHTML = devices.length
-    ? devices.map(d => `<label><input type="checkbox" value="${d.name}" ${members.has(d.name)?'checked':''}>
-        <span class="nm" title="${d.name}">${d.name}</span>
-        <span class="st">${d.connected ? t('online') : t('offline')}</span></label>`).join('')
+  const members = new Set();
+  (group ? (group.members || []) : []).forEach(m => {
+    if(remote){ members.add(String(m)); return; }
+    if(pool.some(d => poolValue(d) === m)){ members.add(m); return; }
+    // legacy groups stored battery names instead of ids
+    const hits = pool.filter(d => d.name === m);
+    members.add(hits.length === 1 ? poolValue(hits[0]) : m);
+  });
+  $('gmembers').innerHTML = pool.length
+    ? pool.map(d => {
+        const value = poolValue(d);
+        return `<label><input type="checkbox" value="${esc(value)}" ${members.has(value)?'checked':''}>
+          <span class="nm" title="${esc(d.name)}">${esc(d.name)}${serverBadge(d)}</span>
+          <span class="st">${d.connected ? t('online') : t('offline')}</span></label>`;
+      }).join('')
     : `<div style="padding:10px 12px" class="mut">${t('noDevices')}</div>`;
+  const showHidden = !group && hiddenGroups.length > 0;
+  $('ghiddenwrap').style.display = showHidden ? '' : 'none';
+  $('ghidden').innerHTML = showHidden
+    ? hiddenGroups.map(g => `<div class="brow">
+        <div class="nm" title="${esc(g.name)}">${esc(g.name)}</div>
+        <button class="iconbtn mini" type="button" data-grestore="${esc(g.id)}">${esc(t('restore'))}</button>
+      </div>`).join('')
+    : '';
+  $('ghidden').querySelectorAll('[data-grestore]').forEach(btn =>
+    btn.onclick = () => restoreGroup(btn.dataset.grestore));
   $('gdel').style.display = group ? '' : 'none';
+  $('gremotehint').style.display = remote ? '' : 'none';
   $('modal').classList.add('show');
   setTimeout(()=>$('gname').focus(), 50);
 }
 function closeModal(){ $('modal').classList.remove('show'); editing = null; }
+
+function groupRawId(group){
+  if(!group) return '';
+  const sid = group.remote ? group.server : 'local';
+  if(sid !== 'local' && String(group.id).startsWith(sid + '/'))
+    return String(group.id).slice(sid.length + 1);
+  return group.id;
+}
 
 async function saveModal(){
   const name = $('gname').value.trim();
   if(!name){ $('gname').focus(); return; }
   const members = [...$('gmembers').querySelectorAll('input:checked')].map(i => i.value);
   const mode = $('gmode').value;
-  // always merge with the server's current list, so a stale page cannot drop other groups
+  const shared = $('gshare').checked;
+  if(editing){
+    const groupId = editing.id;
+    if(editing.remote){
+      const res = await postJson('/api/groups/fork', {
+        server: editing.server, id: groupRawId(editing), name, mode, members, shared
+      });
+      if(res.ok && res.data && res.data.ok){
+        const localId = res.data.group && res.data.group.id;
+        closeModal();
+        await poll();
+        if(localId) select(localId);
+      } else {
+        showToast(t('viewSaveFailed'), true);
+      }
+      return;
+    }
+    const res = await postJson('/api/groups/update', {
+      server: 'local', id: groupRawId(editing), name, mode, members, shared
+    });
+    if(res.ok && res.data && res.data.ok){
+      closeModal();
+      await poll();
+      select(groupId);
+    } else {
+      showToast(t('viewSaveFailed'), true);
+    }
+    return;
+  }
+  // new groups are always local; merge with the current local list
   let payload = [];
   try{
     const fresh = await (await fetch('/api/data', {cache:'no-store'})).json();
-    payload = (fresh.groups || []).map(g => ({
-      id: g.id, name: g.name, mode: (g.data && g.data.mode) || 'parallel', members: g.members || []
+    payload = (fresh.groups || []).filter(g => !g.remote).map(g => ({
+      id: g.id, name: g.name, mode: (g.data && g.data.mode) || 'parallel', members: g.members || [], shared: !!g.shared
     }));
   }catch(e){
-    payload = items().filter(x => x.kind === 'group').map(g => ({
-      id: g.id, name: g.name, mode: (g.data && g.data.mode) || 'parallel', members: g.members || []
+    payload = items().filter(x => x.kind === 'group' && !x.remote).map(g => ({
+      id: g.id, name: g.name, mode: (g.data && g.data.mode) || 'parallel', members: g.members || [], shared: !!g.shared
     }));
   }
-  if(editing){
-    const i = payload.findIndex(g => g.id === editing.id);
-    if(i >= 0) payload[i] = {id: editing.id, name, mode, members};
-    else payload.push({id: editing.id, name, mode, members});
-  } else {
-    payload.push({id: crypto.randomUUID(), name, mode, members});
-  }
+  const id = crypto.randomUUID();
+  payload.push({id, name, mode, members, shared});
   await fetch('/api/groups', {method:'POST', headers:{'Content-Type':'application/json'},
                               body: JSON.stringify({groups: payload})});
-  const saved = payload.find(g => g.name === name);
   closeModal();
   await poll();
-  if(saved) select(saved.id);
+  select(id);
 }
 
 async function deleteGroup(){
   if(!editing) return;
-  let payload = [];
-  try{
-    const fresh = await (await fetch('/api/data', {cache:'no-store'})).json();
-    payload = (fresh.groups || []).map(g => ({
-      id: g.id, name: g.name, mode: (g.data && g.data.mode) || 'parallel', members: g.members || []
-    }));
-  }catch(e){
-    payload = items().filter(x => x.kind === 'group').map(g => ({
-      id: g.id, name: g.name, mode: (g.data && g.data.mode) || 'parallel', members: g.members || []
-    }));
+  const res = editing.remote
+    ? await postJson('/api/servers/hide', {
+        server: editing.server, kind: 'group', id: groupRawId(editing), hidden: true
+      })
+    : await postJson('/api/groups/delete', {
+        server: 'local', id: groupRawId(editing)
+      });
+  if(res.ok && res.data && res.data.ok){
+    closeModal();
+    sel = null;
+    await poll();
+    showToast(t('groupHidden'));
+  } else {
+    showToast(t('viewSaveFailed'), true);
   }
-  payload = payload.filter(g => g.id !== editing.id);
-  await fetch('/api/groups', {method:'POST', headers:{'Content-Type':'application/json'},
-                              body: JSON.stringify({groups: payload})});
-  closeModal();
-  sel = null;
-  await poll();
+}
+
+async function restoreGroup(id){
+  const res = await postJson('/api/groups/restore', {id});
+  if(res.ok && res.data && res.data.ok){
+    closeModal();
+    await poll();
+    showToast(t('groupRestored'));
+    select(id);
+  } else {
+    showToast(t('viewSaveFailed'), true);
+  }
+}
+
+// ---- battery edit dialog ----
+let editingDevice = null;
+
+function deviceRawId(x){
+  if(!x) return '';
+  const sid = x.server || 'local';
+  if(x.address) return String(x.address);
+  if(sid !== 'local' && String(x.id).startsWith(sid + '/'))
+    return String(x.id).slice(sid.length + 1);
+  return String(x.id);
+}
+
+function openDevice(x){
+  if(!x) return;
+  editingDevice = x;
+  const remote = !!(x.remote || (x.server && x.server !== 'local'));
+  const sid = x.server || 'local';
+  const addr = deviceRawId(x);
+  $('devtitle').textContent = t('editBattery');
+  $('devname').value = x.name || '';
+  $('devname').disabled = remote;
+  const direct = (x.shared_direct === undefined) ? !!x.shared : !!x.shared_direct;
+  const via = Array.isArray(x.shared_via) ? x.shared_via.filter(Boolean) : [];
+  $('devshare').checked = direct;
+  $('devshare').disabled = remote;
+  const shareHint = via.length
+    ? [t('shareViaGroup', {list: via.join(', ')})].concat(remote ? [] : [t('shareDirectHint')])
+    : [];
+  $('devsharehint').textContent = shareHint.join(' ');
+  $('devsharehint').style.display = shareHint.length ? '' : 'none';
+  $('devremotehint').style.display = remote ? '' : 'none';
+  $('devmac').textContent = addr;
+  const st = connState(x);
+  const status = st === 'live' ? t('online')
+    : st === 'offline' ? t('offline')
+    : (x.error || t('connecting'));
+  $('devstatus').textContent = status;
+  const srv = (servers || []).find(s => s.id === sid);
+  $('devserver').textContent = srv ? serverDisplayName(srv) : (x.server_name || 'Local');
+  $('devsave').style.display = remote ? 'none' : '';
+  $('devsave').disabled = false;
+  $('devmodal').classList.add('show');
+  setTimeout(() => { if(!remote) $('devname').focus(); }, 50);
+}
+
+function closeDevice(){ $('devmodal').classList.remove('show'); editingDevice = null; }
+
+async function saveDevice(){
+  const x = editingDevice;
+  if(!x || x.remote) return;
+  const addr = deviceRawId(x);
+  const name = $('devname').value.trim();
+  if(!name){ $('devname').focus(); return; }
+  const res = await postJson('/api/devices/update',
+    {address: addr, name, shared: $('devshare').checked});
+  if(res.ok && res.data && res.data.ok){
+    closeDevice();
+    await poll();
+    select(x.id);
+  } else {
+    showToast(t('viewSaveFailed'), true);
+  }
+}
+
+async function deleteDevice(){
+  const x = editingDevice;
+  if(!x) return;
+  const local = (x.server || 'local') === 'local';
+  const direct = (x.shared_direct === undefined) ? !!x.shared : !!x.shared_direct;
+  const via = Array.isArray(x.shared_via) ? x.shared_via.filter(Boolean) : [];
+  let answer;
+  if(local && direct){
+    answer = await askConfirmExtra(t('confirmRemoveTitle'),
+      t(via.length ? 'confirmHideGroupShared' : 'confirmHideSharedLocal',
+        {name:x.name, list: via.join(', ')}), t('remove'), t('alsoUnshare'));
+  } else if(local && via.length){
+    answer = {ok: await askConfirm(t('confirmRemoveTitle'),
+      t('confirmHideGroupShared', {name:x.name, list: via.join(', ')}), t('remove')),
+      extra: false};
+  } else {
+    answer = {ok: await askConfirm(t('confirmRemoveTitle'),
+      t(local ? 'confirmHideLocal' : 'confirmRemoveRemote',
+        {name:x.name}), t('remove')), extra: false};
+  }
+  if(!answer.ok) return;
+  const sid = x.server || 'local';
+  const addr = deviceRawId(x);
+  const res = local
+    ? await postJson('/api/devices/update',
+        {address: addr, hidden: true, ...(answer.extra ? {shared: false} : {})})
+    : await postJson('/api/servers/hide', {
+        server: sid, kind: 'device', id: addr, hidden: true
+      });
+  if(res.ok && res.data && res.data.ok){
+    closeDevice();
+    sel = null;
+    await poll();
+  } else {
+    showToast(t('viewSaveFailed'), true);
+  }
 }
 
 // ---- confirm dialog ----
-let askResolve = null;
+let askResolve = null, askExtra = false;
 
 function askConfirm(title, text, okLabel){
   return new Promise(resolve => {
     askResolve = resolve;
+    askExtra = false;
     $('qtitle').textContent = title;
     $('qtext').textContent = text;
     $('qok').textContent = okLabel || t('ok');
+    $('qextrarow').style.display = 'none';
+    $('qmodal').classList.add('show');
+  });
+}
+
+function askConfirmExtra(title, text, okLabel, extraLabel){
+  return new Promise(resolve => {
+    askResolve = resolve;
+    askExtra = true;
+    $('qtitle').textContent = title;
+    $('qtext').textContent = text;
+    $('qok').textContent = okLabel || t('ok');
+    $('qextralabel').textContent = extraLabel;
+    $('qextra').checked = false;
+    $('qextrarow').style.display = '';
     $('qmodal').classList.add('show');
   });
 }
@@ -1987,8 +2942,11 @@ function closeAsk(result){
   $('qmodal').classList.remove('show');
   if(askResolve){
     const resolve = askResolve;
+    const wasExtra = askExtra;
+    const extra = wasExtra && $('qextra').checked;
     askResolve = null;
-    resolve(result);
+    askExtra = false;
+    resolve(wasExtra ? {ok: result, extra} : result);
   }
 }
 
@@ -2035,6 +2993,8 @@ function openSettings(){
   $('cfgPoll').value = srv.pollIntervalSec ?? 2;
   $('cfgLog').value = srv.logIntervalSec ?? 10;
   $('cfgHist').value = srv.historyHours ?? 2;
+  $('cfgRemotePoll').value = (cfg && cfg.servers && cfg.servers.pollIntervalSec) ?? 2;
+  $('cfgAllowScan').checked = !!srv.allowRemoteScan;
   $('cfgmodal').classList.add('show');
 }
 
@@ -2044,11 +3004,9 @@ function numv(id, fallback){
 }
 
 async function saveSettings(){
-  const aboutCfg = (cfg && cfg.ui && cfg.ui.about) || {};
   const oldDefault = cfgGet('ui.chart.defaultWindowSec', 600);
   const body = {
     ui: {
-      language: (cfg && cfg.ui && cfg.ui.language) || 'en',
       colors: {
         cellMax: $('cfgMaxColor').value,
         cellMin: $('cfgMinColor').value,
@@ -2064,13 +3022,13 @@ async function saveSettings(){
                     cellDeltaWarnMv: numv('cfgDWarn', 30),
                     packSpreadOkMv: numv('cfgPOk', 60),
                     packSpreadBadMv: numv('cfgPBad', 200) },
-      chart: { defaultWindowSec: parseInt($('cfgWindow').value, 10) || 0 },
-      scan: { onlyBatteries: !!(cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries) },
-      about: { repo: aboutCfg.repo || '', donate: aboutCfg.donate || '' }
+      chart: { defaultWindowSec: parseInt($('cfgWindow').value, 10) || 0 }
     },
     server: { pollIntervalSec: numv('cfgPoll', 2),
               logIntervalSec: numv('cfgLog', 10),
-              historyHours: numv('cfgHist', 2) }
+              historyHours: numv('cfgHist', 2),
+              allowRemoteScan: $('cfgAllowScan').checked },
+    servers: { pollIntervalSec: numv('cfgRemotePoll', 2) }
   };
   let ok = false;
   try{
@@ -2190,18 +3148,14 @@ $('winmore').onchange = e => {
   setWindow(e.target.value);
 };
 $('winall').onchange = e => setWindow(e.target.value);
-$('edit').onclick = () => { const x = cur(); if(isGroup(x)) openModal(x); };
-$('remove').onclick = async () => {
-  const x = cur();
-  if(!x || isGroup(x)) return;
-  if(!(await askConfirm(t('confirmRemoveTitle'), t('confirmRemoveBody', {name:x.name}), t('remove')))) return;
-  try{
-    await fetch('/api/devices/remove', {method:'POST', headers:{'Content-Type':'application/json'},
-                                        body: JSON.stringify({address: x.id})});
-  }catch(e){}
-  sel = null;
-  await poll();
-};
+function openEdit(x){
+  if(!x) return;
+  if(isGroup(x)) openModal(x);
+  else openDevice(x);
+}
+
+$('edit').onclick = () => openEdit(cur());
+
 function setMenu(open){
   const menu = $('scanmenu'), btn = $('menubtn');
   if(!menu || !btn) return;
@@ -2226,29 +3180,93 @@ window.addEventListener('resize', () => { if(window.innerWidth > 640) setMenu(fa
 
 function openScan(){
   setMenu(false);
+  emptyPrompted = true;
   $('smodal').classList.add('show');
+  syncServerSelects();
   scanRenderedTs = -1;
   renderScan();
+  const target = $('sserver') ? $('sserver').value : 'all';
+  const srv = (servers || []).find(s => s.id === target);
+  const canScan = target === 'all' ? (servers || []).some(serverCanScan) : serverCanScan(srv);
+  const liveServers = new Set((scanLive || []).map(x => x.server));
+  const liveAge = sid => Date.now() / 1000 - Number(scanLiveTs[sid] || 0);
+  const liveFresh = s => liveServers.has(s.id) && liveAge(s.id) <= 20;
+  const remotes = (servers || []).filter(s => s.id !== 'local' && serverCanScan(s));
+  const needLive = target === 'all'
+    ? remotes.some(s => !liveFresh(s))
+    : (target !== 'local' && serverCanScan(srv) && !liveFresh(srv));
+  if(canScan && (scanStale(target) || needLive)) manualScan(null, target);
 }
 
-async function manualScan(btn){
+async function manualScan(btn, target){
   if(btn && btn.disabled) return;
+  target = target || 'all';
   if(btn){ btn.disabled = true; btn.textContent = t('scanning'); }
-  const res = await postJson('/api/scan');
-  if(res.ok && res.data && res.data.ok){
-    const n = res.data.count || 0;
+  const res = await postJson('/api/scan', {server: target});
+  const data = res.data || {};
+  if(res.ok && data.ok){
+    if(target === 'all'){ scanLive = []; scanLiveTs = {}; }
+    else { scanLive = (scanLive || []).filter(x => x.server !== target); delete scanLiveTs[target]; }
+    const scannedAt = Number(data.ts) || (Date.now() / 1000);
+    const results = data.servers || {};
+    Object.entries(results).forEach(([sid, r]) => {
+      if(!r || !r.ok || !Array.isArray(r.items)) return;
+      scanLiveTs[sid] = scannedAt;
+      const srv = (servers || []).find(s => s.id === sid) || {};
+      const sname = serverDisplayName(srv) || sid;
+      r.items.forEach(it => {
+        const addr = String(it.address || it.id || '');
+        if(!addr) return;
+        const uid = sid === 'local' ? addr : sid + '/' + addr;
+        // A remote scan reports devices added on *that* server. On the hub only
+        // the batteries it actually shows count as added.
+        scanLive.push({...it, uid, address: addr, server: sid,
+          server_name: sname, in_air: true,
+          known: (sid === 'local' && !!it.known)
+                 || (devices || []).some(d => d.id === uid)});
+      });
+    });
+    const n = data.count || 0;
     showToast(n ? t('scanDone', {n}) : t('nothingFound'));
+    if(target !== 'all' && data.errors && data.errors.length)
+      showToast(data.errors.join(' · '), true);
+  } else if(data.reason){
+    showToast(scanReasonText(data.reason), true);
   } else {
     showToast(t('scanFailed', {err: apiError(res)}), true);
   }
   await poll();
   battTs = -1; scanRenderedTs = -1;
+  histKey = ''; histScanTs = -1;
   renderBatteryList(); renderScan();
+  if($('bmodal').classList.contains('show')) loadBatteryCatalog();
   if(btn && btn.isConnected){ btn.disabled = false; btn.textContent = t('scanNow'); }
 }
-$('sscan').onclick = () => manualScan($('sscan'));
-$('bscan').onclick = () => manualScan($('bscan'));
+$('sscan').onclick = () => manualScan($('sscan'), $('sserver').value || 'all');
+$('bscan').onclick = () => manualScan($('bscan'), $('bserver').value || 'all');
+$('sserver').onchange = () => { scanPage[scanMode] = 0; histKey = ''; syncScanButtons(); scanRenderedTs = -1; renderScan(); };
 $('menusettings').onclick = () => { setMenu(false); openSettings(); };
+$('menuservers').onclick = () => openServers();
+$('menuair').onclick = () => openScan();
+$('srvAdd').onclick = addServerNow;
+$('srvSave').onclick = saveServers;
+$('srvClose').onclick = () => $('srvmodal').classList.remove('show');
+$('srvmodal').addEventListener('click', e => { if(e.target === $('srvmodal')) $('srvmodal').classList.remove('show'); });
+$('visall').onclick = () => visCheckAll(true);
+$('visnone').onclick = () => visCheckAll(false);
+$('vissave').onclick = saveVisibility;
+$('visclose').onclick = () => $('vismodal').classList.remove('show');
+$('vismodal').addEventListener('click', e => { if(e.target === $('vismodal')) $('vismodal').classList.remove('show'); });
+$('tokengen').onclick = generateToken;
+$('tokencopy').onclick = copyToken;
+$('tokensave').onclick = saveToken;
+$('tokenclose').onclick = () => $('tokenmodal').classList.remove('show');
+$('tokenmodal').addEventListener('click', e => { if(e.target === $('tokenmodal')) $('tokenmodal').classList.remove('show'); });
+$('bserver').onchange = () => { syncScanButtons(); renderBatteryList(); };
+$('devsave').onclick = saveDevice;
+$('devdel').onclick = deleteDevice;
+$('devcancel').onclick = closeDevice;
+$('devmodal').addEventListener('click', e => { if(e.target === $('devmodal')) closeDevice(); });
 $('chkOnlyBat').onchange = async e => {
   if(!cfg) return;
   const want = e.target.checked;
@@ -2258,7 +3276,7 @@ $('chkOnlyBat').onchange = async e => {
   let ok = false;
   try{
     const r = await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
-                                         body: JSON.stringify(cfg)});
+                                         body: JSON.stringify({ui: {scan: {onlyBatteries: want}}})});
     const data = await r.json().catch(() => null);
     if(r.ok && data && data.ok && data.verified && data.config && data.config.ui){
       cfg = data.config;
@@ -2272,25 +3290,29 @@ $('chkOnlyBat').onchange = async e => {
     showToast(t('viewSaveFailed'), true);
   }
   scanRenderedTs = -1;
+  scanPage[scanMode] = 0;
+  histKey = '';
   renderScan();
 };
 $('scancel').onclick = () => $('smodal').classList.remove('show');
 $('smodal').addEventListener('click', e => { if(e.target === $('smodal')) $('smodal').classList.remove('show'); });
 document.querySelectorAll('#scantabs button').forEach(b => b.onclick = () => {
   scanMode = b.dataset.t;
+  scanPage[scanMode] = 0;
   document.querySelectorAll('#scantabs button').forEach(x => x.classList.toggle('on', x === b));
   scanRenderedTs = -1; renderScan();
 });
 $('clearhist').onclick = async () => {
   if(!(await askConfirm(t('confirmClearTitle'), t('confirmClear'), t('clearHistory')))) return;
-  try{ await fetch('/api/scan/clear', {method:'POST'}); }catch(e){}
+  try{ await postJson('/api/scan/clear', {server: ($('sserver') && $('sserver').value) || 'all'}); }catch(e){}
   await poll();
-  scanRenderedTs = -1; renderScan();
+  scanRenderedTs = -1; histKey = ''; histScanTs = -1; scanPage.hist = 0;
+  renderScan();
 };
 $('scanlist').addEventListener('click', ev => {
   const b = ev.target.closest('[data-add]');
   if(!b || b.disabled) return;
-  addDeviceByAddr(b.dataset.add, b);
+  addDeviceByAddr(b.dataset.add, b, b.dataset.server || 'local');
 });
 $('scanlist').addEventListener('click', ev => {
   if(ev.target.closest('[data-add]')) return;
@@ -2309,7 +3331,6 @@ $('modal').addEventListener('click', e => { if(e.target === $('modal')) closeMod
 $('qok').onclick = () => closeAsk(true);
 $('qcancel').onclick = () => closeAsk(false);
 $('qmodal').addEventListener('click', e => { if(e.target === $('qmodal')) closeAsk(false); });
-$('settings').onclick = () => { setMenu(false); openSettings(); };
 $('cfgAbout').onclick = openAbout;
 function setThemePref(v){
   themePref = v;
@@ -2331,13 +3352,13 @@ function setLangPref(v){
   if($('bmodal').classList.contains('show')) renderBatteryList();
   if(hist[sel]) drawChart();
 }
-$('theme').onchange = e => setThemePref(e.target.value);
 document.querySelectorAll('input[name=theme]').forEach(r => r.onchange = () => setThemePref(r.value));
-$('lang').onchange = e => setLangPref(e.target.value);
 document.querySelectorAll('input[name=lang]').forEach(r => r.onchange = () => setLangPref(r.value));
 $('aboutbtn').onclick = () => { setMenu(false); openAbout(); };
 $('offlineretry').onclick = bootRetry;
 $('offlinecancel').onclick = bootCancel;
+$('infoclose').onclick = () => closeInfo(true);
+$('infomodal').addEventListener('click', e => { if(e.target === $('infomodal')) closeInfo(true); });
 $('aboutCheck').onclick = e => { e.preventDefault(); checkUpdates(true); };
 $('updclose').onclick = () => {
   if(updateInfo && updateInfo.latest){
@@ -2449,7 +3470,8 @@ async function boot(){
   };
   // config, meta and the first data snapshot in parallel: the boot mask goes
   // away as soon as the data is on screen, not after three sequential round-trips
-  const [c, m, d] = await Promise.all([get('/api/config'), get('/api/meta'), get('/api/data')]);
+  const [c, m, d] = await Promise.all([get('/api/config'), get('/api/meta'),
+                                       get('/api/data'), loadTranslations(get)]);
   cfg = c; uiMeta = m;
   lang = localStorage.getItem('pq_lang') || (cfg && cfg.ui && cfg.ui.language) || 'en';
   buildChartControls();

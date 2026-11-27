@@ -5,6 +5,8 @@
 ;   /DPP_OUTFILE=<abs path to the setup exe>
 ;   /DPP_VERSION=1.2.3          (numeric, for the file version)
 ;   /DPP_BUILD=v1.2.3           (display version)
+;   /DPP_LICENSE=<abs path>      (short license notice shown in the wizard)
+;   /DPP_LICENSE_FULL=<abs path> (full license text installed as LICENSE.txt)
 ; Default install folder: C:\Program Files\PowerPeasant (the folder, not the root).
 
 Unicode true
@@ -27,6 +29,12 @@ Unicode true
 !ifndef PP_ICON
   !define PP_ICON "app.ico"
 !endif
+!ifndef PP_LICENSE
+  !define PP_LICENSE "${__FILEDIR__}\license.txt"
+!endif
+!ifndef PP_LICENSE_FULL
+  !define PP_LICENSE_FULL "${__FILEDIR__}\..\LICENSE"
+!endif
 
 Name "Power Peasant"
 BrandingText "Power Peasant ${PP_BUILD}"
@@ -48,6 +56,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "moleculafree"
 !define MUI_UNICON "${PP_ICON}"
 
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "${PP_LICENSE}"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -72,6 +81,23 @@ FunctionEnd
 Function .onInit
   SetShellVarContext all
   SetRegView 64
+  ; Remember a custom folder from a previous install, including old builds that
+  ; wrote only to the 32-bit registry view (or only the uninstall entry).
+  ReadRegStr $0 HKLM "Software\PowerPeasant" "InstallDir"
+  ${If} $0 == ""
+    ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PowerPeasant" "InstallLocation"
+  ${EndIf}
+  ${If} $0 == ""
+    SetRegView 32
+    ReadRegStr $0 HKLM "Software\PowerPeasant" "InstallDir"
+    ${If} $0 == ""
+      ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\PowerPeasant" "InstallLocation"
+    ${EndIf}
+    SetRegView 64
+  ${EndIf}
+  ${If} $0 != ""
+    StrCpy $INSTDIR $0
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit
@@ -82,6 +108,8 @@ FunctionEnd
 Section "Power Peasant" SecMain
   SetOutPath "$INSTDIR"
   File /r "${PP_SOURCE}\*.*"
+  ; The wizard shows a short GPL notice; ship the full license next to the exe.
+  File "/oname=LICENSE.txt" "${PP_LICENSE_FULL}"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   ; Runtime data (history, config, WebView2 profile) lives in data\ next to the
@@ -140,6 +168,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\assets"
   Delete "$INSTDIR\PowerPeasant.exe"
   Delete "$INSTDIR\README.txt"
+  Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$INSTDIR\*.*"
 
