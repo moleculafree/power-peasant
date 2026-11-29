@@ -44,9 +44,9 @@
       </div>
       <div class="menugroup">
         <div class="menutitle" data-i18n="language">Мова</div>
-        <label class="menuradio"><input type="radio" name="lang" value="uk"><span>Українська</span></label>
-        <label class="menuradio"><input type="radio" name="lang" value="en"><span>English</span></label>
         <label class="menuradio"><input type="radio" name="lang" value="de"><span>Deutsch</span></label>
+        <label class="menuradio"><input type="radio" name="lang" value="en"><span>English</span></label>
+        <label class="menuradio"><input type="radio" name="lang" value="uk"><span>Українська</span></label>
       </div>
     </div>
   </div>
@@ -64,26 +64,32 @@
 </header>
 
 <div class="grid">
-  <div class="card"><div class="k" data-i18n="packVoltage">Напруга</div><div class="v"><span id="pack">--</span><small>V</small></div></div>
+  <div class="card"><div class="k" data-i18n="packVoltage">Напруга</div><div class="v"><span id="pack">--</span><small>V</small><span class="warn" id="warnPack" hidden>⚠</span></div></div>
   <div class="card"><div class="k" data-i18n="current">Струм</div><div class="v"><span id="cur">--</span><small>A</small></div></div>
   <div class="card"><div class="k" data-i18n="power">Потужність</div><div class="v"><span id="pow">--</span><small>W</small></div></div>
-  <div class="card"><div class="k" data-i18n="soc">SOC</div><div class="v"><span id="soc">--</span><small>%</small></div></div>
+  <div class="card"><div class="k" data-i18n="soc">SOC</div><div class="v"><span id="soc">--</span><small>%</small><span class="warn" id="warnSoc" hidden>⚠</span></div></div>
   <div class="card"><div class="k" data-i18n="timeLeft">Час</div><div class="v" id="time">--</div></div>
 </div>
 
-<section>
+<section class="block" data-block="cells">
   <h2><span id="sectitle">Cells</span> <span id="delta" class="badge">--</span>
       <span id="vspread" class="badge" style="display:none">--</span>
-      <span id="bal" class="badge">--</span></h2>
+      <span id="bal" class="badge">--</span>
+      <button class="chev" type="button" aria-controls="secbody-cells"></button></h2>
+  <div class="secbody" id="secbody-cells">
   <div class="tbl" id="cells"></div>
   <div class="legend mut" id="celllegend" style="display:none">
     <span><span style="color:var(--grn)">■</span> <span data-i18n="lgMax">найвища</span></span>
     <span><span style="color:var(--org)">■</span> <span data-i18n="lgMin">найнижча</span></span>
     <span><span style="color:var(--red)">■</span> <span data-i18n="lgLow">&lt; 3.05 V</span></span>
   </div>
+  </div>
 </section>
 
-<section>
+<section class="block" data-block="chart">
+  <h2><span data-i18n="secChart">Графік</span>
+      <button class="chev" type="button" aria-controls="secbody-chart"></button></h2>
+  <div class="secbody" id="secbody-chart">
   <div class="toolbar">
     <div class="seg" id="metrics" role="group" aria-label="Metric">
       <button data-m="cells" class="on" data-i18n="cells">Комірки</button>
@@ -116,10 +122,15 @@
     </div>
   </div>
   <div class="legend mut" id="legend"></div>
+  </div>
 </section>
 
-<div class="grid" style="margin-top:18px">
-  <div class="card"><div class="k" data-i18n="remaining">Залишок</div><div class="v"><span id="rem">--</span><small>Ah</small></div></div>
+<section class="block" data-block="stats">
+  <h2><span data-i18n="secStats">Показники</span>
+      <button class="chev" type="button" aria-controls="secbody-stats"></button></h2>
+  <div class="secbody" id="secbody-stats">
+<div class="grid">
+  <div class="card"><div class="k" data-i18n="remaining">Залишок</div><div class="v"><span id="rem">--</span><small>Ah</small><span class="warn" id="warnRem" hidden>⚠</span></div></div>
   <div class="card"><div class="k" data-i18n="fullCapacity">Повна ємність</div><div class="v"><span id="fcc">--</span><small>Ah</small></div></div>
   <div class="card"><div class="k" data-i18n="cellTemp">Темп. комірок</div><div class="v"><span id="ct">--</span><small>°C</small></div></div>
   <div class="card"><div class="k" data-i18n="mosTemp">Темп. MOSFET</div><div class="v"><span id="mt">--</span><small>°C</small></div></div>
@@ -131,12 +142,17 @@
   <div class="card"><div class="k" data-i18n="discharged" data-i18n-title="dischargedTip" title="Накопичувальний лічильник BMS: скільки Ah батарея віддала за весь час роботи">Віддано всього</div><div class="v"><span id="dah">--</span><small>Ah</small></div></div>
   <div class="card"><div class="k" data-i18n="protectFault">Захист / несправність</div><div class="v" style="font-size:17px" id="flags">--</div></div>
 </div>
+  </div>
+</section>
 
 </div>
 
 <div class="modal" id="smodal">
   <div class="box wide">
-    <h3 data-i18n="scanTitle">Пристрої поблизу</h3>
+    <div class="modalhead">
+      <h3 data-i18n="scanTitle">Пристрої поблизу</h3>
+      <button class="iconbtn" id="sclose" data-i18n-title="close" data-i18n-aria="close" title="Закрити" aria-label="Закрити">✕</button>
+    </div>
     <div class="scantools">
       <select class="langsel srvsell" id="sserver" aria-label="Server"></select>
       <div class="seg" id="scantabs">
@@ -149,10 +165,10 @@
       </div>
     </div>
     <div class="tbl" id="scanlist"></div>
-    <label class="chkrow" style="margin-top:12px"><input type="checkbox" id="chkOnlyBat">
+    <label class="switchrow" style="margin-top:12px"><input type="checkbox" id="chkOnlyBat">
+      <span class="switch" aria-hidden="true"></span>
       <span data-i18n="onlyBatCheck">Показувати лише батареї</span></label>
     <div class="hint" data-i18n="onlyBatHint">Приховує телевізори, LED-стрічки, телефони та інші пристрої у списку «В етері».</div>
-    <div class="actions"><button id="scancel" data-i18n="close">Закрити</button></div>
   </div>
 </div>
 
@@ -160,11 +176,11 @@
   <div class="box">
     <div class="modalhead">
       <h3 id="mtitle">Нова група</h3>
-      <button class="iconbtn danger" id="gdel" style="display:none" data-i18n="del">Видалити</button>
     </div>
     <div class="hint" id="gremotehint" style="display:none" data-i18n="groupLocalHint">Зміни збережуться як локальна копія; віддалений сервер не змінюється.</div>
     <div class="field"><label data-i18n="name">Назва</label><input id="gname" data-i18n-ph="namePh"></div>
-    <label class="chkrow" style="margin:0 0 12px"><input type="checkbox" id="gshare">
+    <label class="switchrow" style="margin:0 0 12px"><input type="checkbox" id="gshare">
+      <span class="switch" aria-hidden="true"></span>
       <span data-i18n="share">Спільний доступ</span></label>
     <div class="field"><label data-i18n="connection">З'єднання</label>
       <select id="gmode"><option value="parallel" data-i18n="optParallel"></option>
@@ -174,6 +190,9 @@
       <div class="fieldhead"><label data-i18n="hiddenGroupsTitle">Видалені групи</label></div>
       <div class="mlist" id="ghidden"></div>
     </div>
+    <div class="field" id="gdelwrap" style="display:none">
+      <button class="iconbtn danger" id="gdel" data-i18n="delGroup">Видалити групу</button>
+    </div>
     <div class="actions">
       <button class="primary" id="gsave" data-i18n="save">Зберегти</button>
       <button id="gcancel" data-i18n="cancel">Скасувати</button>
@@ -182,19 +201,48 @@
 </div>
 
 <div class="modal" id="devmodal">
-  <div class="box">
-    <div class="modalhead">
-      <h3 id="devtitle" data-i18n="editBattery">Редагувати батарею</h3>
-      <button class="iconbtn danger" id="devdel" data-i18n="del">Видалити</button>
+  <div class="box devbox">
+    <div class="modalhead devhead">
+      <div class="devtitlewrap">
+        <h3 id="devtitle" data-i18n="editBattery">Редагувати батарею</h3>
+      </div>
     </div>
-    <div class="field"><label data-i18n="name">Назва</label><input id="devname"></div>
-    <label class="chkrow" style="margin:0 0 12px"><input type="checkbox" id="devshare">
-      <span data-i18n="share">Спільний доступ</span></label>
-    <div class="hint" id="devsharehint" style="display:none"></div>
-    <div class="hint" id="devremotehint" style="display:none" data-i18n="sharedManagedRemote">Ім'я та доступ керуються на віддаленому сервері; «Видалити» ховає батарею лише тут.</div>
-    <div class="field"><label data-i18n="mac">MAC</label><div class="mut" id="devmac"></div></div>
-    <div class="field"><label data-i18n="status">Статус</label><div class="mut" id="devstatus"></div></div>
-    <div class="field"><label data-i18n="serverLabel">Сервер</label><div class="mut" id="devserver"></div></div>
+    <div class="devsection">
+      <div class="field"><label data-i18n="name">Назва</label><input id="devname"></div>
+      <label class="switchrow" id="devsharerow">
+        <input type="checkbox" id="devshare">
+        <span class="switch" aria-hidden="true"></span>
+        <span data-i18n="share">Спільний доступ</span>
+      </label>
+      <div class="hint" id="devsharehint" style="display:none"></div>
+      <div class="hint" id="devremotehint" style="display:none" data-i18n="sharedManagedRemote">Ім'я та доступ керуються на віддаленому сервері; «Видалити» ховає батарею лише тут.</div>
+      <label class="switchrow" id="devmonrow">
+        <input type="checkbox" id="devmonitor">
+        <span class="switch" aria-hidden="true"></span>
+        <span data-i18n="monitorBattery">Опитувати батарею</span>
+      </label>
+      <div class="hint" data-i18n="monitorBatteryHint">Вимкніть, щоб зупинити BLE-опитування та запис історії. Останні дані й історія збережуться.</div>
+    </div>
+    <div class="devsection">
+      <div class="devsectiontitle" data-i18n="batteryDetails">Дані батареї</div>
+      <div class="devgrid">
+        <div class="devitem"><span class="devlabel" data-i18n="mac">MAC</span><span class="devvalue" id="devmac"></span></div>
+        <div class="devitem"><span class="devlabel" data-i18n="srvVersion">Версія</span><span class="devvalue" id="devver"></span></div>
+        <div class="devitem"><span class="devlabel" data-i18n="protocol">Протокол</span><span class="devvalue" id="devproto"></span></div>
+        <div class="devitem"><span class="devlabel" data-i18n="status">Статус</span><span class="devstatus" id="devstatus"></span></div>
+        <div class="devitem"><span class="devlabel" data-i18n="serverLabel">Сервер</span><span class="devvalue" id="devserver"></span></div>
+        <div class="devitem"><span class="devlabel" data-i18n="lastUpdate">Останнє оновлення</span><span class="devvalue" id="devupdated"></span></div>
+        <div class="devitem full"><span class="devlabel" data-i18n="visGroups">Групи</span><span class="devgroups" id="devgroups"></span></div>
+      </div>
+    </div>
+    <div class="devsection" id="devdiag">
+      <div class="devsectiontitle" data-i18n="diagnostics">Діагностика</div>
+      <button class="iconbtn" id="devrebuild" type="button" data-i18n="rebuildCsv">Перерахувати історію з raw-пакетів</button>
+      <div class="hint" data-i18n="rebuildCsvHint">Бере збережені raw-пакети, декодує їх поточним протоколом і замінює відповідні записи історії. Попередній файл зберігається як .bak.</div>
+    </div>
+    <div class="devsection">
+      <button class="iconbtn danger" id="devdel" data-i18n="delBattery">Видалити батарею</button>
+    </div>
     <div class="actions">
       <button class="primary" id="devsave" data-i18n="save">Зберегти</button>
       <button id="devcancel" data-i18n="cancel">Скасувати</button>
@@ -289,49 +337,73 @@
 </div>
 
 <div class="modal" id="cfgmodal">
-  <div class="box wide" style="max-width:640px">
-    <h3 data-i18n="settings">Налаштування</h3>
-    <div class="cfggrid">
-      <div class="sec" data-i18n="secColors">Кольори</div>
-      <div class="field"><label data-i18n="colMax">Найвища комірка</label><input type="color" id="cfgMaxColor"></div>
-      <div class="field"><label data-i18n="colMin">Найнижча комірка</label><input type="color" id="cfgMinColor"></div>
-      <div class="field"><label data-i18n="colNormal">Звичайна комірка</label><input type="color" id="cfgNormColor"></div>
-      <div class="field"><label data-i18n="colCritical">Критична комірка</label><input type="color" id="cfgCritColor"></div>
-      <div class="field"><label data-i18n="colNegative">Від'ємні значення</label><input type="color" id="cfgNegColor"></div>
-      <div class="field full"><label data-i18n="palette">Палітра графіка</label>
-        <div id="cfgPaletteList"></div>
-        <button class="iconbtn mini" id="cfgPalAdd" type="button" data-i18n="palAdd">＋ Додати колір</button>
-        <div class="hint" data-i18n="paletteHint">Кольори ліній комірок за порядком: комірка 1, 2, … Додавайте й видаляйте кнопками. Якщо кольорів менше, ніж комірок — список повторюється.</div></div>
+  <div class="box wide cfgbox">
+    <div class="modalhead">
+      <h3 data-i18n="settings">Налаштування</h3>
+      <button class="iconbtn" id="cfgClose" data-i18n-title="close" data-i18n-aria="close" title="Закрити" aria-label="Закрити">✕</button>
+    </div>
+    <div class="cfgwrap">
+      <nav class="cfgnav" id="cfgnav">
+        <button type="button" class="cfg-tab on" data-tab="server" data-i18n="secServer">Сервер</button>
+        <button type="button" class="cfg-tab" data-tab="cells" data-i18n="tabData">Дані</button>
+        <button type="button" class="cfg-tab" data-tab="colors" data-i18n="secColors">Кольори</button>
+      </nav>
+      <div class="cfgpanels">
+        <section class="cfggrid cfgpanel" data-panel="colors">
+          <div class="field"><label data-i18n="colMax">Найвища комірка</label><input type="color" id="cfgMaxColor"></div>
+          <div class="field"><label data-i18n="colMin">Найнижча комірка</label><input type="color" id="cfgMinColor"></div>
+          <div class="field"><label data-i18n="colNormal">Звичайна комірка</label><input type="color" id="cfgNormColor"></div>
+          <div class="field"><label data-i18n="colCritical">Критична комірка</label><input type="color" id="cfgCritColor"></div>
+          <div class="field"><label data-i18n="colNegative">Від'ємні значення</label><input type="color" id="cfgNegColor"></div>
+          <div class="field full"><label data-i18n="palette">Палітра графіка</label>
+            <div id="cfgPaletteList"></div>
+            <button class="iconbtn mini" id="cfgPalAdd" type="button" data-i18n="palAdd">＋ Додати колір</button>
+            <div class="hint" data-i18n="paletteHint">Кольори ліній комірок за порядком: комірка 1, 2, … Додавайте й видаляйте кнопками. Якщо кольорів менше, ніж комірок — список повторюється.</div></div>
+        </section>
 
-      <div class="sec" data-i18n="secCells">Комірки</div>
-      <div class="field"><label data-i18n="scaleMin">Шкала від, В</label><input type="number" step="0.01" id="cfgScaleMin"></div>
-      <div class="field"><label data-i18n="scaleMax">Шкала до, В</label><input type="number" step="0.01" id="cfgScaleMax"></div>
-      <div class="field"><label data-i18n="critMv">Критично низька, mV</label><input type="number" step="1" id="cfgCritMv"></div>
+        <section class="cfggrid cfgpanel" data-panel="cells">
+          <div class="field"><label data-i18n="scaleMin">Шкала від, В</label><input type="number" step="0.01" id="cfgScaleMin"></div>
+          <div class="field"><label data-i18n="scaleMax">Шкала до, В</label><input type="number" step="0.01" id="cfgScaleMax"></div>
+          <div class="field"><label data-i18n="critMv">Критично низька, mV</label><input type="number" step="1" id="cfgCritMv"></div>
+          <div class="field"><label data-i18n="dOk">Δ комірок OK, mV</label><input type="number" step="1" id="cfgDOk"></div>
+          <div class="field"><label data-i18n="dWarn">Δ комірок попередження, mV</label><input type="number" step="1" id="cfgDWarn"></div>
+          <div class="field"><label data-i18n="pOk">Δ пакетів OK, mV</label><input type="number" step="1" id="cfgPOk"></div>
+          <div class="field"><label data-i18n="pBad">Δ пакетів погано, mV</label><input type="number" step="1" id="cfgPBad"></div>
+          <div class="field"><label data-i18n="defWindow">Вікно за замовчуванням</label>
+            <select id="cfgWindow"></select></div>
+        </section>
 
-      <div class="sec" data-i18n="secThresholds">Пороги</div>
-      <div class="field"><label data-i18n="dOk">Δ комірок OK, mV</label><input type="number" step="1" id="cfgDOk"></div>
-      <div class="field"><label data-i18n="dWarn">Δ комірок попередження, mV</label><input type="number" step="1" id="cfgDWarn"></div>
-      <div class="field"><label data-i18n="pOk">Δ пакетів OK, mV</label><input type="number" step="1" id="cfgPOk"></div>
-      <div class="field"><label data-i18n="pBad">Δ пакетів погано, mV</label><input type="number" step="1" id="cfgPBad"></div>
+        <section class="cfggrid cfgpanel on" data-panel="server">
+          <div class="sec" data-i18n="secLocalServer">Локальний сервер</div>
+          <div class="field"><label data-i18n="srvPoll">Опитування, с</label><input type="number" step="0.5" id="cfgPoll"></div>
+          <div class="field"><label data-i18n="srvLog">Запис історії, с</label><input type="number" step="1" id="cfgLog"></div>
+          <div class="field"><label data-i18n="srvHist">Передзавантаження історії, год</label><input type="number" step="0.5" id="cfgHist"></div>
+          <label class="switchrow full"><input type="checkbox" id="cfgAllowScan">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="allowRemoteScan">Дозволити запити на сканування з інших пристроїв</span></label>
+          <label class="switchrow full"><input type="checkbox" id="cfgAllowRebuild">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="allowRemoteRebuild">Дозволити запити на перерахунок історії з інших пристроїв</span></label>
 
-      <div class="sec" data-i18n="secChart">Графік</div>
-      <div class="field"><label data-i18n="defWindow">Вікно за замовчуванням</label>
-        <select id="cfgWindow"></select></div>
+          <div class="sec" data-i18n="secRemoteServers">Віддалені сервери</div>
+          <div class="field"><label data-i18n="srvRemotePoll">Опитування віддалених серверів, с</label><input type="number" step="0.5" min="1" max="30" id="cfgRemotePoll"></div>
 
-      <div class="sec" data-i18n="secServer">Сервер</div>
-      <div class="field"><label data-i18n="srvPoll">Опитування, с</label><input type="number" step="0.5" id="cfgPoll"></div>
-      <div class="field"><label data-i18n="srvLog">Запис CSV, с</label><input type="number" step="1" id="cfgLog"></div>
-      <div class="field"><label data-i18n="srvHist">Історія при старті, год</label><input type="number" step="0.5" id="cfgHist"></div>
-      <div class="field"><label data-i18n="srvRemotePoll">Опитування серверів, с</label><input type="number" step="0.5" min="1" max="30" id="cfgRemotePoll"></div>
-      <label class="chkrow"><input type="checkbox" id="cfgAllowScan">
-        <span data-i18n="allowRemoteScan">Дозволити сканування з інших хостів</span></label>
-      <div class="field full mut" style="font-size:12px" data-i18n="srvNote">Серверні значення застосуються після перезапуску (CLI має пріоритет).</div>
+          <div class="sec" data-i18n="secRaw">Діагностика: raw-пакети</div>
+          <label class="switchrow full"><input type="checkbox" id="cfgRawLog">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="rawLogSave">Зберігати raw-пакети BLE</span></label>
+          <div class="field" id="cfgRawDaysField"><label data-i18n="rawLogDays">Тримати пакети в журналі, днів</label><input type="number" step="1" min="1" max="30" id="cfgRawDays"></div>
+          <label class="switchrow full" id="cfgRawArchiveRow"><input type="checkbox" id="cfgRawArchive">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="rawArchive">Архівувати старі пакети</span></label>
+          <div class="hint full" data-i18n="rawLogHint">Нерозібрані пакети від BMS для перевірки даних і перерахунку історії. Старіші за вказаний термін пакети архівуються (data/raw/archive) або видаляються. Термін і режим застосовуються після перезапуску.</div>
 
-      <button class="iconbtn full" id="cfgAbout" data-i18n="aboutTitle">Про програму</button>
+          <div class="field full mut" style="font-size:12px" data-i18n="srvNote">Після перезапуску застосовуються: інтервали, історія при старті, термін і режим raw-пакетів. Дозволи й збір пакетів діють одразу. CLI має пріоритет.</div>
+        </section>
+      </div>
     </div>
     <div class="actions">
-      <button class="primary" id="cfgSave" data-i18n="save">Зберегти</button>
-      <button id="cfgCancel" data-i18n="cancel">Скасувати</button>
+      <button class="iconbtn" id="cfgAbout" data-i18n="aboutTitle" style="margin-right:auto">Про програму</button>
     </div>
   </div>
 </div>
@@ -340,8 +412,12 @@
   <div class="box">
     <h3 id="qtitle"></h3>
     <div class="qtext" id="qtext"></div>
-    <label class="chkrow" id="qextrarow" style="display:none;margin-top:10px">
-      <input type="checkbox" id="qextra"><span id="qextralabel"></span></label>
+    <label class="switchrow" id="qextrarow" style="display:none;margin-top:10px">
+      <input type="checkbox" id="qextra"><span class="switch" aria-hidden="true"></span>
+      <span id="qextralabel"></span></label>
+    <label class="switchrow" id="qextrarow2" style="display:none;margin-top:6px">
+      <input type="checkbox" id="qextra2"><span class="switch" aria-hidden="true"></span>
+      <span id="qextralabel2"></span></label>
     <div class="actions">
       <button class="primary" id="qok" data-i18n="ok">OK</button>
       <button id="qcancel" data-i18n="cancel">Скасувати</button>
@@ -411,7 +487,9 @@ const VIEW_METRICS = ['cells','pack','current','soc'];
 const VIEW_STYLES = ['line','area','step','bars','dots'];
 let viewSelected = '', viewTimer = null, viewSaving = false, viewDirty = false;
 const T = {critMv:3050, scaleMin:3.00, scaleMax:3.45, dOk:10, dWarn:30, pOk:60, pBad:200};
-const isBatName = n => /^(?:[A-Z]-\d{5}|LT-\d|L-\d|S{1,2}-\d)/i.test((n || '').trim());
+// protocol drivers report a generic "bms" flag; ffe0 is kept for old saved rows
+const isBms = x => !!(x && (x.bms || x.ffe0));
+const verBadge = v => v ? ` <span class="badge ver" title="${esc(t('srvVersion'))} ${esc(v)}">v${esc(v)}</span>` : '';
 
 function cfgGet(path, fallback){
   let o = cfg;
@@ -568,6 +646,7 @@ function applyStatic(){
   document.querySelectorAll('[data-i18n-html]').forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });
   document.documentElement.lang = lang;
   document.querySelectorAll('input[name=lang]').forEach(r => { r.checked = r.value === lang; });
+  applyCollapse();
 }
 
 let themePref = localStorage.getItem('pq_theme') || 'auto';
@@ -675,6 +754,31 @@ function setZoom(a, b){
 let booted = false, bootCancelled = false, bootTimer = null, serverDown = false;
 let bootWaiting = false, bootWaitTimer = null, bootStartTs = 0;
 let scan = {ts:0, items:[], seen:[]}, scanRenderedTs = -1, scanRenderedSig = '', scanMode = 'air';
+
+const COLLAPSE_KEY = 'pq_collapsed';
+let collapsedBlocks = new Set();
+try { collapsedBlocks = new Set(JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '[]')); } catch(e) { collapsedBlocks = new Set(); }
+
+function applyCollapse(){
+  document.querySelectorAll('.block[data-block]').forEach(el => {
+    const min = collapsedBlocks.has(el.dataset.block);
+    el.classList.toggle('min', min);
+    const btn = el.querySelector('.chev');
+    if(!btn) return;
+    btn.setAttribute('aria-expanded', String(!min));
+    const label = t(min ? 'expand' : 'collapse');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  });
+}
+
+function toggleBlock(id){
+  if(collapsedBlocks.has(id)) collapsedBlocks.delete(id);
+  else collapsedBlocks.add(id);
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsedBlocks])); } catch(e) {}
+  applyCollapse();
+  if(id === 'chart') drawChart();
+}
 let scanLive = [], scanLiveTs = {};
 let histItems = [], histTotal = 0, histKey = '', histScanTs = -1, histBusy = false, histSeq = 0;
 let scanSort = { air: {key:'rssi', dir:-1}, hist: {key:'last', dir:-1} };
@@ -698,6 +802,7 @@ function isOnline(x){
 function connState(x){
   if(!x) return 'none';
   if(serverDown) return 'offline';
+  if(x.paused) return 'paused';
   if(isOnline(x)) return 'live';
   if(x.kind === 'group' && x.data && x.data.members_total > 0 && !x.data.online) return 'offline';
   const err = x.error;
@@ -711,7 +816,9 @@ function archiveText(x, err){
 }
 function deviceMeta(x){
   if(!x) return '';
-  return [x.error_detail, x.bms_version ? `BMS ${x.bms_version}` : '',
+  return [x.paused ? t('monitorPaused') : '', x.error_detail,
+          x.protocol_label ? `BMS ${x.protocol_label}` : '',
+          x.bms_version ? `version ${x.bms_version}` : '',
           x.bms_hardware || ''].filter(Boolean).join('\n');
 }
 function archiveTitle(x){
@@ -736,13 +843,14 @@ function updateBusy(){
   let msg = '';
   const archived = hasData(x) && !isOnline(x);
   if(!x) msg = '';
-  else if(st === 'offline') msg = has ? t('lastHistory', {to: lastStamp()}) : t('noData');
+  else if(st === 'offline' || st === 'paused') msg = has ? t('lastHistory', {to: lastStamp()}) : t('noData');
   else if(loading) msg = t('histLoading');
   else if(histError) msg = t('histError');
   else if(st === 'connecting') msg = (archived && has) ? t('lastHistory', {to: lastStamp()}) : t('connecting');
   else if(!has) msg = t('waitingData');
   const show = !!msg;
-  const spinning = st !== 'offline' && !archived && (loading || st === 'connecting');
+  const spinning = st !== 'offline' && st !== 'paused' && !archived
+    && (loading || st === 'connecting');
   busy.classList.toggle('show', show);
   // the spinner only runs while something is actually being fetched
   busy.classList.toggle('static', !spinning);
@@ -1112,6 +1220,25 @@ function serverBadge(x){
   return ` <span class="badge srvbadge" title="${esc(name)}">${esc(name)}</span>`;
 }
 
+function scanServerName(x){
+  if(!x || !x.server) return '';
+  if(x.server === 'local') return t('srvLocal');
+  return x.server_name || x.server;
+}
+
+function protoCell(x){
+  if(!isBms(x)) return '';
+  return `<span class="badge grp">${esc(x.protocol_label || 'BMS')}</span>`;
+}
+
+function serverCell(x){
+  const name = scanServerName(x);
+  if(!name) return '';
+  const srv = (servers || []).find(s => s.id === (x.server || 'local'));
+  const url = srv ? serverUrl(srv) : '';
+  return `<span class="mut"${url ? ` title="${esc(url)}"` : ''}>${esc(name)}</span>`;
+}
+
 function serverDisplayName(s){
   if(!s) return '';
   if(s.id === 'local' && (!s.name || s.name === 'Local')) return t('srvLocal');
@@ -1414,7 +1541,8 @@ function renderVisList(target, items, selected, kind){
   box.innerHTML = items.map(x => {
     const checked = selected.has(x.id) ? 'checked' : '';
     const extra = kind === 'dev'
-      ? (x.connected ? t('online') : t('offline'))
+      ? [x.connected ? t('online') : t('offline'),
+         x.bms_version ? `v${x.bms_version}` : ''].filter(Boolean).join(' · ')
       : `${x.online}/${x.members}`;
     return `<label><input type="checkbox" value="${esc(x.id)}" ${checked}>
       <span class="nm" title="${esc(x.name)}">${esc(x.name || x.id)}</span>
@@ -1661,12 +1789,12 @@ function chip(x){
   const st = connState(x);
   const on = st === 'live';
   const has = hasData(x);
-  const name = (x.name || '').replace(/^P-/, '');
-  const short = x.kind === 'group' ? name : name.replace('12100BNNA70-', '');
+  const name = x.name || '';
+  const short = name;
   const cap = capLabel(x);
   const title = (has && !on) ? archiveTitle(x) : name;
   return `<div class="chip ${x.kind==='group'?'grp':''} ${x.id===sel?'sel':''} ${has&&!on?'stale':''}" data-id="${x.id}" aria-busy="${st==='connecting'}" title="${esc(title)}">
-    <span class="dot ${on?'on':(st==='offline'?'off':'wait')}"></span>
+    <span class="dot ${on?'on':(st==='offline'?'off':(st==='paused'?'paused':'wait'))}"></span>
     <span class="nm" title="${esc(name)}">${short}${cap ? ' <span class="cap">'+cap+'</span>' : ''}</span>${serverBadge(x)}
     <span class="soc">${has ? x.data.soc+'%' : '--'}</span>${x.shared ? `<span class="chipshare" title="${esc(t('share'))}">⇄</span>` : ''}
   </div>`;
@@ -1683,11 +1811,54 @@ function fmtDuration(sec){
   return days > 0 ? `${days}d ${hh}:${mm}` : `${hh}:${mm}`;
 }
 
+function saneRemaining(d){
+  const rem = Number(d && d.remaining_ah);
+  const fcc = Number(d && d.fcc_ah);
+  if(!isFinite(rem)) return rem;
+  if(isFinite(fcc) && fcc > 0 && rem > fcc) return fcc;
+  return rem;
+}
+
+function remOverCapacity(d){
+  const rem = Number(d && d.remaining_ah);
+  const fcc = Number(d && d.fcc_ah);
+  return isFinite(rem) && isFinite(fcc) && fcc > 0 && rem > fcc;
+}
+
+function anomaliesFor(d){
+  const out = [];
+  if(!d) return out;
+  const rem = Number(d.remaining_ah);
+  const fcc = Number(d.fcc_ah);
+  if(isFinite(rem) && isFinite(fcc) && fcc > 0 && rem > fcc + 0.05)
+    out.push({code:'rem_gt_fcc',
+              text:t('remOverCap', {rem:fmt(rem,2), fcc:fmt(fcc,2)})});
+  const soc = Number(d.soc);
+  if(d.soc !== null && d.soc !== undefined && isFinite(soc) && (soc < 0 || soc > 100))
+    out.push({code:'soc_range', text:t('warnSocRange', {soc})});
+  const cells = Array.isArray(d.cells_mv) ? d.cells_mv : [];
+  const pack = Number(d.pack_mv);
+  if(cells.length && isFinite(pack) && pack > 0){
+    const sum = cells.reduce((a, b) => a + (Number(b) || 0), 0);
+    if(Math.abs(sum - pack) > Math.max(250, sum * 0.03))
+      out.push({code:'pack_mismatch',
+                text:t('warnPackMismatch', {cells:sum, pack})});
+  }
+  return out;
+}
+
+function setWarn(el, anomaly){
+  if(!el) return;
+  el.hidden = !anomaly;
+  el.title = anomaly ? anomaly.text : '';
+  el.setAttribute('aria-label', anomaly ? anomaly.text : '');
+}
+
 function timeEstimate(d){
   if(!d || typeof d.current_a !== 'number') return null;
   const cur = Math.abs(d.current_a);
   if(cur < 0.1) return null;
-  const rem = Number(d.remaining_ah) || 0;
+  const rem = saneRemaining(d) || 0;
   const fcc = Number(d.fcc_ah) || 0;
   if(d.current_a < 0){
     if(rem <= 0) return null;
@@ -1710,14 +1881,42 @@ function groupTimeEstimate(d){
 }
 
 function renderChips(){
-  $('chips').innerHTML = groups.map(chip).join('') + devices.map(chip).join('') +
-    `<div class="chipbtns">
-       <div class="chip add" id="addbat"><span>＋</span><span class="nm">${t('addBat')}</span></div>
-       <div class="chip add grpbtn" id="addgrp"><span>＋</span><span class="nm">${t('addGroup')}</span></div>
-     </div>`;
+  if(!$('chipitems')){
+    $('chips').innerHTML = `<div class="chipbtns" id="chipbtns">
+         <button type="button" class="chip add chipbtn" id="addmenu" aria-haspopup="menu" aria-expanded="false">＋</button>
+         <div class="addmenu" id="addmenu-list" role="menu">
+           <button type="button" class="menuitem" id="addbat" role="menuitem"></button>
+           <button type="button" class="menuitem" id="addgrp" role="menuitem"></button>
+         </div>
+       </div><div id="chipitems"></div>`;
+    wireAddMenu();
+  }
+  $('addmenu').title = t('addMenu');
+  $('addmenu').setAttribute('aria-label', t('addMenu'));
+  $('addbat').textContent = t('addBat');
+  $('addgrp').textContent = t('addGroup');
+  $('chipitems').innerHTML = groups.map(chip).join('') + devices.map(chip).join('');
   document.querySelectorAll('.chip[data-id]').forEach(el => el.onclick = () => select(el.dataset.id));
-  $('addgrp').onclick = () => openModal(null);
-  $('addbat').onclick = () => openBatteryModal();
+}
+
+function wireAddMenu(){
+  const btn = $('addmenu'), list = $('addmenu-list');
+  if(!btn || !list) return;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    const open = !list.classList.contains('open');
+    setMenu(false);
+    list.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', String(open));
+  };
+  $('addbat').onclick = (e) => { e.stopPropagation(); closeAddMenu(); openBatteryModal(); };
+  $('addgrp').onclick = (e) => { e.stopPropagation(); closeAddMenu(); openModal(null); };
+}
+
+function closeAddMenu(){
+  const list = $('addmenu-list'), btn = $('addmenu');
+  if(list) list.classList.remove('open');
+  if(btn) btn.setAttribute('aria-expanded', 'false');
 }
 
 function ago(ts){
@@ -1729,14 +1928,16 @@ function ago(ts){
 }
 
 function scanSortValue(mode, key, r){
-  if(key === 'name') return String(r.name || r.label || '').replace(/^P-/, '').toLowerCase();
+  if(key === 'name') return String(r.display_name || r.name || r.label || '').toLowerCase();
   if(key === 'addr') return String(r.address || r.uid || '').toLowerCase();
+  if(key === 'proto') return String(r.protocol_label || '').toLowerCase();
+  if(key === 'server') return scanServerName(r).toLowerCase();
   if(key === 'rssi') return Number(mode === 'hist' ? r.last_rssi : r.rssi) || -999;
   if(key === 'last') return Number(r.last_seen) || 0;
   if(key === 'count') return Number(r.count) || 0;
   if(key === 'status'){
     if(r.connected) return 0;
-    if(r.ffe0) return 1;
+    if(isBms(r)) return 1;
     if(r.known) return 2;
     if(r.ignored) return 3;
     return 4;
@@ -1780,7 +1981,8 @@ function scanPager(mode, total){
 function setScanSort(key){
   const mode = scanMode;
   const cur = scanSort[mode] || {key, dir:-1};
-  const natural = (key === 'name' || key === 'addr' || key === 'status') ? 1 : -1;
+  const natural = (key === 'name' || key === 'addr' || key === 'status'
+                   || key === 'proto' || key === 'server') ? 1 : -1;
   scanSort[mode] = {key, dir: cur.key === key ? -cur.dir : natural};
   scanPage[mode] = 0;
   scanRenderedTs = -1;
@@ -1847,32 +2049,37 @@ function renderHistory(){
   const head = `<div class="row seen head">` +
     scanHead('hist', 'name', t('thDevice')) +
     scanHead('hist', 'addr', t('thAddr')) +
+    scanHead('hist', 'proto', t('thProto')) +
+    scanHead('hist', 'server', t('thServer')) +
     scanHead('hist', 'last', t('thLast'), 'num') +
     scanHead('hist', 'count', t('thCount'), 'num') +
     scanHead('hist', 'rssi', 'RSSI', 'num') + `</div>`;
   const body = histBusy && !histItems.length
     ? `<div class="row seen"><div class="mut">…</div></div>`
     : histItems.length ? histItems.map(r => {
-        const nm = r.name ? r.name.replace(/^P-/,'') : (r.label || t('unnamed'));
+        const nm = r.display_name || r.name || r.label || t('unnamed');
         const when = r.in_air ? `<span class="badge ok">${t('inAir')}</span>` : ago(r.last_seen);
-        const bms = r.ffe0 ? '<span class="badge grp">BMS</span>' : '';
         const badges = [
           r.connected ? `<span class="badge ok">${t('stConnected')}</span>` : '',
           r.known ? `<span class="badge ok">${t('stAdded')}</span>` : '',
           r.ignored ? `<span class="badge">${t('stRemoved')}</span>` : ''
         ].filter(Boolean).join(' ');
-        const addBtn = (r.ffe0 && isBatName(r.name) && (r.server || 'local') === 'local'
+        const addBtn = (isBms(r) && (r.server || 'local') === 'local'
                         && (!r.known || r.ignored))
           ? ` <button class="iconbtn mini" data-add="${r.address}" data-server="local">${t('addDo')}</button>` : '';
         return `<div class="row seen ${r.known?'lnk':''}" data-id="${r.uid || r.address}" data-known="${r.known?1:0}">
-          <div>${nm}${bms ? ' ' + bms : ''}${serverBadge(r)}${badges ? ' ' + badges : ''}${addBtn}</div>
+          <div>${nm}${verBadge(r.bms_version)}${badges ? ' ' + badges : ''}${addBtn}</div>
           <div class="mut">${r.address}</div>
+          <div>${protoCell(r)}</div>
+          <div>${serverCell(r)}</div>
           <div class="num">${when}</div>
           <div class="num">${r.count}</div>
           <div class="num">${r.last_rssi === null || r.last_rssi === undefined ? '—' : r.last_rssi + ' dBm'}</div></div>`;
       }).join('') : `<div class="row seen"><div class="mut">${t('emptyHistory')}</div></div>`;
-  const pages = Math.max(1, Math.ceil(histTotal / SCAN_PAGE));
-  if((scanPage.hist || 0) >= pages) scanPage.hist = pages - 1;
+  if(histTotal > 0){
+    const pages = Math.max(1, Math.ceil(histTotal / SCAN_PAGE));
+    if((scanPage.hist || 0) >= pages) scanPage.hist = pages - 1;
+  }
   $('scanlist').innerHTML = head + body + scanPager('hist', histTotal);
   wireScanTable();
 }
@@ -1909,7 +2116,7 @@ function renderScan(){
     byUid.set(key, {
       uid: key, address: deviceRawId(d), name: d.name || key, label: d.name || '',
       server: d.server || 'local', server_name: d.server_name || '',
-      connected: true, known: true, in_air: true, ffe0: true,
+      connected: true, known: true, in_air: true, bms: true,
       rssi, rssi_stale: rssi !== null, last_seen: last.last_seen ?? null,
       ignored: false
     });
@@ -1918,7 +2125,7 @@ function renderScan(){
   const onlyBat = !!(cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries);
   const chk = $('chkOnlyBat');
   if(chk) chk.checked = onlyBat;
-  const air = onlyBat ? items.filter(i => i.known || isBatName(i.name || i.label || '')) : items;
+  const air = onlyBat ? items.filter(i => i.known || isBms(i)) : items;
   const tabAir = document.querySelector('#scantabs [data-t="air"]');
   const tabHist = document.querySelector('#scantabs [data-t="hist"]');
   if(tabAir) tabAir.textContent = t('tabAir', {n: air.length});
@@ -1928,7 +2135,7 @@ function renderScan(){
 
   if(scanMode === 'hist'){
     const key = historyKey();
-    if(key !== histKey && !histBusy){ histItems = []; histTotal = 0; }
+    if(key !== histKey && !histBusy){ histItems = []; }
     if((key !== histKey || scan.ts !== histScanTs) && !histBusy) loadScanHistory();
     renderHistory();
     return;
@@ -1948,26 +2155,28 @@ function renderScan(){
   const head = `<div class="row scan head">` +
     scanHead('air', 'name', t('thDevice')) +
     scanHead('air', 'addr', t('thAddr')) +
-    scanHead('air', 'rssi', 'RSSI', 'num') +
-    scanHead('air', 'status', t('thStatus'), 'num') + `</div>`;
+    scanHead('air', 'proto', t('thProto')) +
+    scanHead('air', 'server', t('thServer')) +
+    scanHead('air', 'rssi', 'RSSI', 'num') + `</div>`;
   const body = pageRows.length ? pageRows.map(i => {
     const status = i.connected ? `<span class="badge ok">${t('stConnected')}</span>`
       : i.known ? `<span class="badge bad">${t('stOffline')}</span>`
       : i.ignored ? `<span class="badge">${t('stRemoved')}</span>`
-      : (i.ffe0 ? `<span class="badge warn">${t('stNew')}</span>` : '');
-    const action = (i.ffe0 && isBatName(i.name) && (i.server || 'local') === 'local'
+      : (isBms(i) ? `<span class="badge warn">${t('stNew')}</span>` : '');
+    const action = (isBms(i) && (i.server || 'local') === 'local'
                     && (!i.known || i.ignored))
       ? `<button class="iconbtn mini" data-add="${i.address}" data-server="local">${t('connect')}</button>`
       : status;
-    const nm = i.name ? i.name.replace(/^P-/,'') : (i.label || t('unnamed'));
+    const nm = i.display_name || i.name || i.label || t('unnamed');
     const rssiEmpty = i.rssi === null || i.rssi === undefined;
     const rssi = rssiEmpty ? '—' : `${i.rssi} dBm${i.rssi_stale ? '*' : ''}`;
     const rssiTitle = i.rssi_stale ? ` title="${esc(t('rssiLast'))}"` : '';
     return `<div class="row scan ${i.known?'lnk':''}" data-id="${i.uid || i.address}" data-known="${i.known?1:0}">
-      <div>${nm}${i.ffe0?' <span class="badge grp">BMS</span>':''}${serverBadge(i)}${i.known?` <span class="badge ok">${t('stAdded')}</span>`:''}${i.ignored?' <span class="badge">'+t('stRemoved')+'</span>':''}</div>
+      <div>${nm}${verBadge(i.bms_version)}${i.known?` <span class="badge ok">${t('stAdded')}</span>`:''}${i.ignored?' <span class="badge">'+t('stRemoved')+'</span>':''}${action ? ' ' + action : ''}</div>
       <div class="mut">${i.address}</div>
-      <div class="num${i.rssi_stale ? ' mut' : ''}"${rssiTitle}>${rssi}</div>
-      <div class="num">${action}</div></div>`;
+      <div>${protoCell(i)}</div>
+      <div>${serverCell(i)}</div>
+      <div class="num${i.rssi_stale ? ' mut' : ''}"${rssiTitle}>${rssi}</div></div>`;
   }).join('') : `<div class="row scan"><div class="mut">${t('nothingFound')}</div></div>`;
   $('scanlist').innerHTML = head + body + scanPager(mode, total);
   wireScanTable();
@@ -2004,9 +2213,12 @@ function memberRow(m){
   const has = m.pack_v !== undefined;
   const temp = m.cell_temp_c === null || m.cell_temp_c === undefined ? '--' : m.cell_temp_c+'°C';
   const known = m.id && devices.some(d => d.id === m.id);
+  const paused = !!m.paused;
+  const meta = [m.protocol_label, m.bms_version ? `v${m.bms_version}` : '']
+    .filter(Boolean).join(' · ');
   return `<div class="row mem ${has && !on ? 'stale' : ''}" data-dev="${known ? m.id : ''}"
        title="${has && !on ? esc(archiveTitle(m)) : ''}">
-    <div><span class="dot ${on?'on':(has?'off':'off')}"></span> ${m.name.replace('12100BNNA70-','')}${serverBadge(m)}</div>
+    <div><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}"></span> ${m.name || ''}${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}</div>
     <div class="num">${has ? fmt(m.pack_v,3)+' V' : '--'}</div>
     <div class="num">${has ? (m.current_a>0?'+':'')+fmt(m.current_a,2)+' A' : '--'}</div>
     <div class="num">${has ? m.soc+' %' : '--'}</div>
@@ -2046,8 +2258,9 @@ function render(){
   const on = st === 'live';
   const avail = hasData(x);
   const g = isGroup(x);
-  $('dot').className = 'dot ' + ((serverDown || st === 'offline') ? 'off' : (on ? 'on' : 'wait'));
-  const pageTitle = x ? (isGroup(x) && capLabel(x) ? `${x.name} · ${capLabel(x)}` : x.name.replace(/^P-/, '')) : 'Power Peasant';
+  $('dot').className = 'dot ' + ((serverDown || st === 'offline') ? 'off'
+    : (on ? 'on' : (st === 'paused' ? 'paused' : 'wait')));
+  const pageTitle = x ? (isGroup(x) && capLabel(x) ? `${x.name} · ${capLabel(x)}` : x.name) : 'Power Peasant';
   $('name').textContent = (x && x.remote) ? `${pageTitle} · ${x.server_name || x.server}` : pageTitle;
   $('edit').style.display = x ? '' : 'none';
   let statusText;
@@ -2055,13 +2268,16 @@ function render(){
   else if(!x) statusText = t('noBatteries');
   else if(on) statusText = g
     ? t('grpStatus', {on:x.data.online, tot:x.data.members_total,
-                      part:(x.data.partial ? t('partial') : ''),
                       mode:t(x.data.mode === 'parallel' ? 'parallel' : 'series')})
     : t('liveStatus', {time:new Date(x.updated*1000).toLocaleTimeString(), n:x.polls});
+  else if(x.paused) statusText = archiveText(x, t('monitorPaused'));
   else if(avail){
     const err = x.error && !/^(starting|scanning|connecting)/.test(String(x.error)) ? x.error : '';
     statusText = archiveText(x, err || t('noLink'));
   } else statusText = x.error || t(st === 'offline' ? 'noLink' : 'connecting');
+  if(g && !on && x && x.data && x.data.members_total > 0){
+    statusText = `[${x.data.online || 0}/${x.data.members_total}] · ${statusText}`;
+  }
   $('status').textContent = statusText;
   $('status').title = (avail && !on) ? archiveTitle(x) : deviceMeta(x);
 
@@ -2076,7 +2292,14 @@ function render(){
     ? t(te.mode === 'charge' ? 'timeToFull' : 'timeToEmpty')
       + (g ? ` · ${t(d.mode === 'series' ? 'series' : 'parallel')}` : '')
     : '';
-  $('rem').textContent = avail ? fmt(d.remaining_ah,2) : '--';
+  $('rem').textContent = avail ? fmt(saneRemaining(d),2) : '--';
+  $('rem').title = avail && remOverCapacity(d)
+    ? t('remOverCap', {rem: fmt(d.remaining_ah,2), fcc: fmt(d.fcc_ah,2)}) : '';
+  const anomalies = (avail && !g) ? anomaliesFor(d) : [];
+  const anomalyFor = code => anomalies.find(a => a.code === code);
+  setWarn($('warnRem'), anomalyFor('rem_gt_fcc'));
+  setWarn($('warnSoc'), anomalyFor('soc_range'));
+  setWarn($('warnPack'), anomalyFor('pack_mismatch'));
   $('fcc').textContent = avail ? ((g && d.partial && d.cap_total_ah)
     ? `${fmt(d.fcc_ah,2)} / ${fmt(d.cap_total_ah,2)}` : fmt(d.fcc_ah,2)) : '--';
   $('ct').textContent = avail && d.cell_temp_c !== null && d.cell_temp_c !== undefined ? d.cell_temp_c : '--';
@@ -2183,6 +2406,7 @@ function drawChart(){
 
   const dpr = window.devicePixelRatio || 1;
   const W = cv.clientWidth, H = cv.clientHeight;
+  if(!W || !H) return;
   if(cv.width !== Math.round(W*dpr) || cv.height !== Math.round(H*dpr)){
     cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
   }
@@ -2468,22 +2692,26 @@ function batteryCandidates(){
   const map = new Map();
   (scan.items || []).forEach(i => {
     if((i.server || 'local') !== 'local') return;
-    if(i.ffe0 && !i.known && isBatName(i.name)){
+    if(isBms(i) && !i.known){
       const uid = i.uid || i.address;
       map.set(uid, {
-        uid, address:i.address, name:i.name, rssi:i.rssi, ignored:!!i.ignored,
+        uid, address:i.address, name:i.display_name || i.name, rssi:i.rssi, ignored:!!i.ignored,
+        bms_version:i.bms_version, bms_hardware:i.bms_hardware,
         in_air:true, server:i.server || 'local', server_name:i.server_name || ''
       });
     }
   });
   (scan.seen || []).forEach(r => {
     if((r.server || 'local') !== 'local') return;
-    if(!r.ffe0 || r.known || !isBatName(r.name)) return;
+    if(!isBms(r) || r.known) return;
     const uid = r.uid || r.address;
     const c = map.get(uid);
-    if(c){ c.ignored = !!r.ignored; c.name = c.name || r.name; }
+    if(c){ c.ignored = !!r.ignored; c.name = c.name || r.display_name || r.name;
+           c.bms_version = c.bms_version || r.bms_version;
+           c.bms_hardware = c.bms_hardware || r.bms_hardware; }
     else map.set(uid, {
-      uid, address:r.address, name:r.name, rssi:r.last_rssi, ignored:!!r.ignored,
+      uid, address:r.address, name:r.display_name || r.name, rssi:r.last_rssi, ignored:!!r.ignored,
+      bms_version:r.bms_version, bms_hardware:r.bms_hardware,
       in_air:false, last_seen:r.last_seen,
       server:r.server || 'local', server_name:r.server_name || ''
     });
@@ -2495,6 +2723,7 @@ function batteryCandidates(){
     if(c){ c.hiddenLocal = true; c.shown = false; return; }
     map.set(uid, {
       uid, address: uid, name: d.name || uid, rssi: null, ignored: false,
+      bms_version: d.bms_version, bms_hardware: d.bms_hardware,
       in_air: false, last_seen: null, server: 'local', server_name: '',
       hiddenLocal: true, shown: false, shared: !!d.shared
     });
@@ -2516,6 +2745,7 @@ function batteryCandidates(){
       }
       map.set(uid, {
         uid, address: d.id, name: d.name || d.id, rssi: null, ignored: false,
+        bms_version: d.bms_version, bms_hardware: d.bms_hardware,
         in_air: false, last_seen: null, server: sid, server_name: sname,
         remoteKnown: true, shown, shared: d.shared !== false
       });
@@ -2550,7 +2780,7 @@ function renderBatteryList(){
       : c.last_seen ? `${c.address} · ${ago(c.last_seen)}` : c.address;
     return `<div class="brow">
       <div class="nm">
-        <div>${c.name ? esc(c.name.replace(/^P-/,'')) : esc(t('unnamed'))}${serverBadge(c)}${c.shared ? ` <span class="browshare" title="${esc(t('share'))}">⇄</span>` : ''}</div>
+        <div>${c.name ? esc(c.name) : esc(t('unnamed'))}${verBadge(c.bms_version)}${serverBadge(c)}${c.shared ? ` <span class="browshare" title="${esc(t('share'))}">⇄</span>` : ''}</div>
         <div class="mut">${esc(sub)}</div>
       </div>
       <div>${c.ignored ? `<span class="badge">${t('stRemoved')}</span>` : ''}
@@ -2671,7 +2901,8 @@ function openModal(group){
       if(!key || poolMap.has(key)) return;
       poolMap.set(key, {
         id, address: remote ? key : undefined, name: m.name || key,
-        connected: !!m.connected, server: sid, server_name: m.server_name || ''
+        connected: !!m.connected, server: sid, server_name: m.server_name || '',
+        protocol_label: m.protocol_label, bms_version: m.bms_version
       });
     });
   }
@@ -2691,8 +2922,10 @@ function openModal(group){
   $('gmembers').innerHTML = pool.length
     ? pool.map(d => {
         const value = poolValue(d);
+        const meta = [d.protocol_label, d.bms_version ? `v${d.bms_version}` : '']
+          .filter(Boolean).join(' · ');
         return `<label><input type="checkbox" value="${esc(value)}" ${members.has(value)?'checked':''}>
-          <span class="nm" title="${esc(d.name)}">${esc(d.name)}${serverBadge(d)}</span>
+          <span class="nm" title="${esc(d.name)}">${esc(d.name)}${meta ? ` <span class="membadge">${esc(meta)}</span>` : ''}${serverBadge(d)}</span>
           <span class="st">${d.connected ? t('online') : t('offline')}</span></label>`;
       }).join('')
     : `<div style="padding:10px 12px" class="mut">${t('noDevices')}</div>`;
@@ -2706,7 +2939,7 @@ function openModal(group){
     : '';
   $('ghidden').querySelectorAll('[data-grestore]').forEach(btn =>
     btn.onclick = () => restoreGroup(btn.dataset.grestore));
-  $('gdel').style.display = group ? '' : 'none';
+  $('gdelwrap').style.display = group ? '' : 'none';
   $('gremotehint').style.display = remote ? '' : 'none';
   $('modal').classList.add('show');
   setTimeout(()=>$('gname').focus(), 50);
@@ -2778,6 +3011,12 @@ async function saveModal(){
 
 async function deleteGroup(){
   if(!editing) return;
+  const name = editing.name || '';
+  const text = editing.remote
+    ? t('confirmHideGroupRemote', {name})
+    : t('confirmHideGroup', {name});
+  const ok = await askConfirm(t('confirmRemoveGroupTitle'), text, t('remove'));
+  if(!ok) return;
   const res = editing.remote
     ? await postJson('/api/servers/hide', {
         server: editing.server, kind: 'group', id: groupRawId(editing), hidden: true
@@ -2832,20 +3071,44 @@ function openDevice(x){
   const via = Array.isArray(x.shared_via) ? x.shared_via.filter(Boolean) : [];
   $('devshare').checked = direct;
   $('devshare').disabled = remote;
+  $('devsharerow').classList.toggle('disabled', remote);
+  $('devmonitor').checked = !x.paused;
+  $('devmonitor').disabled = remote;
+  $('devmonrow').classList.toggle('disabled', remote);
   const shareHint = via.length
     ? [t('shareViaGroup', {list: via.join(', ')})].concat(remote ? [] : [t('shareDirectHint')])
     : [];
   $('devsharehint').textContent = shareHint.join(' ');
   $('devsharehint').style.display = shareHint.length ? '' : 'none';
   $('devremotehint').style.display = remote ? '' : 'none';
+  const srv = (servers || []).find(s => s.id === sid);
+  const serverName = srv ? serverDisplayName(srv) : (x.server_name || 'Local');
   $('devmac').textContent = addr;
+  $('devver').textContent = x.bms_version || '—';
+  $('devver').title = x.bms_hardware || '';
+  $('devproto').textContent = x.protocol_label || '—';
   const st = connState(x);
   const status = st === 'live' ? t('online')
-    : st === 'offline' ? t('offline')
-    : (x.error || t('connecting'));
-  $('devstatus').textContent = status;
-  const srv = (servers || []).find(s => s.id === sid);
-  $('devserver').textContent = srv ? serverDisplayName(srv) : (x.server_name || 'Local');
+    : st === 'paused' ? t('monitorPaused')
+    : st === 'offline' ? (x.error || t('offline'))
+    : t('connecting');
+  const dot = st === 'live' ? 'on'
+    : (st === 'offline' ? 'off' : (st === 'paused' ? 'paused' : 'wait'));
+  $('devstatus').innerHTML = `<span class="dot ${dot}"></span>${esc(status)}`;
+  $('devserver').textContent = serverName;
+  if(x.updated){
+    $('devupdated').textContent = ago(x.updated);
+    $('devupdated').title = new Date(x.updated * 1000).toLocaleString();
+  } else {
+    $('devupdated').textContent = '—';
+    $('devupdated').title = '';
+  }
+  const memberKeys = new Set([x.name, x.id, addr, `${sid}/${addr}`].filter(Boolean));
+  const memberOf = (groups || []).filter(g =>
+    Array.isArray(g.members) && g.members.some(m => memberKeys.has(String(m))));
+  $('devgroups').innerHTML = memberOf.length
+    ? memberOf.map(g => `<span class="devgroup">${esc(g.name)}</span>`).join('')
+    : `<span class="mut">${esc(t('visNoGroups'))}</span>`;
   $('devsave').style.display = remote ? 'none' : '';
   $('devsave').disabled = false;
   $('devmodal').classList.add('show');
@@ -2861,7 +3124,8 @@ async function saveDevice(){
   const name = $('devname').value.trim();
   if(!name){ $('devname').focus(); return; }
   const res = await postJson('/api/devices/update',
-    {address: addr, name, shared: $('devshare').checked});
+    {address: addr, name, shared: $('devshare').checked,
+     paused: !$('devmonitor').checked});
   if(res.ok && res.data && res.data.ok){
     closeDevice();
     await poll();
@@ -2878,25 +3142,32 @@ async function deleteDevice(){
   const direct = (x.shared_direct === undefined) ? !!x.shared : !!x.shared_direct;
   const via = Array.isArray(x.shared_via) ? x.shared_via.filter(Boolean) : [];
   let answer;
-  if(local && direct){
-    answer = await askConfirmExtra(t('confirmRemoveTitle'),
-      t(via.length ? 'confirmHideGroupShared' : 'confirmHideSharedLocal',
-        {name:x.name, list: via.join(', ')}), t('remove'), t('alsoUnshare'));
-  } else if(local && via.length){
-    answer = {ok: await askConfirm(t('confirmRemoveTitle'),
-      t('confirmHideGroupShared', {name:x.name, list: via.join(', ')}), t('remove')),
-      extra: false};
+  if(local){
+    const stopLabel = x.paused ? '' : t('alsoStopMonitoring');
+    const unshareLabel = direct ? t('alsoUnshare') : '';
+    const text = via.length
+      ? t('confirmHideGroupShared', {name:x.name, list: via.join(', ')})
+      : (direct ? t('confirmHideSharedLocal', {name:x.name})
+                : t('confirmHideLocal', {name:x.name}));
+    if(stopLabel || unshareLabel){
+      answer = await askConfirmExtra(t('confirmRemoveTitle'), text,
+        t('remove'), unshareLabel, stopLabel);
+    } else {
+      answer = {ok: await askConfirm(t('confirmRemoveTitle'), text, t('remove')),
+                extra: false, extra2: false};
+    }
   } else {
     answer = {ok: await askConfirm(t('confirmRemoveTitle'),
-      t(local ? 'confirmHideLocal' : 'confirmRemoveRemote',
-        {name:x.name}), t('remove')), extra: false};
+      t('confirmRemoveRemote', {name:x.name}), t('remove')),
+      extra: false, extra2: false};
   }
   if(!answer.ok) return;
   const sid = x.server || 'local';
   const addr = deviceRawId(x);
   const res = local
     ? await postJson('/api/devices/update',
-        {address: addr, hidden: true, ...(answer.extra ? {shared: false} : {})})
+        {address: addr, hidden: true, ...(answer.extra ? {shared: false} : {}),
+         ...(answer.extra2 ? {paused: true} : {})})
     : await postJson('/api/servers/hide', {
         server: sid, kind: 'device', id: addr, hidden: true
       });
@@ -2920,20 +3191,24 @@ function askConfirm(title, text, okLabel){
     $('qtext').textContent = text;
     $('qok').textContent = okLabel || t('ok');
     $('qextrarow').style.display = 'none';
+    $('qextrarow2').style.display = 'none';
     $('qmodal').classList.add('show');
   });
 }
 
-function askConfirmExtra(title, text, okLabel, extraLabel){
+function askConfirmExtra(title, text, okLabel, extraLabel, extra2Label){
   return new Promise(resolve => {
     askResolve = resolve;
     askExtra = true;
     $('qtitle').textContent = title;
     $('qtext').textContent = text;
     $('qok').textContent = okLabel || t('ok');
-    $('qextralabel').textContent = extraLabel;
+    $('qextralabel').textContent = extraLabel || '';
     $('qextra').checked = false;
-    $('qextrarow').style.display = '';
+    $('qextrarow').style.display = extraLabel ? '' : 'none';
+    $('qextralabel2').textContent = extra2Label || '';
+    $('qextra2').checked = false;
+    $('qextrarow2').style.display = extra2Label ? '' : 'none';
     $('qmodal').classList.add('show');
   });
 }
@@ -2944,9 +3219,10 @@ function closeAsk(result){
     const resolve = askResolve;
     const wasExtra = askExtra;
     const extra = wasExtra && $('qextra').checked;
+    const extra2 = wasExtra && $('qextra2').checked;
     askResolve = null;
     askExtra = false;
-    resolve(wasExtra ? {ok: result, extra} : result);
+    resolve(wasExtra ? {ok: result, extra, extra2} : result);
   }
 }
 
@@ -2972,6 +3248,28 @@ function renderPaletteEditor(){
   $('cfgPalAdd').style.display = paletteDraft.length >= 16 ? 'none' : '';
 }
 
+let cfgTab = 'server';
+function setCfgTab(name){
+  cfgTab = name || 'server';
+  if(!document.querySelector(`#cfgnav .cfg-tab[data-tab="${cfgTab}"]`)) cfgTab = 'server';
+  document.querySelectorAll('#cfgnav .cfg-tab').forEach(b =>
+    b.classList.toggle('on', b.dataset.tab === cfgTab));
+  document.querySelectorAll('#cfgmodal .cfgpanel').forEach(p =>
+    p.classList.toggle('on', p.dataset.panel === cfgTab));
+}
+document.querySelectorAll('#cfgnav .cfg-tab').forEach(b => {
+  b.onclick = () => setCfgTab(b.dataset.tab);
+});
+
+function syncRawControls(){
+  const on = $('cfgRawLog').checked;
+  $('cfgRawDays').disabled = !on;
+  $('cfgRawArchive').disabled = !on;
+  $('cfgRawDaysField').classList.toggle('disabled', !on);
+  $('cfgRawArchiveRow').classList.toggle('disabled', !on);
+}
+$('cfgRawLog').onchange = syncRawControls;
+
 function openSettings(){
   const u = (cfg && cfg.ui) || {}, c = u.colors || {}, cells = u.cells || {},
         th = u.thresholds || {}, ch = u.chart || {}, srv = (cfg && cfg.server) || {};
@@ -2995,6 +3293,12 @@ function openSettings(){
   $('cfgHist').value = srv.historyHours ?? 2;
   $('cfgRemotePoll').value = (cfg && cfg.servers && cfg.servers.pollIntervalSec) ?? 2;
   $('cfgAllowScan').checked = !!srv.allowRemoteScan;
+  $('cfgAllowRebuild').checked = !!srv.allowRemoteRebuild;
+  $('cfgRawLog').checked = !!srv.rawLog;
+  $('cfgRawDays').value = srv.rawLogDays ?? 7;
+  $('cfgRawArchive').checked = srv.rawMode !== 'delete';
+  syncRawControls();
+  setCfgTab(cfgTab);
   $('cfgmodal').classList.add('show');
 }
 
@@ -3003,9 +3307,8 @@ function numv(id, fallback){
   return Number.isFinite(v) ? v : fallback;
 }
 
-async function saveSettings(){
-  const oldDefault = cfgGet('ui.chart.defaultWindowSec', 600);
-  const body = {
+function settingsBody(){
+  return {
     ui: {
       colors: {
         cellMax: $('cfgMaxColor').value,
@@ -3027,9 +3330,18 @@ async function saveSettings(){
     server: { pollIntervalSec: numv('cfgPoll', 2),
               logIntervalSec: numv('cfgLog', 10),
               historyHours: numv('cfgHist', 2),
-              allowRemoteScan: $('cfgAllowScan').checked },
+              allowRemoteScan: $('cfgAllowScan').checked,
+              allowRemoteRebuild: $('cfgAllowRebuild').checked,
+              rawLog: $('cfgRawLog').checked,
+              rawLogDays: numv('cfgRawDays', 7),
+              rawMode: $('cfgRawArchive').checked ? 'archive' : 'delete' },
     servers: { pollIntervalSec: numv('cfgRemotePoll', 2) }
   };
+}
+
+async function applySettings(){
+  const oldDefault = cfgGet('ui.chart.defaultWindowSec', 600);
+  const body = settingsBody();
   let ok = false;
   try{
     const r = await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -3052,12 +3364,13 @@ async function saveSettings(){
       ok = true;
     }
   }catch(e){ ok = false; }
-  if(ok){
-    $('cfgmodal').classList.remove('show');
-    showToast(t('viewSaved'));
-  } else {
-    showToast(t('viewSaveFailed'), true);
-  }
+  if(!ok) showToast(t('viewSaveFailed'), true);
+}
+
+function closeSettings(){
+  if(!$('cfgmodal').classList.contains('show')) return;
+  $('cfgmodal').classList.remove('show');
+  applySettings();      // every change is committed when the dialog closes
 }
 
 // ---- chart / filter state ----
@@ -3159,6 +3472,7 @@ $('edit').onclick = () => openEdit(cur());
 function setMenu(open){
   const menu = $('scanmenu'), btn = $('menubtn');
   if(!menu || !btn) return;
+  if(open) closeAddMenu();
   menu.classList.toggle('open', open);
   btn.setAttribute('aria-expanded', String(open));
   btn.textContent = open ? '✕' : '☰';
@@ -3167,12 +3481,26 @@ function setMenu(open){
   btn.title = label;
 }
 $('menubtn').onclick = () => setMenu(!$('scanmenu').classList.contains('open'));
+document.querySelectorAll('.block[data-block] .chev').forEach(btn => {
+  btn.onclick = (e) => {
+    e.preventDefault();
+    const block = btn.closest('.block');
+    if(block) toggleBlock(block.dataset.block);
+  };
+});
+applyCollapse();
 document.addEventListener('click', e => {
   if($('scanmenu').classList.contains('open') && !e.target.closest('.scanbar')) setMenu(false);
+});
+document.addEventListener('click', e => {
+  if(e.target.closest('#chipbtns')) return;
+  closeAddMenu();
 });
 document.addEventListener('keydown', e => {
   if(e.key === 'Escape'){
     setMenu(false);
+    closeAddMenu();
+    closeSettings();
     if($('offlinemodal').classList.contains('show')) bootCancel();
   }
 });
@@ -3265,6 +3593,30 @@ $('tokenmodal').addEventListener('click', e => { if(e.target === $('tokenmodal')
 $('bserver').onchange = () => { syncScanButtons(); renderBatteryList(); };
 $('devsave').onclick = saveDevice;
 $('devdel').onclick = deleteDevice;
+$('devrebuild').onclick = async () => {
+  const x = editingDevice;
+  if(!x) return;
+  const remote = !!(x.remote || (x.server && x.server !== 'local'));
+  const ok = await askConfirm(t('rebuildCsv'),
+    t(remote ? 'rebuildCsvConfirmRemote' : 'rebuildCsvConfirm'), t('ok'));
+  if(!ok) return;
+  $('devrebuild').disabled = true;
+  try{
+    const res = await postJson('/api/devices/rebuild', {address: x.id});
+    if(res.ok && res.data && res.data.ok){
+      showToast(t('rebuildDone', {n: res.data.rows, f: res.data.files}));
+      if(sel === x.id) loadHistory(sel);
+    } else if(res.data && res.data.reason === 'no_permission'){
+      showToast(t('rebuildRemoteDenied'), true);
+    } else if(res.data && /no raw|no decodable|no csv/i.test(res.data.error || '')){
+      showToast(t('rebuildNoRaw'), true);
+    } else {
+      showToast(t('rebuildFailed', {err: apiError(res)}), true);
+    }
+  } finally {
+    $('devrebuild').disabled = false;
+  }
+};
 $('devcancel').onclick = closeDevice;
 $('devmodal').addEventListener('click', e => { if(e.target === $('devmodal')) closeDevice(); });
 $('chkOnlyBat').onchange = async e => {
@@ -3294,7 +3646,7 @@ $('chkOnlyBat').onchange = async e => {
   histKey = '';
   renderScan();
 };
-$('scancel').onclick = () => $('smodal').classList.remove('show');
+$('sclose').onclick = () => $('smodal').classList.remove('show');
 $('smodal').addEventListener('click', e => { if(e.target === $('smodal')) $('smodal').classList.remove('show'); });
 document.querySelectorAll('#scantabs button').forEach(b => b.onclick = () => {
   scanMode = b.dataset.t;
@@ -3381,9 +3733,8 @@ $('chartstyle').addEventListener('click', e => {
   drawChart();
   scheduleViewSave();
 });
-$('cfgCancel').onclick = () => $('cfgmodal').classList.remove('show');
-$('cfgSave').onclick = saveSettings;
-$('cfgmodal').addEventListener('click', e => { if(e.target === $('cfgmodal')) $('cfgmodal').classList.remove('show'); });
+$('cfgClose').onclick = closeSettings;
+$('cfgmodal').addEventListener('click', e => { if(e.target === $('cfgmodal')) closeSettings(); });
 
 const chartEl = $('chart');
 chartEl.addEventListener('mousemove', ev => {

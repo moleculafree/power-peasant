@@ -11,11 +11,13 @@ Usage:
     python pq_monitor.py --list
 
 Requires: pip install bleak
-Protocol: service FFE0, write FFE2, notify FFE1, request "00 00 04 01 13 55 AA 17".
+Protocol drivers live in the protocols/ package; this module only orchestrates
+discovery, BLE workers, history, groups, the HTTP API and the dashboard.
 """
 
 import argparse
 import asyncio
+import bisect
 import copy
 import getpass
 import hmac
@@ -50,9 +52,10 @@ except ImportError:  # older bleak
     BleakBluetoothNotAvailableError = None
     BleakBluetoothNotAvailableReason = None
 
-CH_NOTIFY = "0000ffe1-0000-1000-8000-00805f9b34fb"
-CH_WRITE = "0000ffe2-0000-1000-8000-00805f9b34fb"
-FRAME_LEN = 105
+import bms_ble
+import raw_log
+from protocols import registry
+from protocols.base import Advertisement
 
 HERE = Path(__file__).resolve().parent
 if getattr(sys, "frozen", False):
@@ -102,6 +105,12 @@ UPDATE_FILE = DATA_DIR / "update_check.json"
 CONFIG_FILE = DATA_DIR / "config.json"
 CONFIG_TEMPLATE = ROOT / "assets" / "config.json"
 
+RAW_JOURNAL = raw_log.RawJournal(DATA_DIR / "raw")
+RAW_LOG_OVERRIDE = None      # None = follow config; True/False = CLI override
+RAW_DAYS_OVERRIDE = None
+RAW_MODE_OVERRIDE = None     # None = follow config; "archive"/"delete"
+RAW_POLICY_AT_START = None   # (days, mode) snapshot; changes apply on restart
+
 HISTORY_MAX = 4000       # in-memory points per source (~2 h at 2 s)
 MAX_POINTS = 700         # max points returned to the chart
 LOG_INTERVAL = 10.0      # seconds between CSV rows
@@ -110,6 +119,12 @@ LOAD_HOURS = 2.0         # how much CSV history to preload
 HISTORY_CACHE = {}       # (path, window, span) -> (expires_monotonic, payload)
 HISTORY_CACHE_MAX = 128
 HISTORY_CACHE_LOCK = threading.Lock()
+
+
+def clear_history_cache():
+    """Drop cached chart payloads (used after a CSV rewrite)."""
+    with HISTORY_CACHE_LOCK:
+        HISTORY_CACHE.clear()
 
 DEVICES = {}             # address -> entry
 GROUPS = []              # [{id,name,mode,members,history,logger,last_log,data}]
@@ -124,8 +139,9 @@ LAST_VALUES = {}         # address -> {"name", "data", "updated"} last good fram
 SAVED_DEVICES = {}       # address -> {"name", "manual"} monitored batteries
 IGNORED = set()          # display names the user removed from monitoring
 LOCK = threading.Lock()
+CSV_LOCK = threading.Lock()   # serialises CSV appends and rebuild rewrites
 POLL_INTERVAL = 2.0
-SHOW_ALL = False         # --all: also treat unnamed FFE0 devices as batteries
+SHOW_ALL = False         # --all: also treat unnamed BMS-looking devices as batteries
 MAIN_LOOP = None         # asyncio loop, used by the HTTP thread for manual adds
 DISCOVERY_DONE = False   # first radio scan finished; the UI can stop its boot spinner
 START_TS = time.time()   # server uptime for the dashboard
@@ -478,6 +494,11 @@ def _clean_config(cfg: dict) -> dict:
     srv["port"] = int(num(srv, "port", 1, 65535, 8791))
     srv["token"] = str(srv.get("token") or "").strip()[:256]
     srv["allowRemoteScan"] = bool(srv.get("allowRemoteScan", False))
+    srv["allowRemoteRebuild"] = bool(srv.get("allowRemoteRebuild", False))
+    srv["rawLog"] = bool(srv.get("rawLog", False))
+    srv["rawLogDays"] = int(num(srv, "rawLogDays", 1, 30, 7))
+    srv["rawMode"] = (srv.get("rawMode")
+                      if srv.get("rawMode") in ("archive", "delete") else "archive")
     net = cfg["servers"]
     net["pollIntervalSec"] = num(net, "pollIntervalSec", 1.0, 30.0, 2.0)
     net["items"] = _clean_servers(net.get("items"))
@@ -550,6 +571,51 @@ def save_config(cfg: dict) -> dict:
     _cfg_cache["mtime"] = None
     _cfg_cache["data"] = None
     return cfg
+
+
+def raw_log_enabled() -> bool:
+    """CLI flag wins; otherwise the Settings switch (server.rawLog)."""
+    if RAW_LOG_OVERRIDE is not None:
+        return bool(RAW_LOG_OVERRIDE)
+    return bool((get_config().get("server") or {}).get("rawLog"))
+
+
+def raw_log_days() -> int:
+    if RAW_DAYS_OVERRIDE is not None:
+        value = RAW_DAYS_OVERRIDE
+    else:
+        value = (get_config().get("server") or {}).get("rawLogDays")
+    try:
+        return max(1, min(30, int(value)))
+    except (TypeError, ValueError):
+        return 7
+
+
+def raw_log_mode() -> str:
+    """`archive` (default) or `delete` for files older than raw_log_days()."""
+    if RAW_MODE_OVERRIDE in ("archive", "delete"):
+        return RAW_MODE_OVERRIDE
+    value = (get_config().get("server") or {}).get("rawMode")
+    return value if value in ("archive", "delete") else "archive"
+
+
+def raw_policy_effective() -> tuple[int, str]:
+    """(days, mode) used by maintenance.
+
+    Captured at startup on purpose: switching to `delete` (or shrinking the
+    window) must not wipe files until the app is restarted, so an accidental
+    toggle can still be reverted.
+    """
+    return RAW_POLICY_AT_START or (raw_log_days(), raw_log_mode())
+
+
+def capture_raw(base: str, protocol_id: str | None, frame: bytes) -> None:
+    """Append one accepted frame to the diagnostic journal (single entry point)."""
+    if not base or not raw_log_enabled():
+        return
+    index = registry.index_of(protocol_id)
+    if index:
+        RAW_JOURNAL.append(base, time.time(), index, frame)
 
 
 def ensure_config() -> None:
@@ -756,87 +822,6 @@ def check_for_update(force: bool = False) -> dict:
                 "checked": now, "cached": False}
 
 
-# ---------------------------------------------------------------- protocol ---
-
-def request_frame(cmd: int) -> bytes:
-    body = bytes([0x00, 0x00, 0x04, 0x01, cmd, 0x55, 0xAA])
-    return body + bytes([sum(body) & 0xFF])
-
-
-def u16(fr, i):
-    return int.from_bytes(fr[i:i + 2], "little")
-
-
-def s16(fr, i):
-    return int.from_bytes(fr[i:i + 2], "little", signed=True)
-
-
-def u32(fr, i):
-    return int.from_bytes(fr[i:i + 4], "little")
-
-
-def s32(fr, i):
-    v = u32(fr, i)
-    return v - (1 << 32) if v & 0x80000000 else v
-
-
-def valid(fr: bytes) -> bool:
-    return (
-        len(fr) == FRAME_LEN
-        and fr[4] == 0x93
-        and fr[5] == 0x55
-        and fr[6] == 0xAA
-        and (sum(fr[:-1]) & 0xFF) == fr[-1]
-    )
-
-
-def decode(fr: bytes) -> dict:
-    cells = []
-    for k in range(16):
-        mv = u16(fr, 16 + 2 * k)
-        if mv == 0:
-            break
-        cells.append(mv)
-
-    current = s32(fr, 48) / 1000.0
-    pack_mv = u32(fr, 12)
-    balance_mask = u32(fr, 84)
-
-    return {
-        "pack_mv": pack_mv,
-        "cells_mv": cells,
-        "delta_mv": (max(cells) - min(cells)) if cells else None,
-        "current_a": current,
-        "power_w": (pack_mv / 1000.0) * current,
-        "soc": fr[90],
-        "soh": fr[92],
-        "remaining_ah": u16(fr, 62) / 100.0,
-        "fcc_ah": u16(fr, 64) / 100.0,
-        "cell_temp_c": s16(fr, 52),
-        "mos_temp_c": s16(fr, 54),
-        "cycles": u32(fr, 96),
-        "discharged_ah": u32(fr, 100),
-        "protect": fr[76:80].hex().upper(),
-        "failure": fr[80:83].hex().upper(),
-        "balance_mask": balance_mask,
-        "balance_cells": [i + 1 for i in range(len(cells)) if balance_mask & (1 << i)],
-        "state": "charging" if current > 0.05 else ("discharging" if current < -0.05 else "idle"),
-    }
-
-
-def parse_version_response(fr: bytes) -> dict:
-    """Firmware/manufacture date/hardware string from the 0x16 response."""
-    if len(fr) < 18 or fr[5:7] != b"\x55\xaa":
-        return {}
-    body = fr[8:]
-    if len(body) < 10:
-        return {}
-    text = "".join(chr(b) for b in body[10:] if 32 <= b <= 126).strip("\x00 ")
-    return {"version": f"{u16(body, 0)}.{u16(body, 2)}.{u16(body, 4)}",
-            "date": f"{u16(body, 6)}-{body[8]}-{body[9]}",
-            "hardware": text[:64] or None}
-
-
 # --------------------------------------------------------------- csv store ---
 
 class CsvLog:
@@ -858,9 +843,8 @@ class CsvLog:
         """Existing monthly files, oldest first."""
         return sorted(self.dir.glob(f"{self.base}-[0-9][0-9][0-9][0-9]-[0-9][0-9].csv"))
 
-    def append(self, data: dict, ts: float):
-        path = self.path_for(ts)
-        new = (not path.exists()) or path.stat().st_size == 0
+    def row_for(self, data: dict, ts: float) -> list:
+        """One CSV row for a decoded reading (single source of truth)."""
         cells = list(data.get("cells_mv") or [])
         cells = [round(c / 1000, 3) for c in cells][:16]
         cells += [""] * (16 - len(cells))
@@ -870,7 +854,7 @@ class CsvLog:
             balance = [i + 1 for i in range(len(data.get("cells_mv") or []))
                        if mask & (1 << i)]
         balance = " ".join(str(c) for c in (balance or []))
-        row = [
+        return [
             round(ts, 1),
             datetime.fromtimestamp(ts).isoformat(timespec="seconds"),
             round(data.get("pack_mv", 0) / 1000, 3),
@@ -885,14 +869,47 @@ class CsvLog:
             data.get("cycles", ""),
             data.get("discharged_ah", ""),
         ] + cells + [balance]
+
+    def append(self, data: dict, ts: float):
+        path = self.path_for(ts)
+        new = (not path.exists()) or path.stat().st_size == 0
         try:
-            with open(path, "a", newline="", encoding="utf-8") as f:
-                w = csv.writer(f)
-                if new:
-                    w.writerow(CSV_HEADER)
-                w.writerow(row)
+            with CSV_LOCK:
+                with open(path, "a", newline="", encoding="utf-8") as f:
+                    w = csv.writer(f)
+                    if new:
+                        w.writerow(CSV_HEADER)
+                    w.writerow(self.row_for(data, ts))
         except OSError as exc:
             print(f"[-] csv {path.name}: {exc}")
+
+    @staticmethod
+    def read_rows(path: Path) -> tuple[list[str], list[list[str]]]:
+        """Header and data rows of a monthly CSV (empty when missing)."""
+        try:
+            with open(path, "r", newline="", encoding="utf-8") as fh:
+                rows = list(csv.reader(fh))
+        except OSError:
+            return list(CSV_HEADER), []
+        if not rows:
+            return list(CSV_HEADER), []
+        header, body = rows[0], rows[1:]
+        if header != CSV_HEADER:
+            header = list(CSV_HEADER)
+        width = len(CSV_HEADER)
+        body = [row + [""] * (width - len(row)) if len(row) < width else row
+                for row in body]
+        return header, body
+
+    @staticmethod
+    def write_rows(path: Path, rows: list[list[str]]):
+        """Atomically replace a monthly CSV with the given rows."""
+        tmp = path.with_name(path.name + ".tmp")
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(CSV_HEADER)
+            writer.writerows(rows)
+        os.replace(tmp, path)
 
 
 def load_points(path: Path, hours: float) -> list:
@@ -1008,6 +1025,99 @@ def csv_last_record(logger) -> tuple[dict, float] | None:
         if data is not None:
             return data, float(data.pop("csv_ts", time.time()))
     return None
+
+
+def _nearest_frame(frames: list, times: list, ts: float, tolerance: float):
+    """Closest (ts, data) within `tolerance` seconds, or None."""
+    index = bisect.bisect_left(times, ts)
+    best = None
+    for pos in (index - 1, index):
+        if 0 <= pos < len(times):
+            gap = abs(times[pos] - ts)
+            if gap <= tolerance and (best is None or gap < best[0]):
+                best = (gap, frames[pos])
+    return best[1] if best else None
+
+
+def rebuild_csv_from_raw(base: str) -> dict:
+    """Re-decode the raw journal for `base` and refresh the matching CSV rows.
+
+    CSV rows keep their timestamps and cadence; each row is replaced by the
+    decoding of the nearest raw frame (within half a log interval). Rows without
+    a matching frame are kept untouched. Previous monthly files are copied to
+    `<name>.csv.bak` before being rewritten.
+    """
+    files = RAW_JOURNAL.files(base) + RAW_JOURNAL.archived_files(base)
+    if not files:
+        return {"ok": False, "error": "no raw frames", "rows": 0, "files": 0}
+    frames = []
+    skipped = 0
+    for path in files:
+        for ts, index, frame in raw_log.RawJournal.records(path):
+            protocol = registry.by_index(index)
+            data = protocol.parse_data(frame) if protocol else None
+            if not data:
+                skipped += 1
+                continue
+            frames.append((ts, data))
+    if not frames:
+        return {"ok": False, "error": "no decodable frames", "rows": 0,
+                "files": 0, "skipped": skipped}
+    frames.sort(key=lambda item: item[0])
+    times = [ts for ts, _ in frames]
+    tolerance = max(2.0, min(60.0, float(LOG_INTERVAL) / 2.0 + 1.0))
+    logger = CsvLog(DATA_DIR / f"{base}.csv")
+    written = 0
+    touched = 0
+    for path in logger.files():
+        changed = False
+        with CSV_LOCK:
+            _header, rows = CsvLog.read_rows(path)
+            for position, row in enumerate(rows):
+                try:
+                    ts = float(row[0])
+                except (TypeError, ValueError):
+                    continue
+                if ts < times[0] - tolerance or ts > times[-1] + tolerance:
+                    continue
+                frame = _nearest_frame(frames, times, ts, tolerance)
+                if frame is None:
+                    continue
+                rows[position] = logger.row_for(frame[1], ts)
+                written += 1
+                changed = True
+            if changed:
+                try:
+                    path.with_name(path.name + ".bak").write_bytes(path.read_bytes())
+                except OSError:
+                    pass
+                CsvLog.write_rows(path, rows)
+        if changed:
+            touched += 1
+    if not written:
+        return {"ok": False, "error": "no csv rows matched raw frames",
+                "rows": 0, "files": 0, "skipped": skipped}
+    clear_history_cache()
+    return {"ok": True, "rows": written, "files": touched,
+            "skipped": skipped, "from": times[0], "to": times[-1]}
+
+
+def refresh_after_rebuild(addr: str, logger) -> None:
+    """Refresh cached readings (and the offline card) from the rewritten CSV."""
+    found = csv_last_record(logger)
+    if not found:
+        return
+    data, ts = found
+    with LOCK:
+        entry = DEVICES.get(addr)
+        if entry is not None and not entry.get("connected"):
+            entry["data"] = data
+            entry["updated"] = ts
+        rec = LAST_VALUES.get(addr)
+        if isinstance(rec, dict):
+            rec["data"] = data
+            rec["updated"] = ts
+    save_last_values(force=True)
 
 
 def _line_ts(line: str):
@@ -1740,7 +1850,11 @@ def aggregate(g: dict, lookup=None) -> dict:
         sid = e.get("server") or "local"
         m = {"name": e.get("name"), "id": e.get("id"), "connected": bool(e.get("connected")),
              "server": sid,
-             "server_name": e.get("server_name") or server_label(sid)}
+             "server_name": e.get("server_name") or server_label(sid),
+             "bms_version": e.get("bms_version"),
+             "bms_hardware": e.get("bms_hardware"),
+             "protocol_label": e.get("protocol_label"),
+             "paused": bool(e.get("paused"))}
         d = e.get("data") or {}
         if d:
             m.update(
@@ -2166,6 +2280,10 @@ def servers_payload(include_secret: bool = False) -> list:
                 "id": addr, "address": addr,
                 "name": e.get("name") or addr,
                 "connected": bool(e.get("connected")),
+                "bms_version": e.get("bms_version"),
+                "bms_hardware": e.get("bms_hardware"),
+                "protocol_label": e.get("protocol_label"),
+                "paused": bool(e.get("paused")),
                 "shared": addr in shared_devices,
                 "shared_direct": bool(e.get("shared")),
                 "shared_via": shared_groups.get(addr) or [],
@@ -2264,7 +2382,10 @@ def public_devices(visibility=None, include_hidden=False) -> list:
             "last_attempt": e.get("last_attempt"),
             "connected_since": e.get("connected_since"),
             "restored": bool(e.get("restored")),
+            "protocol": e.get("protocol"),
+            "protocol_label": e.get("protocol_label") or registry.label(e.get("protocol")),
             "protocol_ok": e.get("protocol_ok"),
+            "paused": bool(e.get("paused")),
             "bms_version": e.get("bms_version"),
             "bms_hardware": e.get("bms_hardware"),
             "shared": addr in shared_devices,
@@ -2310,8 +2431,19 @@ def scan_seen_rows():
     rows = []
     for rec in SEEN.values():
         e = DEVICES.get(rec["address"])
-        rows.append({**rec, "known": bool(e),
-                     "ignored": pretty(rec.get("name")) in IGNORED,
+        matched = registry.match_name(rec.get("name"))
+        protocol = rec.get("protocol") or (matched.id if matched else None)
+        rows.append({**rec, "known": bool(e), "protocol": protocol,
+                     "display_name": registry.display_name(rec.get("name")),
+                     "protocol_label": registry.label(protocol),
+                     "bms_version": (rec.get("bms_version")
+                                     or (e.get("bms_version") if e else None)),
+                     "bms_hardware": (rec.get("bms_hardware")
+                                      or (e.get("bms_hardware") if e else None)),
+                     "paused": bool(rec.get("paused")
+                                    or (e.get("paused") if e else False)),
+                     "bms": bool(rec.get("bms") or protocol),
+                     "ignored": registry.display_name(rec.get("name")) in IGNORED,
                      "connected": bool(e and e.get("connected")),
                      "in_air": rec["address"] in air,
                      "label": (e.get("name") if e else None)})
@@ -2326,6 +2458,11 @@ def scan_air_items() -> list:
     measured in the last advertisement before the connection. LOCK held by caller.
     """
     items = [dict(it) for it in SCAN["items"]]
+    for it in items:
+        e = DEVICES.get(it.get("address"))
+        if e:
+            it["bms_version"] = it.get("bms_version") or e.get("bms_version")
+            it["bms_hardware"] = it.get("bms_hardware") or e.get("bms_hardware")
     in_air = {str(it.get("address") or "").lower() for it in items}
     for addr, e in DEVICES.items():
         if not e.get("connected") or addr.lower() in in_air:
@@ -2334,10 +2471,15 @@ def scan_air_items() -> list:
         items.append({
             "address": addr,
             "name": e.get("name") or "",
+            "display_name": e.get("name") or "",
             "rssi": rec.get("last_rssi"),
             "rssi_stale": rec.get("last_rssi") is not None,
             "last_seen": rec.get("last_seen"),
-            "ffe0": True,
+            "bms": True,
+            "protocol": e.get("protocol"),
+            "protocol_label": e.get("protocol_label"),
+            "bms_version": e.get("bms_version"),
+            "bms_hardware": e.get("bms_hardware"),
             "connected": True,
         })
     return items
@@ -2347,7 +2489,7 @@ def scan_history_rows(rows, sort="last", desc=True, only=False):
     """Filter and sort scan-history rows for the server-side pager."""
     if only:
         rows = [r for r in rows
-                if r.get("known") or is_battery_name(r.get("name"))]
+                if r.get("known") or registry.match_name(r.get("name"))]
     if sort == "name":
         key = lambda r: (str(r.get("name") or r.get("label") or "").lower(),
                          str(r.get("address") or ""))
@@ -2428,54 +2570,6 @@ def merged_scan(local_items, local_seen) -> dict:
 
 # -------------------------------------------------------------------- ble ---
 
-class Reader:
-    def __init__(self):
-        self.buf = bytearray()
-        self.event = asyncio.Event()
-        self.need = FRAME_LEN
-
-    def on_notify(self, _char, data: bytearray):
-        self.buf.extend(data)
-        if len(self.buf) >= self.need:
-            self.event.set()
-
-    async def _request(self, client: BleakClient, cmd: int, timeout: float) -> bytes:
-        self.buf.clear()
-        self.event.clear()
-        frame = request_frame(cmd)
-        try:
-            await client.write_gatt_char(CH_WRITE, frame, response=False)
-        except Exception:
-            await client.write_gatt_char(CH_WRITE, frame, response=True)
-        try:
-            await asyncio.wait_for(self.event.wait(), timeout=timeout)
-        except asyncio.TimeoutError:
-            return b""
-        return bytes(self.buf)
-
-    async def inquire(self, client: BleakClient, timeout=4.0) -> bytes | None:
-        for _attempt in range(2):
-            data = await self._request(client, 0x13, timeout)
-            fr = data[:FRAME_LEN]
-            if valid(fr):
-                return fr
-        return None
-
-    async def version(self, client: BleakClient, timeout=2.0) -> dict:
-        """Ask for firmware/hardware info (0x16); never breaks the data stream."""
-        self.need = 24
-        try:
-            data = await self._request(client, 0x16, timeout)
-        finally:
-            self.need = FRAME_LEN
-        return parse_version_response(data)
-
-
-def pretty(name: str | None) -> str:
-    n = name or "battery"
-    return n[2:] if n.startswith("P-") else n
-
-
 def load_ignored():
     if not IGNORED_FILE.exists():
         return
@@ -2552,7 +2646,9 @@ def load_last_values():
                 continue
             if updated <= 0:
                 continue
-            LAST_VALUES[str(addr)] = {"name": name, "data": rec["data"], "updated": updated}
+            LAST_VALUES[str(addr)] = {"name": name, "data": rec["data"],
+                                      "updated": updated,
+                                      "protocol": rec.get("protocol")}
 
 
 def save_last_values(force: bool = False):
@@ -2570,9 +2666,18 @@ def save_last_values(force: bool = False):
         print(f"[-] last_values.json: {exc}")
 
 
-def remember_last(addr: str, name: str, data: dict, ts: float):
+def remember_last(addr: str, name: str, data: dict, ts: float,
+                  protocol: str | None = None):
     """Store the newest frame in memory and periodically on disk (lock held by caller)."""
-    LAST_VALUES[addr] = {"name": name, "data": data, "updated": ts}
+    entry = DEVICES.get(addr) or {}
+    rec = {"name": name, "data": data, "updated": ts}
+    if protocol or entry.get("protocol"):
+        rec["protocol"] = protocol or entry.get("protocol")
+    if entry.get("bms_version"):
+        rec["bms_version"] = entry["bms_version"]
+    if entry.get("bms_hardware"):
+        rec["bms_hardware"] = entry["bms_hardware"]
+    LAST_VALUES[addr] = rec
 
 
 _known_save = 0.0
@@ -2598,7 +2703,11 @@ def load_known_devices():
             if addr and name:
                 SAVED_DEVICES[addr] = {"name": name,
                                        "manual": bool(rec.get("manual")),
-                                       "shared": bool(rec.get("shared"))}
+                                       "shared": bool(rec.get("shared")),
+                                       "paused": bool(rec.get("paused")),
+                                       "protocol": rec.get("protocol"),
+                                       "bms_version": rec.get("bms_version"),
+                                       "bms_hardware": rec.get("bms_hardware")}
 
 
 def save_known_devices(force: bool = False):
@@ -2609,12 +2718,20 @@ def save_known_devices(force: bool = False):
     _known_save = now
     with LOCK:
         payload = [{"address": addr, "name": e.get("name"), "manual": bool(e.get("manual")),
-                    "shared": bool(e.get("shared"))}
+                    "shared": bool(e.get("shared")), "paused": bool(e.get("paused")),
+                    "protocol": e.get("protocol"),
+                    "bms_version": e.get("bms_version"),
+                    "bms_hardware": e.get("bms_hardware")}
                    for addr, e in DEVICES.items()
-                   if e.get("name") and (e.get("manual") or e.get("updated") or e.get("shared"))]
+                   if e.get("name") and (e.get("manual") or e.get("updated")
+                                         or e.get("shared") or e.get("paused"))]
         SAVED_DEVICES.clear()
         SAVED_DEVICES.update({rec["address"]: {"name": rec["name"], "manual": rec["manual"],
-                                               "shared": rec["shared"]}
+                                               "shared": rec["shared"],
+                                               "paused": rec["paused"],
+                                               "protocol": rec.get("protocol"),
+                                               "bms_version": rec.get("bms_version"),
+                                               "bms_hardware": rec.get("bms_hardware")}
                               for rec in payload})
     try:
         DEVICES_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=1),
@@ -2688,11 +2805,18 @@ async def _scan_once() -> list:
     items = []
     for addr, (dev, adv) in found.items():
         uuids = [str(u).lower() for u in (adv.service_uuids or [])]
+        name = (dev.name or "").strip()
+        proto_adv = Advertisement(addr, name, adv.rssi, tuple(uuids))
+        protocol = registry.match_adv(proto_adv)
         items.append({
             "address": addr,
-            "name": (dev.name or "").strip(),
+            "name": name,
+            "display_name": protocol.display_name(name) if protocol else name,
             "rssi": adv.rssi,
-            "ffe0": any("ffe0" in u for u in uuids),
+            "bms": registry.is_bms(proto_adv),
+            "services": uuids,
+            "protocol": protocol.id if protocol else None,
+            "protocol_label": protocol.label if protocol else None,
         })
     items.sort(key=lambda x: -x["rssi"])
     now = time.time()
@@ -2700,12 +2824,23 @@ async def _scan_once() -> list:
         SCAN["ts"] = now
         SCAN["items"] = items
         for it in items:
+            e = DEVICES.get(it["address"])
+            if e:
+                it["bms_version"] = e.get("bms_version")
+                it["bms_hardware"] = e.get("bms_hardware")
+                it["paused"] = bool(e.get("paused"))
+                it["protocol"] = it.get("protocol") or e.get("protocol")
+                it["protocol_label"] = it.get("protocol_label") or e.get("protocol_label")
             rec = SEEN.get(it["address"])
             if not rec:
                 rec = {"address": it["address"], "first_seen": now, "count": 0,
                        "best_rssi": it["rssi"]}
             rec["name"] = it["name"] or rec.get("name", "")
-            rec["ffe0"] = it["ffe0"]
+            rec["bms"] = it["bms"]
+            rec["protocol"] = it.get("protocol") or rec.get("protocol")
+            rec["bms_version"] = it.get("bms_version") or rec.get("bms_version")
+            rec["bms_hardware"] = it.get("bms_hardware") or rec.get("bms_hardware")
+            rec["paused"] = bool(it.get("paused") or rec.get("paused"))
             rec["last_seen"] = now
             rec["last_rssi"] = it["rssi"]
             rec["best_rssi"] = max(rec.get("best_rssi") or it["rssi"], it["rssi"])
@@ -2723,60 +2858,31 @@ async def discover(needles) -> list:
     out = []
     for it in await scan_all():
         name = it["name"]
+        adv = Advertisement(it["address"], name, it["rssi"],
+                            tuple(it.get("services") or ()))
+        known = registry.match_name(name) if name else None
         if not name:
-            if not (SHOW_ALL and it["ffe0"]):
+            if not (SHOW_ALL and it.get("bms")):
                 continue
             name = it["address"]
-        if pretty(name) in IGNORED:
+        if registry.display_name(name) in IGNORED:
             continue
         if needles:
             if not any(n.upper() in name.upper() for n in needles):
                 continue
-        elif not (it["ffe0"] and (SHOW_ALL or is_battery_name(name)
-                                  or "POWER" in name.upper())):
+        elif not (it.get("bms") and (SHOW_ALL or known)):
             continue
-        out.append({"address": it["address"], "name": pretty(name), "rssi": it["rssi"]})
+        protocol = known or (registry.match_adv(adv) if SHOW_ALL else None)
+        out.append({"address": it["address"], "name": registry.display_name(name),
+                    "rssi": it["rssi"],
+                    "protocol": protocol.id if protocol else None})
     out.sort(key=lambda d: d["name"])
     return out
-
-
-_BATTERY_NAME_RE = re.compile(
-    r"^(?:[A-Z]-\d{5}|LT-\d|L-\d|S{1,2}-\d)", re.IGNORECASE)
-
-
-def is_battery_name(name: str | None) -> bool:
-    """Battery BLE names: P-/R- (Power Queen/Redodo), LT-/L- (LiTime), S-/SS-."""
-    return bool(_BATTERY_NAME_RE.match((name or "").strip()))
 
 
 def log_event(message: str, level: str = "i"):
     """Timestamped, flushed log line: visible in the console and data/monitor.log."""
     print(f"[{level}] {time.strftime('%Y-%m-%d %H:%M:%S')} {message}", flush=True)
-
-
-def describe_error(exc: BaseException) -> str:
-    """Full exception text plus Windows error codes, for the log and the UI tooltip."""
-    text = f"{type(exc).__name__}: {exc}"
-    extra = []
-    for attr in ("winerror", "hresult", "errno"):
-        try:
-            value = getattr(exc, attr, None)
-        except Exception:
-            value = None
-        if value is not None:
-            extra.append(f"{attr}={value}")
-    if extra:
-        text += " [" + ", ".join(extra) + "]"
-    return text
-
-
-_NOT_FOUND_HINTS = ("not found", "not in range", "unreachable", "no device",
-                    "0x80070490", "device not available")
-
-
-def looks_not_found(exc: BaseException) -> bool:
-    low = str(exc).lower()
-    return any(hint in low for hint in _NOT_FOUND_HINTS)
 
 
 def restored_records() -> dict:
@@ -2790,82 +2896,91 @@ def restored_records() -> dict:
     with LOCK:
         out = {}
         for addr, rec in SAVED_DEVICES.items():
-            name = pretty(rec.get("name"))
+            name = registry.display_name(rec.get("name"))
             if name and name not in IGNORED:
                 out[addr] = {"name": name, "data": {}, "updated": None,
+                             "protocol": rec.get("protocol"),
+                             "bms_version": rec.get("bms_version"),
+                             "bms_hardware": rec.get("bms_hardware"),
+                             "paused": bool(rec.get("paused")),
                              "manual": bool(rec.get("manual")),
                              "shared": bool(rec.get("shared"))}
         for addr, rec in LAST_VALUES.items():
-            if pretty(rec.get("name")) in IGNORED:
+            if registry.display_name(rec.get("name")) in IGNORED:
                 continue
             item = dict(rec)
             item["shared"] = bool(item.get("shared")
                                   or (SAVED_DEVICES.get(addr) or {}).get("shared"))
+            item["protocol"] = item.get("protocol") or (SAVED_DEVICES.get(addr) or {}).get("protocol")
+            item["bms_version"] = (item.get("bms_version")
+                                   or (SAVED_DEVICES.get(addr) or {}).get("bms_version"))
+            item["bms_hardware"] = (item.get("bms_hardware")
+                                    or (SAVED_DEVICES.get(addr) or {}).get("bms_hardware"))
+            item["paused"] = bool(item.get("paused")
+                                  or (SAVED_DEVICES.get(addr) or {}).get("paused"))
+            if not item["protocol"]:
+                match = registry.match_name(item.get("name"))
+                item["protocol"] = match.id if match else None
             out[addr] = item
         seen = [dict(rec) for rec in SEEN.values()]
     for rec in seen:
         addr = rec.get("address")
-        if not addr or addr in out or not rec.get("ffe0"):
+        if not addr:
             continue
         raw_name = (rec.get("name") or "").strip()
-        name = pretty(raw_name)
-        if not is_battery_name(raw_name) or name in IGNORED or raw_name in IGNORED:
+        match = registry.match_name(raw_name)
+        if addr in out:
+            if match and not out[addr].get("protocol"):
+                out[addr]["protocol"] = rec.get("protocol") or match.id
+            continue
+        name = registry.display_name(raw_name)
+        if not match or name in IGNORED or raw_name in IGNORED:
             continue
         logger = CsvLog(DATA_DIR / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}.csv")
         found = csv_last_record(logger)
         if found:
             data, ts = found
-            out[addr] = {"name": name, "data": data, "updated": ts, "shared": False}
+            out[addr] = {"name": name, "data": data, "updated": ts,
+                         "protocol": rec.get("protocol") or match.id, "shared": False,
+                         "paused": bool((SAVED_DEVICES.get(addr) or {}).get("paused"))}
     return {addr: rec for addr, rec in out.items()
-            if rec.get("name") and pretty(rec["name"]) not in IGNORED}
-
-
-async def probe_protocol(target, timeout: float = 15.0) -> dict:
-    """Connect, validate one real BMS frame and read the firmware info.
-
-    Used before a manual add, so a random FFE0 device (JK, HM-10, etc.) is not
-    persisted as a battery. Read-only: only Inquire/version requests are sent.
-    """
-    reader = Reader()
-    try:
-        async with BleakClient(target, timeout=timeout) as client:
-            await client.start_notify(CH_NOTIFY, reader.on_notify)
-            frame = await reader.inquire(client, timeout=5.0)
-            if not frame:
-                return {"ok": False,
-                        "error": "no valid BMS response (unsupported protocol)"}
-            info = {}
-            try:
-                info = await reader.version(client, timeout=2.0)
-            except Exception as exc:
-                log_event(f"version query failed: {describe_error(exc)}", "!")
-            return {"ok": True, "data": decode(frame), "info": info}
-    except Exception as exc:
-        return {"ok": False, "error": describe_error(exc),
-                "not_found": looks_not_found(exc)}
+            if rec.get("name") and registry.display_name(rec["name"]) not in IGNORED}
 
 
 async def worker(addr: str, name: str):
-    reader = Reader()
     label = name
     retries = 0
     attempt = 0
     while True:
         with LOCK:
-            entry = DEVICES.get(addr)
-            if entry and entry.get("name"):
+            entry = DEVICES.get(addr) or {}
+            if entry.get("paused"):
+                return
+            if entry.get("name"):
                 label = entry["name"]
+            protocol = registry.by_id(entry.get("protocol")) or registry.match_name(label)
+        if protocol is None:
+            set_entry(addr, connected=False, error="unsupported BMS protocol")
+            log_event(f"{label}: no protocol driver for this battery", "!")
+            await asyncio.sleep(10)
+            continue
+        base = ((entry.get("logger").base if entry.get("logger") else "")
+                or re.sub(r"[^A-Za-z0-9_.-]", "_", label))
+        reader = bms_ble.BleReader(
+            protocol,
+            on_frame=lambda frame, _data: capture_raw(base, protocol.id, frame))
         attempt += 1
         dev = None
         via = "scan"
         try:
             set_entry(addr, connected=False, error="scanning", error_detail=None,
-                      last_attempt=time.time(), attempts=attempt)
-            log_event(f"{label}: search #{attempt} for {addr}")
+                      last_attempt=time.time(), attempts=attempt,
+                      protocol=protocol.id, protocol_label=protocol.label)
+            log_event(f"{label}: search #{attempt} for {addr} ({protocol.label})")
             try:
                 dev = await BleakScanner.find_device_by_address(addr, timeout=6)
             except Exception as exc:
-                log_event(f"{label}: address lookup failed: {describe_error(exc)}", "!")
+                log_event(f"{label}: address lookup failed: {bms_ble.describe_error(exc)}", "!")
             if dev is not None:
                 rssi = getattr(dev, "rssi", None)
                 log_event(f"{label}: found by address ({addr}"
@@ -2899,24 +3014,26 @@ async def worker(addr: str, name: str):
             set_entry(addr, error="connecting" if dev is not None else "connecting (direct)")
             target = dev if dev is not None else addr
             async with BleakClient(target, timeout=20) as client:
-                await client.start_notify(CH_NOTIFY, reader.on_notify)
+                await client.start_notify(protocol.notify_uuid, reader.on_notify)
                 retries = 0
                 set_entry(addr, connected=True, error=None, error_detail=None,
+                          protocol=protocol.id, protocol_label=protocol.label,
                           connected_since=time.time())
-                log_event(f"{label}: connected via {via} ({addr})")
+                log_event(f"{label}: connected via {via} ({addr}, {protocol.label})")
                 fails = 0
                 while client.is_connected:
-                    fr = await reader.inquire(client)
-                    if fr:
-                        data = decode(fr)
+                    data = await reader.read_data(client)
+                    if data:
                         ts = time.time()
                         first_frame = False
                         with LOCK:
                             e = DEVICES[addr]
                             e.update(connected=True, error=None, data=data, updated=ts,
-                                     protocol_ok=True, polls=e.get("polls", 0) + 1)
+                                     protocol_ok=True, protocol=protocol.id,
+                                     protocol_label=protocol.label,
+                                     polls=e.get("polls", 0) + 1)
                             first_frame = e.get("polls") == 1
-                            remember_last(addr, label, data, ts)
+                            remember_last(addr, label, data, ts, protocol.id)
                             e["history"].append(
                                 [round(ts, 1), round(data["pack_mv"] / 1000, 3),
                                  round(data["current_a"], 2), data["soc"]]
@@ -2929,10 +3046,17 @@ async def worker(addr: str, name: str):
                         save_last_values()
                         if first_frame:
                             save_known_devices(force=True)
-                            info = await reader.version(client)
+                            info = await reader.read_version(client)
                             if info:
                                 set_entry(addr, bms_version=info.get("version"),
                                           bms_hardware=info.get("hardware"))
+                                with LOCK:
+                                    rec = LAST_VALUES.get(addr)
+                                    if rec is not None:
+                                        rec["bms_version"] = info.get("version")
+                                        rec["bms_hardware"] = info.get("hardware")
+                                save_last_values(force=True)
+                                save_known_devices(force=True)
                                 log_event(f"{label}: BMS {info.get('version')} "
                                           f"· {info.get('hardware') or 'hardware ?'}")
                         if dev_log:
@@ -2953,8 +3077,8 @@ async def worker(addr: str, name: str):
                     await asyncio.sleep(POLL_INTERVAL)
                 log_event(f"{label}: link closed")
         except Exception as exc:
-            detail = describe_error(exc)
-            not_found = dev is None and looks_not_found(exc)
+            detail = bms_ble.describe_error(exc)
+            not_found = dev is None and bms_ble.looks_not_found(exc)
             short = "not in range" if not_found else f"{type(exc).__name__}: {exc}"[:180]
             set_entry(addr, connected=False, error=short, error_detail=detail,
                       last_error_at=time.time())
@@ -2979,25 +3103,30 @@ def scan_target(address: str):
     with LOCK:
         for it in SCAN["items"]:
             if it["address"].lower() == key:
+                matched = registry.match_name(it.get("name"))
                 return {"address": it["address"], "name": it.get("name", ""),
-                        "rssi": it.get("rssi")}
+                        "rssi": it.get("rssi"), "services": list(it.get("services") or ()),
+                        "protocol": it.get("protocol") or (matched.id if matched else None)}
         rec = SEEN.get(address) or next(
             (r for r in SEEN.values() if r["address"].lower() == key), None)
     if not rec:
         return None
+    matched = registry.match_name(rec.get("name"))
     return {"address": rec["address"], "name": rec.get("name", ""),
-            "rssi": rec.get("last_rssi")}
+            "rssi": rec.get("last_rssi"), "services": [],
+            "protocol": rec.get("protocol") or (matched.id if matched else None)}
 
 
 async def register_device(address: str, name: str, rssi=None, last: dict | None = None,
-                          manual: bool = False, info: dict | None = None) -> bool:
+                          manual: bool = False, info: dict | None = None,
+                          protocol: str | None = None, paused: bool | None = None) -> bool:
     """Create a device entry and start its worker. Must be called from the event loop.
 
     `last` is a saved snapshot {"data", "updated"} (or None); without one the
     newest CSV row is used, so the dashboard has values before the first frame.
     Adding a battery never publishes it: only an explicit edit may set `shared`.
     """
-    name = pretty(name)
+    name = registry.display_name(name)
     if name in IGNORED:
         with LOCK:
             IGNORED.discard(name)
@@ -3014,14 +3143,25 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
         found = csv_last_record(logger)
         if found:
             seed_data, seed_updated = found
+    matched = registry.match_name(name) if name else None
+    resolved = (protocol or (isinstance(last, dict) and last.get("protocol"))
+                or (matched.id if matched else None))
+    is_paused = bool(paused if paused is not None
+                     else (isinstance(last, dict) and last.get("paused")))
     entry = {
-        "id": address, "name": name, "connected": False, "error": "starting",
+        "id": address, "name": name, "connected": False,
+        "error": "paused" if is_paused else "starting",
         "error_detail": None, "updated": seed_updated, "polls": 0,
         "data": dict(seed_data), "restored": bool(seed_data),
         "manual": bool(manual or (isinstance(last, dict) and last.get("manual"))), "protocol_ok": bool(info),
         "shared": bool(isinstance(last, dict) and last.get("shared")),
-        "bms_version": (info or {}).get("version"),
-        "bms_hardware": (info or {}).get("hardware"),
+        "paused": is_paused, "task": None,
+        "protocol": resolved,
+        "protocol_label": registry.label(resolved),
+        "bms_version": ((info or {}).get("version")
+                        or (isinstance(last, dict) and last.get("bms_version"))),
+        "bms_hardware": ((info or {}).get("hardware")
+                         or (isinstance(last, dict) and last.get("bms_hardware"))),
         "attempts": 0, "last_attempt": None,
         "connected_since": None, "history": deque(maxlen=HISTORY_MAX),
         "logger": logger, "last_log": 0.0,
@@ -3033,14 +3173,51 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
         DEVICES[address] = entry
     origin = "  (restored)" if last else ("  (added manually)" if manual else "")
     log_event(f"{name}  {address}" + (f"  {rssi} dBm" if rssi is not None else "")
-              + origin + ("  (last data restored)" if seed_data else ""))
+              + origin + ("  (last data restored)" if seed_data else "")
+              + ("  (monitoring paused)" if is_paused else ""))
     save_known_devices(force=True)
-    task = asyncio.create_task(worker(address, name))
+    if not is_paused:
+        task = asyncio.create_task(worker(address, name))
+        with LOCK:
+            if address in DEVICES:
+                DEVICES[address]["task"] = task
+            else:
+                task.cancel()
+    return True
+
+
+async def pause_device(addr: str) -> bool:
+    """Stop BLE polling for one battery; its last data and CSV stay intact."""
     with LOCK:
-        if address in DEVICES:
-            DEVICES[address]["task"] = task
-        else:
-            task.cancel()
+        e = DEVICES.get(addr)
+        if not e:
+            return False
+        e.update(paused=True, connected=False, error="paused", error_detail=None)
+        task = e.get("task")
+        e["task"] = None
+    if task and not task.done():
+        task.cancel()
+    save_known_devices(force=True)
+    save_last_values(force=True)
+    log_event(f"{e.get('name') or addr}: monitoring paused")
+    return True
+
+
+async def resume_device(addr: str) -> bool:
+    """Restart BLE polling for one battery."""
+    with LOCK:
+        e = DEVICES.get(addr)
+        if not e:
+            return False
+        e.update(paused=False, connected=False, error="starting", error_detail=None)
+        task = e.get("task")
+        if task and not task.done():
+            return True
+        name = e.get("name") or addr
+        task = asyncio.create_task(worker(addr, name))
+        e["task"] = task
+    save_known_devices(force=True)
+    log_event(f"{e.get('name') or addr}: monitoring resumed")
     return True
 
 
@@ -3121,7 +3298,7 @@ class Handler(BaseHTTPRequestHandler):
                 for it in scan_air_items():
                     e = DEVICES.get(it["address"])
                     scan_items.append({**it, "known": bool(e),
-                                       "ignored": pretty(it["name"]) in IGNORED,
+                                       "ignored": registry.display_name(it["name"]) in IGNORED,
                                        "connected": bool(e and e.get("connected")),
                                        "label": (e.get("name") if e else None)})
                 seen = scan_seen_rows()
@@ -3235,6 +3412,9 @@ class Handler(BaseHTTPRequestHandler):
                         shared_direct = shared
                     devices.append({"id": addr, "name": d.get("name") or addr,
                                     "connected": bool(d.get("connected")),
+                                    "bms_version": d.get("bms_version"),
+                                    "bms_hardware": d.get("bms_hardware"),
+                                    "protocol_label": d.get("protocol_label"),
                                     "shared": shared,
                                     "shared_direct": shared_direct,
                                     "shared_via": (d.get("shared_via")
@@ -4008,30 +4188,40 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 probe = None
                 if in_air:
+                    adv = Advertisement(target["address"], target["name"],
+                                        target.get("rssi") or -999,
+                                        tuple(target.get("services") or ()))
+                    candidates = registry.candidates(adv)
                     log_event(f"{name}: checking BMS protocol before adding")
                     probe = asyncio.run_coroutine_threadsafe(
-                        probe_protocol(target["address"]), MAIN_LOOP).result(timeout=35)
-                    if not probe.get("ok"):
-                        error = probe.get("error") or "unsupported BMS protocol"
+                        bms_ble.probe_any(target["address"], candidates),
+                        MAIN_LOOP).result(timeout=35)
+                    if not probe.ok:
+                        error = probe.error or "unsupported BMS protocol"
                         if "unsupported protocol" in error:
-                            log_event(f"{name}: add rejected — {error}", "!")
+                            log_event(f"{name}: add rejected - {error}", "!")
                             self._send(json.dumps({"ok": False, "error": error}).encode())
                             return
                         # cannot verify right now (phone app holds the link, weak
                         # signal, ...): keep the add, the worker will check later
-                        log_event(f"{name}: protocol check deferred — {error}", "!")
+                        log_event(f"{name}: protocol check deferred - {error}", "!")
                         probe = None
                 else:
                     log_event(f"{name}: not in air; protocol check deferred to connection")
-                info = (probe or {}).get("info") or {}
+                info = (probe.info if probe else None) or {}
+                protocol = (probe.protocol if probe else None) or target.get("protocol")
+                if not protocol:
+                    self._send(json.dumps(
+                        {"ok": False, "error": "BMS protocol not detected; bring the battery into range"}).encode())
+                    return
                 if info:
-                    log_event(f"{name}: protocol OK · BMS {info.get('version')} "
+                    log_event(f"{name}: protocol OK ({protocol}) · BMS {info.get('version')} "
                               f"· {info.get('hardware') or 'hardware ?'}")
-                last = ({"data": probe["data"], "updated": time.time()}
+                last = ({"data": probe.data, "updated": time.time()}
                         if probe else None)
                 future = asyncio.run_coroutine_threadsafe(
                     register_device(target["address"], name, target["rssi"], manual=True,
-                                    last=last, info=info),
+                                    last=last, info=info, protocol=protocol),
                     MAIN_LOOP)
                 added = future.result(timeout=8)
                 self._send(json.dumps({"ok": True, "added": added,
@@ -4074,6 +4264,7 @@ class Handler(BaseHTTPRequestHandler):
                 addr = str(body.get("address") or "")
                 name = str(body.get("name") or "").strip()[:60]
                 hidden = body.get("hidden") if "hidden" in body else None
+                paused = body.get("paused") if "paused" in body else None
                 if not addr:
                     raise ValueError("address is required")
                 with LOCK:
@@ -4087,8 +4278,14 @@ class Handler(BaseHTTPRequestHandler):
                         entry["name"] = name
                     if "shared" in body:
                         entry["shared"] = bool(body.get("shared"))
+                    if paused is not None:
+                        entry["paused"] = bool(paused)
+                        if paused:
+                            entry.update(connected=False, error="paused",
+                                         error_detail=None)
                     saved_name = entry.get("name") or addr
                     saved_shared = bool(entry.get("shared"))
+                    saved_paused = bool(entry.get("paused"))
                 if name:
                     with LOCK:
                         rec = LAST_VALUES.get(addr)
@@ -4097,11 +4294,79 @@ class Handler(BaseHTTPRequestHandler):
                 save_known_devices(force=True)
                 if hidden is not None:
                     set_device_hidden(addr, bool(hidden))
+                if paused is not None and MAIN_LOOP is not None:
+                    coro = pause_device(addr) if paused else resume_device(addr)
+                    asyncio.run_coroutine_threadsafe(coro, MAIN_LOOP)
                 self._send(json.dumps({"ok": True, "address": addr,
                                        "name": saved_name, "shared": saved_shared,
+                                       "paused": saved_paused,
                                        "hidden": bool(hidden)}).encode())
             except Exception as exc:
                 self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/devices/rebuild":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                ident = str(body.get("address") or body.get("id") or "")
+                if not ident:
+                    raise ValueError("address is required")
+                server_id, addr = split_device_id(ident)
+                if server_id != "local":
+                    if not self._is_local():
+                        self._send(json.dumps(
+                            {"ok": False, "error": "remote rebuild is disabled",
+                             "reason": "no_permission"}).encode(), code=403)
+                        return
+                    srv = server_by_id(server_id)
+                    base_url = remote_base(srv) if srv else ""
+                    if not base_url:
+                        self._send(json.dumps(
+                            {"ok": False, "error": "unknown server"}).encode(),
+                            code=404)
+                        return
+                    try:
+                        result = http_json(f"{base_url}/api/devices/rebuild",
+                                           {"address": addr}, timeout=60,
+                                           token=str(srv.get("token") or ""))
+                        code = 200 if result.get("ok") else 409
+                    except HTTPError as exc:
+                        try:
+                            result = json.loads(exc.read().decode("utf-8"))
+                        except Exception:
+                            result = {"ok": False, "error": f"HTTP {exc.code}"}
+                        code = exc.code
+                    except Exception as exc:
+                        result = {"ok": False, "error": str(exc)}
+                        code = 502
+                    self._send(json.dumps(result).encode(), code=code)
+                    return
+                if not self._is_local() and not bool(
+                        (get_config().get("server") or {}).get("allowRemoteRebuild")):
+                    self._send(json.dumps(
+                        {"ok": False, "error": "remote rebuild is disabled",
+                         "reason": "no_permission"}).encode(), code=403)
+                    return
+                with LOCK:
+                    entry = DEVICES.get(addr)
+                    logger = entry.get("logger") if entry else None
+                if not entry:
+                    self._send(json.dumps({"ok": False, "error": "unknown device"}).encode(),
+                               code=404)
+                    return
+                if not logger:
+                    self._send(json.dumps({"ok": False, "error": "no csv logger"}).encode(),
+                               code=400)
+                    return
+                result = rebuild_csv_from_raw(logger.base)
+                if result.get("ok"):
+                    refresh_after_rebuild(addr, logger)
+                self._send(json.dumps(result).encode(),
+                           code=200 if result.get("ok") else 409)
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(),
+                           code=400)
             return
 
         if url.path == "/api/devices/share":
@@ -4330,7 +4595,9 @@ async def run(args):
         restored = {addr: rec for addr, rec in restored.items()
                     if any(n in (rec.get("name") or "").upper() for n in needles)}
     for addr, rec in restored.items():
-        if await register_device(addr, rec.get("name") or addr, None, last=rec):
+        if await register_device(addr, rec.get("name") or addr, None, last=rec,
+                                 protocol=rec.get("protocol"),
+                                 paused=rec.get("paused")):
             count += 1
     if restored:
         with_data = sum(1 for rec in restored.values() if rec.get("data"))
@@ -4347,7 +4614,8 @@ async def run(args):
             print(f"[-] initial scan failed: {type(exc).__name__}: {exc}")
         for d in initial:
             if await register_device(d["address"], d["name"], d["rssi"],
-                                     last=LAST_VALUES.get(d["address"])):
+                                     last=LAST_VALUES.get(d["address"]),
+                                     protocol=d.get("protocol")):
                 count += 1
 
     migrate_group_members()
@@ -4387,6 +4655,8 @@ def setup_logging():
 
 def main():
     global POLL_INTERVAL, LOG_INTERVAL, LOAD_HOURS, SHOW_ALL
+    global RAW_LOG_OVERRIDE, RAW_DAYS_OVERRIDE, RAW_MODE_OVERRIDE
+    global RAW_POLICY_AT_START
     global BOUND_HOST, BOUND_PORT
     setup_logging()
     ensure_config()
@@ -4401,12 +4671,27 @@ def main():
     ap.add_argument("--log-interval", type=float, default=None, help="CSV row interval, seconds, 0 = off (default from config)")
     ap.add_argument("--history-hours", type=float, default=None, help="CSV history to preload, hours (default from config)")
     ap.add_argument("--all", action="store_true",
-                    help="with CLI name fragments: also add unnamed devices that expose FFE0")
+                    help="with CLI name fragments: also add unnamed BMS-looking devices")
     ap.add_argument("--list", action="store_true", help="scan and print batteries")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--window", action="store_true", help="open the dashboard in an embedded window")
     ap.add_argument("--no-window", action="store_true", help="never open the embedded window (server mode)")
+    raw = ap.add_mutually_exclusive_group()
+    raw.add_argument("--raw-log", dest="raw_log", action="store_true",
+                     help="store raw BMS frames in data/raw (diagnostics)")
+    raw.add_argument("--no-raw-log", dest="raw_log", action="store_false",
+                     help="do not store raw BLE frames (overrides Settings)")
+    ap.add_argument("--raw-days", type=int, default=None,
+                    help="keep raw frames for N days (default from config: 7)")
+    ap.add_argument("--raw-mode", choices=("archive", "delete"), default=None,
+                    help="archive (default) or delete raw frames older than --raw-days")
+    ap.add_argument("--rebuild-csv", action="store_true",
+                    help="re-decode raw frames into the CSV files and exit")
+    ap.set_defaults(raw_log=None)
     args = ap.parse_args()
+    RAW_LOG_OVERRIDE = args.raw_log
+    RAW_DAYS_OVERRIDE = args.raw_days
+    RAW_MODE_OVERRIDE = args.raw_mode
     srv = get_config().get("server", {})
     if args.host is None:
         args.host = str(srv.get("host") or "127.0.0.1")
@@ -4432,6 +4717,36 @@ def main():
 
     migrate_legacy_csvs()
     upgrade_monthly_csvs()
+    if args.rebuild_csv:
+        bases = RAW_JOURNAL.bases()
+        if not bases:
+            print("[i] rebuild: no raw frames found")
+        for base in bases:
+            result = rebuild_csv_from_raw(base)
+            if result.get("ok"):
+                print(f"[i] rebuild {base}: {result['rows']} rows in "
+                      f"{result['files']} file(s), skipped {result.get('skipped', 0)}")
+            else:
+                print(f"[!] rebuild {base}: {result.get('error')}")
+        return
+    try:
+        RAW_POLICY_AT_START = (raw_log_days(), raw_log_mode())
+        result = RAW_JOURNAL.maintain(*RAW_POLICY_AT_START)
+        if result["archived"] or result["deleted"]:
+            print(f"[i] raw frames: archived {result['archived']}, "
+                  f"deleted {result['deleted']}")
+    except OSError as exc:
+        print(f"[-] raw frames maintenance: {exc}")
+
+    def _raw_prune_loop():
+        while True:
+            time.sleep(6 * 3600)
+            try:
+                RAW_JOURNAL.maintain(*raw_policy_effective())
+            except Exception as exc:
+                print(f"[-] raw frames maintenance: {exc}")
+
+    threading.Thread(target=_raw_prune_loop, daemon=True, name="raw-prune").start()
     load_groups()
     load_ignored()
     load_seen()
@@ -4478,6 +4793,9 @@ def main():
         else:
             print("[!] no access token set - the API is open on the LAN")
     print(f"[i] history:   {DATA_DIR}  (every {LOG_INTERVAL:.0f}s)")
+    raw_days, raw_mode = raw_policy_effective()
+    print(f"[i] raw frames: {'on' if raw_log_enabled() else 'off'}"
+          f"  (keep {raw_days} d, {raw_mode}, {RAW_JOURNAL.dir})")
 
     if use_window:
         loop = asyncio.new_event_loop()

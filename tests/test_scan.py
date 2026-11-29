@@ -35,7 +35,8 @@ class ScanTargetTest(unittest.TestCase):
     def test_live_item_is_found_case_insensitively(self):
         pq.SCAN["items"] = [{"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345", "rssi": -55}]
         got = pq.scan_target("aa:bb:cc:dd:ee:ff")
-        self.assertEqual(got, {"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345", "rssi": -55})
+        self.assertEqual(got, {"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345",
+                               "rssi": -55, "services": [], "protocol": "pq"})
 
     def test_live_scan_wins_over_history(self):
         pq.SCAN["items"] = [{"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345", "rssi": -55}]
@@ -47,7 +48,8 @@ class ScanTargetTest(unittest.TestCase):
         pq.SEEN["AA:BB:CC:DD:EE:FF"] = {"address": "AA:BB:CC:DD:EE:FF",
                                         "name": "P-12345", "last_rssi": -90}
         got = pq.scan_target("AA:BB:CC:DD:EE:FF")
-        self.assertEqual(got, {"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345", "rssi": -90})
+        self.assertEqual(got, {"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345",
+                               "rssi": -90, "services": [], "protocol": "pq"})
 
     def test_history_lookup_ignores_case(self):
         pq.SEEN["AA:BB:CC:DD:EE:FF"] = {"address": "AA:BB:CC:DD:EE:FF",
@@ -62,10 +64,10 @@ class ScanTargetTest(unittest.TestCase):
 class DiscoverFilterTest(unittest.IsolatedAsyncioTestCase):
     def _items(self):
         return [
-            {"address": "A1", "name": "P-12100BNNA70-B00143", "rssi": -60, "ffe0": True},
-            {"address": "A2", "name": "LT-12100BNN200", "rssi": -61, "ffe0": True},
-            {"address": "A3", "name": "JK-BD4A20S4P", "rssi": -62, "ffe0": True},
-            {"address": "A4", "name": "P-99999", "rssi": -63, "ffe0": False},
+            {"address": "A1", "name": "P-12100BNNA70-B00143", "rssi": -60, "bms": True},
+            {"address": "A2", "name": "LT-12100BNN200", "rssi": -61, "bms": True},
+            {"address": "A3", "name": "JK-BD4A20S4P", "rssi": -62, "bms": True},
+            {"address": "A4", "name": "P-99999", "rssi": -63, "bms": False},
         ]
 
     async def test_known_names_pass_and_foreign_ffe0_does_not(self):
@@ -119,7 +121,7 @@ class ScanLockTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(first, second)
         self.assertEqual(first[0]["name"], "P-12345")
-        self.assertTrue(first[0]["ffe0"])
+        self.assertTrue(first[0]["bms"])
 
     async def test_stale_result_triggers_a_new_scan(self):
         calls = []

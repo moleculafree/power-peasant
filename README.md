@@ -66,6 +66,7 @@ Open **http://127.0.0.1:8791/**
 
 - [English manual](docs/en-README.md)
 - [Українська інструкція](docs/uk-README.md)
+- [Adding a BMS protocol driver](docs/protocols.md)
 - [Documentation index](docs/README.md)
 
 ### License

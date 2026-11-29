@@ -53,7 +53,7 @@ class ScopedConfigWritesTest(unittest.TestCase):
             self.assertNotIn("stringify(cfg)", post)
 
     def test_settings_payload_has_only_its_own_fields(self):
-        body = function_body("saveSettings")
+        body = function_body("settingsBody")
         self.assertIn("servers: { pollIntervalSec:", body)
         self.assertIn("colors:", body)
         self.assertIn("allowRemoteScan:", body)

@@ -53,7 +53,11 @@
     "pollIntervalSec": 2.0,
     "logIntervalSec": 10.0,
     "historyHours": 2.0,
-    "allowRemoteScan": false
+    "allowRemoteScan": false,
+    "allowRemoteRebuild": false,
+    "rawLog": false,
+    "rawLogDays": 7,
+    "rawMode": "archive"
   },
   "servers": {
     "pollIntervalSec": 2.0,

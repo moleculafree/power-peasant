@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import sys
 import tempfile
@@ -8,6 +9,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import pq_monitor as pq
+import bms_ble
+from protocols import pq as pqp
 
 
 def csv_row(ts=1000.0, pack_v=13.2, current=1.5, soc=80, cells=(3300, 3301, 3299, 3302),
@@ -65,7 +68,7 @@ class CsvLastRecordTest(unittest.TestCase):
 
 
 def frame():
-    fr = bytearray(pq.FRAME_LEN)
+    fr = bytearray(pqp.FRAME_LEN)
     fr[4], fr[5], fr[6] = 0x93, 0x55, 0xAA
     fr[12:16] = (13200).to_bytes(4, "little")
     fr[16:24] = (3300).to_bytes(2, "little") + (3301).to_bytes(2, "little") + \
@@ -89,11 +92,12 @@ class ProbeProtocolTest(unittest.IsolatedAsyncioTestCase):
             async def start_notify(self, *a):
                 pass
 
-        with mock.patch.object(pq, "BleakClient", FakeClient), \
-                mock.patch.object(pq.Reader, "inquire", mock.AsyncMock(return_value=None)):
-            result = await pq.probe_protocol("AA:BB")
-        self.assertFalse(result["ok"])
-        self.assertIn("unsupported", result["error"])
+        with mock.patch.object(bms_ble, "BleakClient", FakeClient), \
+                mock.patch.object(bms_ble.BleReader, "read_data",
+                                  mock.AsyncMock(return_value=None)):
+            result = await bms_ble.probe("AA:BB", pqp.PqProtocol())
+        self.assertFalse(result.ok)
+        self.assertIn("unsupported", result.error)
 
     async def test_valid_frame_and_version_are_accepted(self):
         class FakeClient:
@@ -106,14 +110,47 @@ class ProbeProtocolTest(unittest.IsolatedAsyncioTestCase):
             async def start_notify(self, *a):
                 pass
 
-        with mock.patch.object(pq, "BleakClient", FakeClient), \
-                mock.patch.object(pq.Reader, "inquire", mock.AsyncMock(return_value=frame())), \
-                mock.patch.object(pq.Reader, "version", mock.AsyncMock(
+        with mock.patch.object(bms_ble, "BleakClient", FakeClient), \
+                mock.patch.object(bms_ble.BleReader, "read_data", mock.AsyncMock(
+                    return_value=pqp.decode(frame()))), \
+                mock.patch.object(bms_ble.BleReader, "read_version", mock.AsyncMock(
                     return_value={"version": "1.2.3", "hardware": "T24-10"})):
-            result = await pq.probe_protocol("AA:BB")
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["data"]["pack_mv"], 13200)
-        self.assertEqual(result["info"]["version"], "1.2.3")
+            result = await bms_ble.probe("AA:BB", pqp.PqProtocol())
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["pack_mv"], 13200)
+        self.assertEqual(result.info["version"], "1.2.3")
+
+
+class PauseResumeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_pause_cancels_worker_and_keeps_entry(self):
+        from types import SimpleNamespace
+        task = SimpleNamespace(done=lambda: False, cancel=mock.Mock())
+        devices = {"AA:BB": {"id": "AA:BB", "name": "P-1", "connected": True,
+                             "paused": False, "task": task}}
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "save_known_devices"), \
+                mock.patch.object(pq, "save_last_values"):
+            self.assertTrue(await pq.pause_device("AA:BB"))
+        entry = devices["AA:BB"]
+        self.assertTrue(entry["paused"])
+        self.assertFalse(entry["connected"])
+        self.assertEqual(entry["error"], "paused")
+        self.assertIsNone(entry["task"])
+        task.cancel.assert_called_once()
+
+    async def test_resume_starts_a_new_worker(self):
+        async def fake_worker(addr, name):
+            await asyncio.sleep(60)
+        devices = {"AA:BB": {"id": "AA:BB", "name": "P-1", "connected": False,
+                             "paused": True, "task": None}}
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "worker", fake_worker), \
+                mock.patch.object(pq, "save_known_devices"):
+            self.assertTrue(await pq.resume_device("AA:BB"))
+        entry = devices["AA:BB"]
+        self.assertFalse(entry["paused"])
+        self.assertIsNotNone(entry["task"])
+        entry["task"].cancel()
 
 
 class RestoredRecordsTest(unittest.TestCase):
@@ -169,6 +206,12 @@ class RestoredRecordsTest(unittest.TestCase):
         self.assertEqual(records["AA:BB"]["data"], {})
         self.assertIsNone(records["AA:BB"]["updated"])
 
+    def test_paused_state_survives_restore(self):
+        pq.SAVED_DEVICES["AA:BB"] = {"name": "P-12345", "manual": True,
+                                     "paused": True, "shared": False}
+        records = pq.restored_records()
+        self.assertTrue(records["AA:BB"]["paused"])
+
     def test_removed_battery_is_not_restored(self):
         pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12345", "ffe0": True}
         pq.IGNORED.add("P-12345")
@@ -177,13 +220,14 @@ class RestoredRecordsTest(unittest.TestCase):
     def test_known_devices_round_trip(self):
         file = self.dir / "devices.json"
         devices = {"AA:BB": {"name": "R-12280BNN200-B00143", "manual": True,
-                             "updated": None, "data": {}}}
+                             "paused": True, "updated": None, "data": {}}}
         with mock.patch.object(pq, "DEVICES_FILE", file), \
                 mock.patch.object(pq, "DEVICES", devices):
             pq.save_known_devices(force=True)
             pq.SAVED_DEVICES.clear()
             pq.load_known_devices()
         self.assertTrue(pq.SAVED_DEVICES["AA:BB"]["manual"])
+        self.assertTrue(pq.SAVED_DEVICES["AA:BB"]["paused"])
         self.assertEqual(pq.SAVED_DEVICES["AA:BB"]["name"], "R-12280BNN200-B00143")
 
     def test_utf8_bom_is_accepted(self):

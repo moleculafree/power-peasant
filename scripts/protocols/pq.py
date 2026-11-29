@@ -1,0 +1,143 @@
+"""Power Queen / Redodo / LiTime BMS protocol (FFE0/FFE1/FFE2)."""
+
+from __future__ import annotations
+
+import re
+
+from .base import Advertisement, BmsProtocol, RequestKind
+
+
+CH_NOTIFY = "0000ffe1-0000-1000-8000-00805f9b34fb"
+CH_WRITE = "0000ffe2-0000-1000-8000-00805f9b34fb"
+FRAME_LEN = 105
+VERSION_LEN = 89
+VERSION_MIN_LEN = 18
+
+_BATTERY_NAME_RE = re.compile(
+    r"^(?:[A-Z]-\d{5}|LT-\d|L-\d|S{1,2}-\d)", re.IGNORECASE)
+
+
+def request_frame(cmd: int) -> bytes:
+    body = bytes([0x00, 0x00, 0x04, 0x01, cmd, 0x55, 0xAA])
+    return body + bytes([sum(body) & 0xFF])
+
+
+def u16(fr, i):
+    return int.from_bytes(fr[i:i + 2], "little")
+
+
+def s16(fr, i):
+    return int.from_bytes(fr[i:i + 2], "little", signed=True)
+
+
+def u32(fr, i):
+    return int.from_bytes(fr[i:i + 4], "little")
+
+
+def s32(fr, i):
+    v = u32(fr, i)
+    return v - (1 << 32) if v & 0x80000000 else v
+
+
+def valid(fr: bytes) -> bool:
+    return (
+        len(fr) == FRAME_LEN
+        and fr[4] == 0x93
+        and fr[5] == 0x55
+        and fr[6] == 0xAA
+        and (sum(fr[:-1]) & 0xFF) == fr[-1]
+    )
+
+
+def decode(fr: bytes) -> dict:
+    cells = []
+    for k in range(16):
+        mv = u16(fr, 16 + 2 * k)
+        if mv == 0:
+            break
+        cells.append(mv)
+
+    current = s32(fr, 48) / 1000.0
+    pack_mv = u32(fr, 12)
+    balance_mask = u32(fr, 84)
+
+    return {
+        "pack_mv": pack_mv,
+        "cells_mv": cells,
+        "delta_mv": (max(cells) - min(cells)) if cells else None,
+        "current_a": current,
+        "power_w": (pack_mv / 1000.0) * current,
+        "soc": fr[90],
+        "soh": fr[92],
+        "remaining_ah": u16(fr, 62) / 100.0,
+        "fcc_ah": u16(fr, 64) / 100.0,
+        "cell_temp_c": s16(fr, 52),
+        "mos_temp_c": s16(fr, 54),
+        "cycles": u32(fr, 96),
+        "discharged_ah": u32(fr, 100),
+        "protect": fr[76:80].hex().upper(),
+        "failure": fr[80:83].hex().upper(),
+        "balance_mask": balance_mask,
+        "balance_cells": [i + 1 for i in range(len(cells)) if balance_mask & (1 << i)],
+        "state": "charging" if current > 0.05 else ("discharging" if current < -0.05 else "idle"),
+    }
+
+
+def parse_version_response(fr: bytes) -> dict:
+    """Firmware/manufacture date/hardware string from the 0x16 response."""
+    if len(fr) < VERSION_MIN_LEN or fr[5:7] != b"\x55\xaa":
+        return {}
+    body = fr[8:]
+    if len(body) < 10:
+        return {}
+    text = "".join(chr(b) for b in body[10:] if 32 <= b <= 126).strip("\x00 ")
+    return {"version": f"{u16(body, 0)}.{u16(body, 2)}.{u16(body, 4)}",
+            "date": f"{u16(body, 6)}-{body[8]}-{body[9]}",
+            "hardware": text[:64] or None}
+
+
+def is_battery_name(name: str | None) -> bool:
+    return bool(_BATTERY_NAME_RE.match((name or "").strip()))
+
+
+class PqProtocol(BmsProtocol):
+    id = "pq"
+    label = "PQ"
+    service_uuids = ("0000ffe0-0000-1000-8000-00805f9b34fb",)
+    notify_uuid = CH_NOTIFY
+    write_uuid = CH_WRITE
+    supports_version = True
+    max_cells = 16
+
+    def matches_name(self, name: str) -> bool:
+        text = (name or "").strip()
+        return is_battery_name(text) or "POWER" in text.upper()
+
+    def matches(self, adv: Advertisement) -> bool:
+        return self.matches_name(adv.name)
+
+    def display_name(self, raw: str) -> str:
+        name = (raw or "").strip() or "battery"
+        return name[2:] if name.startswith("P-") else name
+
+    def request(self, kind: RequestKind) -> bytes:
+        cmd = 0x13 if kind == RequestKind.DATA else 0x16
+        return request_frame(cmd)
+
+    def frame_size(self, buf: bytes, kind: RequestKind) -> int | None:
+        if kind == RequestKind.DATA:
+            if len(buf) >= FRAME_LEN and buf[4] == 0x93 and buf[5:7] == b"\x55\xaa":
+                return FRAME_LEN
+            return None
+        if len(buf) >= VERSION_LEN and buf[5:7] == b"\x55\xaa":
+            return VERSION_LEN
+        return None
+
+    def parse_data(self, frame: bytes) -> dict | None:
+        fr = frame[:FRAME_LEN]
+        if not valid(fr):
+            return None
+        return decode(fr)
+
+    def parse_version(self, frame: bytes) -> dict:
+        return parse_version_response(frame)

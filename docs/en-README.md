@@ -1,12 +1,11 @@
-# Power Peasant — Power Queen / Redodo / LiTime battery monitor
+# Power Peasant - Power Queen / Redodo / LiTime battery monitor
 
-Unofficial monitor for Power Queen, Redodo and compatible LiTime LiFePO4 SMART
-batteries. It shows per-cell voltages — the data the official app parses but never
-displays — plus current, power, SOC, temperature, charge/discharge time, groups
+Monitor for Power Queen, Redodo and compatible LiTime LiFePO4 SMART
+batteries. It shows per-cell voltages - the data the official app never
+displays - plus current, power, SOC, temperature, charge/discharge time, groups
 and charts.
 
-The monitor talks to the BMS directly over Bluetooth LE and only sends the `Inquire`
-request (`0x13`); no control commands are used.
+The monitor talks to the BMS directly over Bluetooth LE and no control commands are used.
 
 ![Dashboard](images/dashboard.jpg)
 
@@ -22,7 +21,7 @@ request (`0x13`); no control commands are used.
   a step label); drag to zoom into any range, Ctrl+wheel to zoom around the cursor,
   Shift+drag to pan, double-click or ↺ to reset; a zoom that reaches the newest
   sample follows incoming data, older ranges stay fixed; gaps in the log are
-  drawn as gaps — no extrapolated points;
+  drawn as gaps - no extrapolated points;
 - scan list with discovery history, manual add/remove and a batteries-only filter;
 - settings in `data/config.json` (created on first start) or via **☰ → Settings**;
   `assets/config.json` is the single source of the default values;
@@ -30,11 +29,10 @@ request (`0x13`); no control commands are used.
   groups before a hub can receive them;
 - important warnings (Bluetooth, unreachable server) open a dialog that closes after
   12 seconds or with **Close**; routine errors stay as short toasts;
-- an About dialog with logo, version and sponsor links from `.github/FUNDING.yml`;
 - theme (auto/dark/light) and language (UA/EN/DE) in the **☰** menu;
 - update check on start (cached for 24 h) and a manual check in About;
   an available release opens its GitHub page;
-- UI in Ukrainian, English and German (English by default); no phone or cloud required.
+- UI in Ukrainian, English and German (English by default).
 
 ## Supported batteries
 
@@ -155,12 +153,12 @@ Open **http://127.0.0.1:8791/**
 ## What it shows
 
 - pack voltage, current, power, SOC;
-- estimated time to empty/full — a single value based on the absolute current;
+- estimated time to empty/full - a single value based on the absolute current;
 - per-cell voltages (mV and V), delta max−min, balancing state;
 - the highest cell is green, the lowest is orange, a critically low cell (<3.05 V) is red;
 - for groups: pack spread between members;
 - remaining/full capacity, SOH, cycles, “total discharged” Ah (a lifetime BMS
-  counter — Ah delivered since manufacture; it does not change while charging);
+  counter - Ah delivered since manufacture; it does not change while charging);
 - cell and MOSFET temperatures, BMS protection/fault flags.
 
 ## Scan and devices
@@ -198,7 +196,7 @@ instead, with a hint to add a remote server. Name fragments on the command line
 
 Known batteries can be edited with **✎ Edit** in the header: name and **Shared access**
 are saved in one dialog that also shows the MAC, status and server. **Delete** in the
-same dialog hides the battery from the main page only — monitoring, group
+same dialog hides the battery from the main page only - monitoring, group
 membership, CSV data and history are not changed. If the battery is shared, the
 confirmation can also revoke shared access; otherwise sharing stays on and other hubs
 keep seeing it. Restore it via **＋ Battery** (hidden local batteries are listed there;
@@ -234,8 +232,8 @@ another port).
   devices are not shown as chips or in charts, but they still count in their groups.
   Groups and batteries are selected independently: a group can be shown while its
   member batteries are hidden;
-- **Delete** on a remote battery or group only hides it on this hub — the remote
-  server is not changed; use **Show** or **＋ Battery** to bring it back. **Edit** on
+- **Delete** on a remote battery or group only hides it on this hub - the remote
+  server is not changed; use **＋ Battery** to bring it back. **Edit** on
   a remote group creates a local copy with the edited name/mode/members and hides the
   original remote group; the remote configuration stays untouched;
 - remote servers are polled in the background and cached, so a slow or dead host
@@ -267,8 +265,6 @@ Tokens are never returned by `/api/config` or `/api/data`; only a local request 
 `/api/servers` can read them. If the server is behind a reverse proxy, requests may
 appear to come from localhost and bypass the token; protect the proxy itself. A hub
 never changes a remote server's configuration: remove/edit actions are local only.
-Old server versions do not understand `scope=shared` and will keep sending all
-batteries, and may not require a token; update both sides.
 
 ## Groups
 
@@ -326,7 +322,9 @@ CLI options (`--interval`, `--log-interval`, `--history-hours`) override `server
 ## Structure
 
 ```
-scripts/pq_monitor.py    # BLE polling, HTTP server and remote-server federation
+scripts/pq_monitor.py    # BLE orchestration, HTTP server and remote-server federation
+scripts/bms_ble.py       # generic BLE reader and protocol probe
+scripts/protocols/       # BMS drivers (pq.py) and the registry
 assets/ui/               # dashboard (HTML/JS/CSS), served from disk
 assets/ui/i18n/          # UI translations: uk.json, en.json, de.json
 assets/config.json       # default values (runtime copy: data/config.json)
@@ -352,12 +350,9 @@ and funding/version metadata.
 Prebuilt Windows builds are on the
 [Releases](https://github.com/moleculafree/power-peasant/releases) page:
 
-- `PowerPeasant-<version>-win64-setup.exe` — installer: defaults to
+- `PowerPeasant-<version>-win64-setup.exe` - installer: defaults to
   `C:\Program Files\PowerPeasant`, creates Start-menu and desktop shortcuts and an
   uninstaller (asks for administrator rights);
-- `PowerPeasant-<version>-win64.exe` — portable self-extracting archive, shipped
-  instead of the installer only when the build machine had no NSIS: run it, choose
-  any folder (a USB stick works), then start `PowerPeasant.exe` inside.
 
 Building from source: [packaging/BUILD.md](../packaging/BUILD.md). The installer keeps
 everything in its folder: history, `config.json` and the WebView2 cache live in
@@ -370,7 +365,7 @@ permission does it fall back to `%LOCALAPPDATA%\PowerPeasant`.
 
 - PID `data/monitor.pid`; logs `data/monitor.log` (rotated to `.prev` on Windows starts);
 - scripts stop only `pq_monitor.py` processes;
-- one BLE connection per battery: the phone app cannot be connected at the same time;
+- one BLE connection per battery: that the phone app cannot be connected at the same time;
 - if a battery stops advertising, the monitor still retries a direct connection to
   its MAC address; each attempt and the full exception are written to
   `data/monitor.log`, and the reason is shown in the status line tooltip;

@@ -1,0 +1,89 @@
+"""Common BMS protocol contract.
+
+A protocol driver knows three things:
+  * how a battery is recognised in a BLE advertisement / by its name;
+  * how to frame one request and detect a complete response;
+  * how to decode that response into the dashboard's data dict.
+
+Everything else (BLE connection, polling, workers, UI) lives outside a driver.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from enum import Enum
+
+
+class RequestKind(str, Enum):
+    DATA = "data"
+    VERSION = "version"
+
+
+@dataclass(frozen=True)
+class Advertisement:
+    """Normalised view of one BleakScanner result."""
+
+    address: str
+    name: str
+    rssi: int
+    service_uuids: tuple[str, ...] = ()
+    manufacturer_data: dict = field(default_factory=dict)
+
+
+@dataclass
+class ProbeResult:
+    ok: bool
+    protocol: str | None = None
+    data: dict | None = None
+    info: dict | None = None
+    error: str | None = None
+    not_found: bool = False
+
+
+class BmsProtocol(ABC):
+    """One BLE BMS protocol. Add a subclass and register it to support a new BMS."""
+
+    id: str
+    label: str
+    service_uuids: tuple[str, ...] = ()
+    notify_uuid: str
+    write_uuid: str
+    supports_version: bool = False
+    max_cells: int = 16
+
+    def matches(self, adv: Advertisement) -> bool:
+        """Whether this advertisement belongs to the protocol."""
+        return self.matches_name(adv.name)
+
+    def matches_name(self, name: str) -> bool:
+        """Name-only check, used for saved devices without an advertisement."""
+        return False
+
+    def display_name(self, raw: str) -> str:
+        """Name shown in the dashboard (brand prefixes may be stripped)."""
+        return (raw or "").strip()
+
+    @abstractmethod
+    def request(self, kind: RequestKind) -> bytes:
+        """Bytes to write for DATA or VERSION."""
+
+    @abstractmethod
+    def frame_size(self, buf: bytes, kind: RequestKind) -> int | None:
+        """Length of a complete frame at the start of `buf`, or None to wait."""
+
+    @abstractmethod
+    def parse_data(self, frame: bytes) -> dict | None:
+        """Decoded dashboard payload, or None when the frame is invalid.
+
+        Required keys: pack_mv, cells_mv, delta_mv, current_a, power_w, soc,
+        soh, remaining_ah, fcc_ah, cell_temp_c, mos_temp_c, cycles,
+        discharged_ah, protect, failure, balance_mask, balance_cells, state.
+        """
+
+    def parse_version(self, frame: bytes) -> dict:
+        """Firmware/hardware info, or {} when unsupported/invalid."""
+        return {}
+
+    def capabilities(self) -> dict:
+        return {"cells": self.max_cells, "version": self.supports_version}
