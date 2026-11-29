@@ -72,6 +72,15 @@ class BmsProtocol(ABC):
     def frame_size(self, buf: bytes, kind: RequestKind) -> int | None:
         """Length of a complete frame at the start of `buf`, or None to wait."""
 
+    def extract(self, buf: bytes, kind: RequestKind) -> tuple[int, int] | None:
+        """Offset and length of a complete frame in `buf`, or None to wait.
+
+        Default: a frame must start at offset 0. Drivers whose notifications can
+        begin mid-frame override this to resynchronise (and drop garbage).
+        """
+        size = self.frame_size(buf, kind)
+        return (0, size) if size is not None else None
+
     @abstractmethod
     def parse_data(self, frame: bytes) -> dict | None:
         """Decoded dashboard payload, or None when the frame is invalid.

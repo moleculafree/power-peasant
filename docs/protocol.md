@@ -48,12 +48,30 @@ history is checked on its first connection instead.
 | `[54..55]` | MOSFET temperature, °C (s16) |
 | `[62..63]` | remaining capacity, 0.01 Ah |
 | `[64..65]` | full charge capacity, 0.01 Ah |
-| `[68..71]` | self-heating flags |
+| `[68..71]` | self-heating / MOS status block (raw) |
+| `[72..73]` | charge phase: `4` = full charge (observed) |
 | `[76..79]` | protection state |
 | `[80..82]` | failure state |
 | `[84..87]` | cell balancing bitmask |
+| `[88..89]` | BMS state: `0` idle, `1` charging, `2` discharging (observed) |
 | `[90]` | SOC, % |
 | `[92]` | SOH, % |
 | `[96..99]` | cycle count |
 | `[100..103]` | total discharged, Ah |
 | `[104]` | checksum (sum of bytes 0..103 mod 256) |
+
+### Status block and the discharge switch
+
+The vendor does not document `[68..71]`; community decoders call it the
+"heat"/MOS block. On `P-12100BNNA70` hardware (firmware 2.0.0, hardware
+`T12100-V1.5T12100-V2.0`) it reads `48 00 00 00` while the battery takes no part
+in the load (the discharge path is open inside the BMS), and `00 00 00 00` as
+soon as it discharges again. The same firmware also reports `[72..73] = 4`
+("full charge") for a few hours after the charge ends. This matches a known
+behaviour of these BMS: after a full charge to ~14.2–14.4 V they can open the
+discharge switch on their own (the brand app shows *Discharge Switch OFF* and one
+battery in a parallel bank stops contributing).
+
+The monitor **records** these bytes (`bms_state`, `full_charge`, `status_raw` in
+the CSV and in the raw journal) but never writes anything to the BMS: the only
+packets it sends are the `0x13` Inquire request and the `0x16` version request.

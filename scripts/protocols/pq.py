@@ -13,6 +13,11 @@ FRAME_LEN = 105
 VERSION_LEN = 89
 VERSION_MIN_LEN = 18
 
+# Reported BMS state (u16 at [88..89]); confirmed on P-12100BNNA70 hardware.
+BMS_STATE_NAMES = {0: "idle", 1: "charging", 2: "discharging", 4: "full"}
+# u16 at [72..73] carries the same "full charge" flag on the PQ 2.0 firmware.
+FULL_CHARGE_CODE = 4
+
 _BATTERY_NAME_RE = re.compile(
     r"^(?:[A-Z]-\d{5}|LT-\d|L-\d|S{1,2}-\d)", re.IGNORECASE)
 
@@ -49,6 +54,20 @@ def valid(fr: bytes) -> bool:
     )
 
 
+def extract_frame(buf: bytes) -> tuple[int, int] | None:
+    """Offset and length of the first complete, valid frame in `buf`.
+
+    Notifications can start mid-frame or carry the tail of a previous one, so
+    the reader must resynchronise instead of trusting offset 0.
+    """
+    for off in range(max(0, len(buf) - FRAME_LEN + 1)):
+        if buf[off + 4] != 0x93 or buf[off + 5:off + 7] != b"\x55\xaa":
+            continue
+        if valid(buf[off:off + FRAME_LEN]):
+            return off, FRAME_LEN
+    return None
+
+
 def decode(fr: bytes) -> dict:
     cells = []
     for k in range(16):
@@ -60,6 +79,8 @@ def decode(fr: bytes) -> dict:
     current = s32(fr, 48) / 1000.0
     pack_mv = u32(fr, 12)
     balance_mask = u32(fr, 84)
+    state_code = u16(fr, 88)
+    charge_code = u16(fr, 72)
 
     return {
         "pack_mv": pack_mv,
@@ -80,6 +101,12 @@ def decode(fr: bytes) -> dict:
         "balance_mask": balance_mask,
         "balance_cells": [i + 1 for i in range(len(cells)) if balance_mask & (1 << i)],
         "state": "charging" if current > 0.05 else ("discharging" if current < -0.05 else "idle"),
+        # Raw BMS state block; the exact bit meaning is vendor firmware, so the
+        # raw value is kept next to the labels that we could confirm.
+        "bms_state": BMS_STATE_NAMES.get(state_code, "unknown"),
+        "bms_state_code": state_code,
+        "full_charge": charge_code == FULL_CHARGE_CODE,
+        "status_raw": fr[68:72].hex().upper(),
     }
 
 
@@ -132,6 +159,13 @@ class PqProtocol(BmsProtocol):
         if len(buf) >= VERSION_LEN and buf[5:7] == b"\x55\xaa":
             return VERSION_LEN
         return None
+
+    def extract(self, buf: bytes, kind: RequestKind):
+        """Resynchronise on the data frame; the version reply has no marker."""
+        if kind == RequestKind.DATA:
+            return extract_frame(buf)
+        size = self.frame_size(buf, kind)
+        return (0, size) if size is not None else None
 
     def parse_data(self, frame: bytes) -> dict | None:
         fr = frame[:FRAME_LEN]

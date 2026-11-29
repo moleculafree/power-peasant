@@ -38,8 +38,8 @@ class BalanceColumnTest(unittest.TestCase):
         }, self.ts)
         with open(self.logger.path, newline="", encoding="utf-8") as f:
             rows = list(csv.reader(f))
-        self.assertEqual(rows[0][-1], "balance")
-        self.assertEqual(rows[1][-1], "1 3")
+        self.assertEqual(rows[0][pq.CSV_HEADER.index("balance")], "balance")
+        self.assertEqual(rows[1][pq.CSV_HEADER.index("balance")], "1 3")
         self.assertEqual(len(rows[0]), len(pq.CSV_HEADER))
 
     def test_append_derives_balance_from_mask(self):
@@ -49,7 +49,7 @@ class BalanceColumnTest(unittest.TestCase):
         }, self.ts)
         with open(self.logger.path, newline="", encoding="utf-8") as f:
             rows = list(csv.reader(f))
-        self.assertEqual(rows[1][-1], "1 3")
+        self.assertEqual(rows[1][pq.CSV_HEADER.index("balance")], "1 3")
 
     def test_no_balancing_stores_empty_field(self):
         self.logger.append({
@@ -58,7 +58,7 @@ class BalanceColumnTest(unittest.TestCase):
         }, self.ts)
         with open(self.logger.path, newline="", encoding="utf-8") as f:
             rows = list(csv.reader(f))
-        self.assertEqual(rows[1][-1], "")
+        self.assertEqual(rows[1][pq.CSV_HEADER.index("balance")], "")
 
     def test_load_points_ignores_balance_column(self):
         self.logger.append({
@@ -91,9 +91,9 @@ class UpgradeCsvTest(unittest.TestCase):
         self.assertEqual(pq.upgrade_monthly_csvs(self.root), [self.path.name])
         with open(self.path, newline="", encoding="utf-8") as f:
             rows = list(csv.reader(f))
-        self.assertEqual(rows[0][-1], "balance")
+        self.assertEqual(rows[0][pq.CSV_HEADER.index("balance")], "balance")
         self.assertEqual(len(rows[1]), len(pq.CSV_HEADER))
-        self.assertEqual(rows[1][-1], "")
+        self.assertEqual(rows[1][pq.CSV_HEADER.index("balance")], "")
         self.assertEqual(pq.upgrade_monthly_csvs(self.root), [])
 
     def test_leaves_new_file_untouched(self):

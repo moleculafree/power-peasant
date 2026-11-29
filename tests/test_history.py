@@ -307,5 +307,46 @@ class GetHistoryTest(unittest.TestCase):
         self.assertAlmostEqual(payload["bounds"]["to"], mem[-1][0], delta=1)
 
 
+class StatusColumnsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.logger = pq.CsvLog(Path(self.tmp.name) / "battery.csv")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_row_and_csv_line_round_trip(self):
+        data = {
+            "pack_mv": 13216, "cells_mv": [3304] * 4, "current_a": -15.5,
+            "power_w": -205.0, "soc": 96, "soh": 100, "remaining_ah": 96.8,
+            "fcc_ah": 100.66, "cell_temp_c": 23, "mos_temp_c": 23,
+            "cycles": 51, "discharged_ah": 5180, "balance_mask": 0,
+            "bms_state": "idle", "full_charge": True, "status_raw": "48000000",
+        }
+        row = self.logger.row_for(data, 1000.0)
+        self.assertEqual(len(row), len(pq.CSV_HEADER))
+        self.assertEqual(row[-3:], ["idle", 1, "48000000"])
+        back = pq.data_from_csv_line(",".join(str(x) for x in row))
+        self.assertEqual(back["bms_state"], "idle")
+        self.assertTrue(back["full_charge"])
+        self.assertEqual(back["status_raw"], "48000000")
+
+    def test_old_rows_without_new_columns(self):
+        line = ("1000,x,13.1,-10,0,50,100,50,100,25,25,10,100,"
+                "3.3,3.3,3.3,3.3")
+        back = pq.data_from_csv_line(line)
+        self.assertIsNone(back["bms_state"])
+        self.assertIsNone(back["full_charge"])
+        self.assertIsNone(back["status_raw"])
+
+    def test_group_rows_leave_new_columns_empty(self):
+        data = {"pack_mv": 13200, "cells_mv": [], "current_a": 0.0,
+                "power_w": 0.0, "soc": 70, "soh": 100, "remaining_ah": 140.0,
+                "fcc_ah": 200.0, "cell_temp_c": 24, "mos_temp_c": 24,
+                "cycles": 10, "discharged_ah": 100}
+        row = self.logger.row_for(data, 1000.0)
+        self.assertEqual(row[-3:], ["", "", ""])
+
+
 if __name__ == "__main__":
     unittest.main()

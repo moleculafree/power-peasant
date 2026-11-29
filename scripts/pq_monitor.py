@@ -26,6 +26,7 @@ import csv
 import json
 import math
 import os
+import random
 import re
 import secrets
 import socket
@@ -156,7 +157,19 @@ HISTORY_PROXY_TTL = 2.0
 
 CSV_HEADER = (["epoch", "iso", "pack_v", "current_a", "power_w", "soc", "soh",
                "rem_ah", "fcc_ah", "cell_temp", "mos_temp", "cycles", "discharged_ah"]
-              + [f"cell{i}" for i in range(1, 17)] + ["balance"])
+              + [f"cell{i}" for i in range(1, 17)]
+              + ["balance", "bms_state", "full_charge", "status_raw"])
+
+# A member of a parallel bank that reports no current while the others carry the
+# load and its own voltage sits well above theirs is electrically disconnected
+# inside its BMS (usually the discharge switch). Measured on real hardware.
+IDLE_MEMBER_A = 0.5
+GROUP_LOAD_A = 2.0
+IDLE_MEMBER_MV = 100
+IDLE_ALERT_ON_SEC = 6.0
+IDLE_ALERT_RESET_SEC = 60.0
+GROUP_IDLE_STATE: dict[str, dict[str, float]] = {}
+GROUP_IDLE_ACTIVE: dict[str, set[str]] = {}
 
 def _load_default_config() -> dict:
     """Load shipped defaults from assets/config.json (single source of truth)."""
@@ -854,6 +867,8 @@ class CsvLog:
             balance = [i + 1 for i in range(len(data.get("cells_mv") or []))
                        if mask & (1 << i)]
         balance = " ".join(str(c) for c in (balance or []))
+        full_charge = data.get("full_charge")
+        full_charge = "" if full_charge is None else (1 if full_charge else 0)
         return [
             round(ts, 1),
             datetime.fromtimestamp(ts).isoformat(timespec="seconds"),
@@ -868,7 +883,8 @@ class CsvLog:
             data.get("mos_temp_c", ""),
             data.get("cycles", ""),
             data.get("discharged_ah", ""),
-        ] + cells + [balance]
+        ] + cells + [balance, data.get("bms_state", ""), full_charge,
+                     data.get("status_raw", "")]
 
     def append(self, data: dict, ts: float):
         path = self.path_for(ts)
@@ -993,6 +1009,9 @@ def data_from_csv_line(line: str) -> dict | None:
     for cell in balance:
         if 1 <= cell <= 32:
             mask |= 1 << (cell - 1)
+    bms_state = parts[30].strip() if len(parts) > 30 else ""
+    full_charge = parts[31].strip() if len(parts) > 31 else ""
+    status_raw = parts[32].strip() if len(parts) > 32 else ""
     return {
         "pack_mv": round(pack_v * 1000),
         "cells_mv": cells,
@@ -1010,6 +1029,9 @@ def data_from_csv_line(line: str) -> dict | None:
         "balance_mask": mask,
         "balance_cells": balance,
         "state": "charging" if current > 0.05 else ("discharging" if current < -0.05 else "idle"),
+        "bms_state": bms_state or None,
+        "full_charge": (full_charge == "1") if full_charge in ("0", "1") else None,
+        "status_raw": status_raw or None,
         "from_csv": True,
         "csv_ts": ts,
     }
@@ -1246,7 +1268,7 @@ def migrate_legacy_csvs(directory: Path | None = None) -> list:
 
 
 def upgrade_monthly_csvs(directory: Path | None = None) -> list:
-    """Add missing trailing columns (e.g. balance) to older monthly CSV files."""
+    """Add missing trailing columns (balance, BMS state) to older monthly files."""
     root = Path(directory) if directory else DATA_DIR
     if not root.is_dir():
         return []
@@ -1263,7 +1285,7 @@ def upgrade_monthly_csvs(directory: Path | None = None) -> list:
                     names = next(csv.reader([header]))
                 except (csv.Error, StopIteration):
                     continue
-                if names and names[-1] == "balance":
+                if names == list(CSV_HEADER):
                     continue
                 tmp = path.with_name(path.name + ".upgrade")
                 with open(tmp, "w", encoding="utf-8", newline="") as out:
@@ -1283,7 +1305,7 @@ def upgrade_monthly_csvs(directory: Path | None = None) -> list:
                 except OSError:
                     pass
     if upgraded:
-        print(f"[i] upgraded {len(upgraded)} CSV file(s) with the balance column")
+        print(f"[i] upgraded {len(upgraded)} CSV file(s) to the current columns")
     return upgraded
 
 
@@ -1826,6 +1848,91 @@ def device_lookup(visibility=None):
     return by_id, by_name
 
 
+def _group_key(g: dict) -> str:
+    """Stable identity for alert hysteresis.
+
+    The member list is part of the key so a partial (shared) view of the same
+    group keeps its own state instead of clearing the full view's alert.
+    """
+    members = "|".join(sorted(str(m) for m in (g.get("members") or [])))
+    return f"{g.get('id') or '-'}:{g.get('mode')}:{members}"
+
+
+def _reset_member_alerts(key: str) -> None:
+    GROUP_IDLE_STATE.pop(key, None)
+    GROUP_IDLE_ACTIVE.pop(key, None)
+
+
+def _member_alerts(g: dict, members: list, now: float) -> list:
+    """Detect a parallel member that carries no current while the others do.
+
+    Such a member is disconnected inside its own BMS (the discharge switch is
+    off) even though the cells are fine: its reported pack voltage is the
+    internal open-circuit voltage, well above the loaded bus. Call with LOCK held.
+    """
+    key = _group_key(g)
+    if g.get("mode") != "parallel":
+        _reset_member_alerts(key)
+        return []
+    live = [m for m in members
+            if m.get("connected") and m.get("pack_v") is not None and m.get("id")]
+    if len(live) < 2:
+        # a partial view must not wipe the state of the full group
+        return []
+    total = sum((m.get("current_a") or 0.0) for m in live)
+    if total > -GROUP_LOAD_A:
+        _reset_member_alerts(key)
+        return []
+    acting = [m for m in live if (m.get("current_a") or 0.0) <= -IDLE_MEMBER_A]
+    if not acting:
+        _reset_member_alerts(key)
+        return []
+    vmax = max(m["pack_v"] for m in acting)
+    suspects = {}
+    for m in live:
+        if (m.get("current_a") or 0.0) > -IDLE_MEMBER_A and \
+                (m["pack_v"] - vmax) * 1000.0 >= IDLE_MEMBER_MV:
+            suspects[str(m["id"])] = m
+
+    state = GROUP_IDLE_STATE.setdefault(key, {})
+    names = {str(m["id"]): (m.get("name") or str(m["id"])) for m in live}
+    alerts, current = [], set()
+    for mid, m in suspects.items():
+        since = state.setdefault(mid, now)
+        if now - since < IDLE_ALERT_ON_SEC:
+            continue
+        current.add(mid)
+        alerts.append({
+            "code": "member_not_discharging",
+            "member": mid,
+            "name": names.get(mid, mid),
+            "current_a": round(m.get("current_a") or 0.0, 2),
+            "pack_v": m["pack_v"],
+            "other_v": round(vmax, 3),
+            "bms_state": m.get("bms_state"),
+            "since": round(since, 1),
+        })
+    # remember a cleared suspect for a while so a flapping condition does not
+    # re-arm the alert instantly
+    for mid in list(state):
+        if mid not in suspects and now - state[mid] >= IDLE_ALERT_RESET_SEC:
+            state.pop(mid, None)
+
+    previous = GROUP_IDLE_ACTIVE.get(key, set())
+    for mid in current - previous:
+        m = suspects[mid]
+        log_event(f"{g.get('name') or 'group'}: {names.get(mid, mid)} is not taking "
+                  f"load ({m.get('current_a') or 0.0:+.2f} A at {m['pack_v']:.3f} V, "
+                  f"others {vmax:.3f} V) - discharge switch off?", "!")
+    for mid in previous - current:
+        log_event(f"{g.get('name') or 'group'}: {names.get(mid, mid)} takes load again")
+    if current:
+        GROUP_IDLE_ACTIVE[key] = current
+    else:
+        GROUP_IDLE_ACTIVE.pop(key, None)
+    return alerts
+
+
 def aggregate(g: dict, lookup=None) -> dict:
     """Aggregate a group's members. Call with LOCK held.
 
@@ -1864,6 +1971,8 @@ def aggregate(g: dict, lookup=None) -> dict:
                 delta_mv=d.get("delta_mv"),
                 cell_temp_c=d.get("cell_temp_c"),
                 remaining_ah=round(d.get("remaining_ah") or 0, 2),
+                bms_state=d.get("bms_state"),
+                full_charge=d.get("full_charge"),
                 updated=e.get("updated"),
                 stale=not m["connected"],
             )
@@ -1891,7 +2000,8 @@ def aggregate(g: dict, lookup=None) -> dict:
             "stale": stale, "updated": max(times) if times else None,
             "partial": len(live) != len(g["members"]),
             "cap_online_ah": 0.0, "cap_total_ah": round(cap_total, 2),
-            "cap_known": len(known_fcc)}
+            "cap_known": len(known_fcc),
+            "alerts": _member_alerts(g, members, time.time())}
     if not use:
         return base
 
@@ -2378,6 +2488,8 @@ def public_devices(visibility=None, include_hidden=False) -> list:
             "error_detail": e.get("error_detail"),
             "updated": e.get("updated"),
             "polls": e.get("polls", 0),
+            "misses": e.get("misses", 0),
+            "rtt_ms": e.get("rtt_ms"),
             "attempts": e.get("attempts", 0),
             "last_attempt": e.get("last_attempt"),
             "connected_since": e.get("connected_since"),
@@ -3022,6 +3134,11 @@ async def worker(addr: str, name: str):
                 log_event(f"{label}: connected via {via} ({addr}, {protocol.label})")
                 fails = 0
                 while client.is_connected:
+                    with LOCK:
+                        paused = bool((DEVICES.get(addr) or {}).get("paused"))
+                    if paused:
+                        log_event(f"{label}: monitoring stopped, releasing Bluetooth")
+                        break
                     data = await reader.read_data(client)
                     if data:
                         ts = time.time()
@@ -3031,7 +3148,8 @@ async def worker(addr: str, name: str):
                             e.update(connected=True, error=None, data=data, updated=ts,
                                      protocol_ok=True, protocol=protocol.id,
                                      protocol_label=protocol.label,
-                                     polls=e.get("polls", 0) + 1)
+                                     polls=e.get("polls", 0) + 1,
+                                     misses=0, rtt_ms=reader.last_rtt_ms)
                             first_frame = e.get("polls") == 1
                             remember_last(addr, label, data, ts, protocol.id)
                             e["history"].append(
@@ -3069,13 +3187,19 @@ async def worker(addr: str, name: str):
                               f"cells {','.join(f'{c/1000:.3f}' for c in data['cells_mv'])} "
                               f"d={data['delta_mv']}mV")
                         fails = 0
+                        await asyncio.sleep(POLL_INTERVAL * random.uniform(0.9, 1.1))
                     else:
                         fails += 1
-                        set_entry(addr, error="no/short response from BMS")
+                        set_entry(addr, error="no/short response from BMS",
+                                  misses=fails)
                         if fails >= 3:
                             break
-                    await asyncio.sleep(POLL_INTERVAL)
+                        await asyncio.sleep(min(8.0, 1.0 * (2 ** (fails - 1))))
                 log_event(f"{label}: link closed")
+            with LOCK:
+                paused = bool((DEVICES.get(addr) or {}).get("paused"))
+            if paused:
+                return
         except Exception as exc:
             detail = bms_ble.describe_error(exc)
             not_found = dev is None and bms_ble.looks_not_found(exc)
@@ -3089,7 +3213,7 @@ async def worker(addr: str, name: str):
             if dev is None and via != "direct":
                 retries += 1
         wait = 4 if dev is not None else min(30, 4 * max(1, retries))
-        await asyncio.sleep(wait)
+        await asyncio.sleep(wait * random.uniform(0.9, 1.1))
 
 
 def set_entry(addr, **kw):
@@ -3324,7 +3448,8 @@ class Handler(BaseHTTPRequestHandler):
                                 member_ids.append(m)
                             elif m in by_name:
                                 member_ids.append(by_name[m].get("id"))
-                        data = aggregate({"members": member_ids, "mode": g["mode"]},
+                        data = aggregate({"id": g["id"], "name": g["name"],
+                                          "members": member_ids, "mode": g["mode"]},
                                          (by_id, by_name))
                         grps.append({
                             "id": g["id"], "kind": "group", "name": g["name"],

@@ -210,6 +210,12 @@ html[data-theme=light] .badge.ok{background:#e3f7ec;color:#0f7a48}
 html[data-theme=light] .badge.warn{background:#fdf0dc;color:#9a6108}
 html[data-theme=light] .badge.bad{background:#fde7e7;color:#b02a2a}
 html[data-theme=light] .badge.grp{background:#efe9ff;color:#6b4fd0}
+.alertbar{margin-top:12px;border:1px solid #ef5b5b66;background:#ef5b5b1a;border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.4}
+.alertbar[hidden]{display:none}
+.alertrow{display:flex;gap:8px;align-items:flex-start}
+.alertrow + .alertrow{margin-top:8px}
+.alerticon{color:var(--red);line-height:1.2}
+html[data-theme=light] .alertbar{border-color:#d9a0a0;background:#fdecec}
 .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px}
 .chart-hint{position:absolute;left:0;right:0;bottom:4px;text-align:center;font-size:10px;
 color:var(--txt);opacity:.75;pointer-events:none;z-index:2;line-height:1.3}

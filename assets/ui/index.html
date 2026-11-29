@@ -142,6 +142,7 @@
   <div class="card"><div class="k" data-i18n="discharged" data-i18n-title="dischargedTip" title="Накопичувальний лічильник BMS: скільки Ah батарея віддала за весь час роботи">Віддано всього</div><div class="v"><span id="dah">--</span><small>Ah</small></div></div>
   <div class="card"><div class="k" data-i18n="protectFault">Захист / несправність</div><div class="v" style="font-size:17px" id="flags">--</div></div>
 </div>
+<div class="alertbar" id="groupalert" hidden></div>
   </div>
 </section>
 
@@ -817,6 +818,8 @@ function archiveText(x, err){
 function deviceMeta(x){
   if(!x) return '';
   return [x.paused ? t('monitorPaused') : '', x.error_detail,
+          (x.rtt_ms !== null && x.rtt_ms !== undefined)
+            ? t('bleRtt', {rtt: fmt(x.rtt_ms, 0), n: x.misses || 0}) : '',
           x.protocol_label ? `BMS ${x.protocol_label}` : '',
           x.bms_version ? `version ${x.bms_version}` : '',
           x.bms_hardware || ''].filter(Boolean).join('\n');
@@ -2208,6 +2211,35 @@ function cellRow(i, mv, min, max, balancing){
   </div>`;
 }
 
+const BMS_STATE_LABELS = {idle:'bmsIdle', charging:'bmsCharging',
+                          discharging:'bmsDischarging', full:'bmsFull'};
+
+function bmsStateBadge(d){
+  if(!d) return '';
+  const st = d.full_charge ? 'full' : d.bms_state;
+  if(!st) return '';
+  const label = BMS_STATE_LABELS[st] ? t(BMS_STATE_LABELS[st]) : String(st);
+  const tip = t('bmsStateTip', {state: label, raw: d.status_raw || '--'});
+  const cls = st === 'full' ? 'warn' : 'grp';
+  return ` <span class="badge ${cls}" title="${esc(tip)}">${esc(label)}</span>`;
+}
+
+function renderGroupAlerts(d){
+  const box = $('groupalert');
+  if(!box) return;
+  const list = Array.isArray(d && d.alerts) ? d.alerts : [];
+  const html = list
+    .filter(a => a && a.code === 'member_not_discharging')
+    .map(a => {
+      const text = t('groupNotDischarging', {
+        name: a.name || a.member, cur: fmt(a.current_a, 2),
+        pack: fmt(a.pack_v, 3), other: fmt(a.other_v, 3)});
+      return `<div class="alertrow"><span class="alerticon">⚠</span><span>${esc(text)}</span></div>`;
+    }).join('');
+  box.innerHTML = html;
+  box.hidden = !html;
+}
+
 function memberRow(m){
   const on = m.connected && m.pack_v !== undefined;
   const has = m.pack_v !== undefined;
@@ -2307,11 +2339,13 @@ function render(){
   $('soh').textContent = avail && d.soh !== null && d.soh !== undefined ? d.soh : '--';
   $('cyc').textContent = avail ? d.cycles : '--';
   $('dah').textContent = avail ? d.discharged_ah : '--';
-  $('flags').innerHTML = !avail ? '--' : ((d.protect===undefined || d.failure===undefined)
+  $('flags').innerHTML = (!avail ? '--' : ((d.protect===undefined || d.failure===undefined)
     ? '<span class="mut">--</span>'
     : ((d.protect==='00000000' && d.failure==='000000')
       ? `<span class="badge ok">${t('none')}</span>`
-      : `<span class="badge bad">P:${d.protect} F:${d.failure}</span>`));
+      : `<span class="badge bad">P:${d.protect} F:${d.failure}</span>`)))
+    + (avail ? bmsStateBadge(d) : '');
+  renderGroupAlerts(avail && g ? d : null);
   document.querySelectorAll('.grid').forEach(el => el.classList.toggle('stale', avail && !on));
 
   $('cells').classList.toggle('stale', avail && !on);

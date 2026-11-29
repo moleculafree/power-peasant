@@ -79,6 +79,13 @@
   "cycles": "Zyklen",
   "discharged": "Gesamt entladen",
   "protectFault": "Schutz / Fehler",
+  "bmsIdle": "Leerlauf",
+  "bmsCharging": "Laden",
+  "bmsDischarging": "Entladen",
+  "bmsFull": "voll geladen",
+  "bleRtt": "BLE {rtt} ms · Fehlversuche {n}",
+  "bmsStateTip": "Vom BMS gemeldeter Zustand: {state}. Rohe Status-Bytes: {raw}. Nach voller Ladung kann dieses BMS den Entladepfad selbst abschalten — prüfen Sie den Entladeschalter in der Marken-App.",
+  "groupNotDischarging": "{name} liefert keinen Strom: {cur} A bei {pack} V, während die anderen bei {other} V liegen. Wahrscheinlich ist der Entladeschalter in diesem BMS aus (in der Marken-App prüfen).",
   "dischargedTip": "Lebensdauer-Zähler des BMS: abgegebene Ah seit der Herstellung. Ändert sich beim Laden nicht.",
   "cells": "Zellen",
   "members": "Mitglieder",
@@ -319,7 +326,7 @@
   "protocol": "Protokoll",
   "lastUpdate": "Letzte Aktualisierung",
   "monitorBattery": "Batterie abfragen",
-  "monitorBatteryHint": "Ausschalten, um BLE-Abfrage und Verlaufsprotokollierung für diese Batterie zu stoppen. Letzte Daten und Verlauf bleiben erhalten.",
+  "monitorBatteryHint": "Ausschalten, um BLE-Abfrage und Verlaufsprotokollierung für diese Batterie zu stoppen. Letzte Daten und Verlauf bleiben erhalten. Während der Abfrage hält der Monitor die einzige Bluetooth-Verbindung, daher kann die Marken-App nicht gleichzeitig verbinden.",
   "monitorPaused": "Überwachung gestoppt",
   "alsoStopMonitoring": "Abfrage ebenfalls stoppen"
 }

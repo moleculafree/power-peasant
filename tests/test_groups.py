@@ -110,6 +110,59 @@ class AggregateTest(unittest.TestCase):
         self.assertNotIn("pack_mv", agg)
 
 
+class MemberAlertTest(unittest.TestCase):
+    """A parallel member that stops taking load while its voltage stays high."""
+
+    def setUp(self):
+        pq.GROUP_IDLE_STATE.clear()
+        pq.GROUP_IDLE_ACTIVE.clear()
+
+    def _devices(self, idle_mv, load_mv, idle_a=0.0, load_a=-20.0):
+        return {
+            "a": device("A", pack_mv=idle_mv, current_a=idle_a),
+            "b": device("B", pack_mv=load_mv, current_a=load_a),
+        }
+
+    def _aggregate(self, devices, now, mode="parallel"):
+        g = {"id": f"g-{mode}", "name": "Bank",
+             "members": ["A", "B"], "mode": mode}
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq.time, "time", return_value=now):
+            return pq.aggregate(g)
+
+    def test_alert_appears_after_hysteresis(self):
+        devices = self._devices(13585, 13040)
+        self.assertEqual(self._aggregate(devices, 1000.0)["alerts"], [])
+        alerts = self._aggregate(devices, 1007.0)["alerts"]
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["code"], "member_not_discharging")
+        self.assertEqual(alerts[0]["name"], "A")
+        self.assertEqual(alerts[0]["pack_v"], 13.585)
+        self.assertEqual(alerts[0]["other_v"], 13.04)
+
+    def test_no_alert_when_voltages_match(self):
+        devices = self._devices(13040, 13040)
+        self._aggregate(devices, 1000.0)
+        self.assertEqual(self._aggregate(devices, 1010.0)["alerts"], [])
+
+    def test_no_alert_for_series_group(self):
+        devices = self._devices(13585, 13040)
+        self._aggregate(devices, 1000.0, mode="series")
+        self.assertEqual(self._aggregate(devices, 1010.0, mode="series")["alerts"], [])
+
+    def test_no_alert_without_load(self):
+        devices = self._devices(13585, 13040, idle_a=0.0, load_a=-0.2)
+        self._aggregate(devices, 1000.0)
+        self.assertEqual(self._aggregate(devices, 1010.0)["alerts"], [])
+
+    def test_alert_clears_when_member_resumes(self):
+        devices = self._devices(13585, 13040)
+        self._aggregate(devices, 1000.0)
+        self.assertEqual(len(self._aggregate(devices, 1007.0)["alerts"]), 1)
+        resumed = self._devices(13200, 13040, idle_a=-15.0, load_a=-5.0)
+        self.assertEqual(self._aggregate(resumed, 1010.0)["alerts"], [])
+
+
 class GroupTimeTest(unittest.TestCase):
     def test_parallel_discharge_uses_total_capacity_and_current(self):
         devices = {

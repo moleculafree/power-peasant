@@ -12,7 +12,8 @@ from protocols.pq import PqProtocol
 def make_frame(cells=(3300, 3301, 3299, 3302), pack_mv=13200, current_ma=1500,
                soc=87, soh=99, remaining_ah=15.0, fcc_ah=20.0,
                cell_temp_c=25, mos_temp_c=30, cycles=12, discharged_ah=345,
-               balance_mask=0b101):
+               balance_mask=0b101, bms_state=0, full_charge=0,
+               status_raw=b"\x00\x00\x00\x00"):
     """Build a valid 105-byte BLE frame with the given field values."""
     fr = bytearray(pqp.FRAME_LEN)
     fr[4], fr[5], fr[6] = 0x93, 0x55, 0xAA
@@ -24,9 +25,12 @@ def make_frame(cells=(3300, 3301, 3299, 3302), pack_mv=13200, current_ma=1500,
     fr[54:56] = int(mos_temp_c).to_bytes(2, "little", signed=True)
     fr[62:64] = int(round(remaining_ah * 100)).to_bytes(2, "little")
     fr[64:66] = int(round(fcc_ah * 100)).to_bytes(2, "little")
+    fr[68:72] = status_raw
+    fr[72:74] = int(full_charge).to_bytes(2, "little")
     fr[76:80] = bytes.fromhex("00000000")
     fr[80:83] = bytes.fromhex("000000")
     fr[84:88] = int(balance_mask).to_bytes(4, "little")
+    fr[88:90] = int(bms_state).to_bytes(2, "little")
     fr[90] = soc
     fr[92] = soh
     fr[96:100] = int(cycles).to_bytes(4, "little")
@@ -81,6 +85,26 @@ class ValidFrameTest(unittest.TestCase):
         self.assertFalse(pqp.valid(bytes(fr)))
 
 
+class ExtractFrameTest(unittest.TestCase):
+    def test_finds_frame_after_garbage(self):
+        frame = make_frame()
+        self.assertEqual(pqp.extract_frame(b"\x01\x02\x03" + frame),
+                         (3, pqp.FRAME_LEN))
+
+    def test_waits_for_incomplete_frame(self):
+        self.assertIsNone(pqp.extract_frame(make_frame()[:60]))
+
+    def test_skips_candidate_with_bad_checksum(self):
+        bad = bytearray(make_frame())
+        bad[104] ^= 0xFF
+        good = make_frame()
+        self.assertEqual(pqp.extract_frame(bytes(bad) + good),
+                         (pqp.FRAME_LEN, pqp.FRAME_LEN))
+
+    def test_returns_none_for_pure_garbage(self):
+        self.assertIsNone(pqp.extract_frame(b"\x93\x55" * 10))
+
+
 class BatteryNameTest(unittest.TestCase):
     def test_known_brand_prefixes(self):
         for name in ("P-12100BNNA70-B00143", "R-12280BNN200-B00143",
@@ -123,6 +147,12 @@ class PqDriverTest(unittest.TestCase):
         self.assertEqual(self.driver.frame_size(make_frame(), RequestKind.DATA),
                          pqp.FRAME_LEN)
         self.assertIsNone(self.driver.frame_size(b"\x00" * 10, RequestKind.DATA))
+
+    def test_extract_resynchronises_data_frames(self):
+        frame = make_frame()
+        self.assertEqual(self.driver.extract(b"\x00" * 5 + frame, RequestKind.DATA),
+                         (5, pqp.FRAME_LEN))
+        self.assertIsNone(self.driver.extract(frame[:50], RequestKind.DATA))
 
     def test_parses_data_and_name(self):
         self.assertEqual(self.driver.parse_data(make_frame())["soc"], 87)
@@ -168,6 +198,26 @@ class DecodeTest(unittest.TestCase):
         d = pqp.decode(make_frame(cells=()))
         self.assertEqual(d["cells_mv"], [])
         self.assertIsNone(d["delta_mv"])
+
+    def test_bms_state_and_status_block(self):
+        d = pqp.decode(make_frame(bms_state=2))
+        self.assertEqual(d["bms_state"], "discharging")
+        self.assertEqual(d["bms_state_code"], 2)
+        self.assertFalse(d["full_charge"])
+        self.assertEqual(d["status_raw"], "00000000")
+
+    def test_full_charge_flag_and_raw_status(self):
+        # real frame from a P-12100BNNA70 that stopped discharging after a full
+        # charge: state stays idle, [72] = 4 and the status block reads 0x48
+        d = pqp.decode(make_frame(bms_state=0, full_charge=4,
+                                  status_raw=b"\x48\x00\x00\x00"))
+        self.assertEqual(d["bms_state"], "idle")
+        self.assertTrue(d["full_charge"])
+        self.assertEqual(d["status_raw"], "48000000")
+
+    def test_unknown_state_code(self):
+        d = pqp.decode(make_frame(bms_state=9))
+        self.assertEqual(d["bms_state"], "unknown")
 
 
 if __name__ == "__main__":

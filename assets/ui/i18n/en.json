@@ -79,6 +79,13 @@
   "cycles": "Cycles",
   "discharged": "Total discharged",
   "protectFault": "Protection / fault",
+  "bmsIdle": "idle",
+  "bmsCharging": "charging",
+  "bmsDischarging": "discharging",
+  "bmsFull": "full charge",
+  "bleRtt": "BLE {rtt} ms · misses {n}",
+  "bmsStateTip": "State reported by the BMS: {state}. Raw status bytes: {raw}. After a full charge this BMS can switch the discharge path off on its own — check the discharge switch in the brand app.",
+  "groupNotDischarging": "{name} is not taking load: {cur} A at {pack} V while the others are at {other} V. The discharge switch inside that BMS is probably off (check it in the brand app).",
   "dischargedTip": "Lifetime counter from the BMS: Ah delivered since the battery was made. It does not change while charging.",
   "cells": "Cells",
   "members": "Members",
@@ -319,7 +326,7 @@
   "protocol": "Protocol",
   "lastUpdate": "Last update",
   "monitorBattery": "Poll battery",
-  "monitorBatteryHint": "Turn off to stop BLE polling and history logging for this battery. Last data and history are kept.",
+  "monitorBatteryHint": "Turn off to stop BLE polling and history logging for this battery. Last data and history are kept. While polling, the monitor holds the only Bluetooth link, so the brand app cannot connect at the same time.",
   "monitorPaused": "monitoring stopped",
   "alsoStopMonitoring": "Also stop polling"
 }

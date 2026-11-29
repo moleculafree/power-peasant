@@ -134,6 +134,16 @@ class TranslationsTest(unittest.TestCase):
         self.assertIn("const LANG_CODES = ['uk', 'en', 'de'];", HTML)
         self.assertIn("load('i18n/' + code + '.json')", HTML)
 
+    def test_group_alert_and_bms_state_markup(self):
+        self.assertIn('id="groupalert"', HTML)
+        self.assertIn("member_not_discharging", HTML)
+        self.assertIn("bmsStateBadge", HTML)
+        for code, table in I18N.items():
+            self.assertIn("groupNotDischarging", table, code)
+            self.assertIn("bmsStateTip", table, code)
+            self.assertIn("bmsFull", table, code)
+            self.assertIn("bleRtt", table, code)
+
 
 if __name__ == "__main__":
     unittest.main()

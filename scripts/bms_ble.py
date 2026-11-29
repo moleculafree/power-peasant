@@ -7,10 +7,16 @@ response is cut out of the notification stream.
 from __future__ import annotations
 
 import asyncio
+import time
 
 from bleak import BleakClient
 
 from protocols.base import BmsProtocol, ProbeResult, RequestKind
+
+# A notification stream should never grow past a few frames; anything bigger is
+# either garbage or a protocol that does not answer our request.
+MAX_BUFFER = 4096
+RETRY_PAUSE = 0.25
 
 
 def describe_error(exc: BaseException) -> str:
@@ -47,35 +53,56 @@ class BleReader:
         self.buf = bytearray()
         self.event = asyncio.Event()
         self.kind: RequestKind | None = None
+        self._lock = asyncio.Lock()   # one request in flight, never a queue
+        self.write_mode: str | None = None   # learned: "with" / "without" response
+        self.last_rtt_ms: float | None = None
 
     def on_notify(self, _char, data: bytearray):
-        self.buf.extend(data)
-        if self.kind is not None and self.protocol.frame_size(self.buf, self.kind) is not None:
+        if len(self.buf) < MAX_BUFFER:
+            self.buf.extend(data)
+        if self.kind is not None and self.protocol.extract(self.buf, self.kind) is not None:
             self.event.set()
+
+    async def _write(self, client: BleakClient, payload: bytes):
+        """Write with response when the BMS supports it (no controller queue)."""
+        if self.write_mode != "without":
+            try:
+                await client.write_gatt_char(self.protocol.write_uuid, payload,
+                                             response=True)
+                self.write_mode = "with"
+                return
+            except Exception:
+                self.write_mode = "without"
+        await client.write_gatt_char(self.protocol.write_uuid, payload,
+                                     response=False)
 
     async def request(self, client: BleakClient, kind: RequestKind,
                       timeout: float) -> bytes:
-        self.buf.clear()
-        self.event.clear()
-        self.kind = kind
-        payload = self.protocol.request(kind)
-        try:
+        async with self._lock:
+            self.buf.clear()
+            self.event.clear()
+            self.kind = kind
+            payload = self.protocol.request(kind)
+            started = time.monotonic()
             try:
-                await client.write_gatt_char(self.protocol.write_uuid, payload,
-                                             response=False)
-            except Exception:
-                await client.write_gatt_char(self.protocol.write_uuid, payload,
-                                             response=True)
-            try:
-                await asyncio.wait_for(self.event.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
-                return b""
-            return bytes(self.buf)
-        finally:
-            self.kind = None
+                await self._write(client, payload)
+                try:
+                    await asyncio.wait_for(self.event.wait(), timeout=timeout)
+                except asyncio.TimeoutError:
+                    return b""
+                found = self.protocol.extract(self.buf, kind)
+                if found is None:
+                    return b""
+                offset, size = found
+                frame = bytes(self.buf[offset:offset + size])
+                del self.buf[:offset + size]
+                self.last_rtt_ms = round((time.monotonic() - started) * 1000.0, 1)
+                return frame
+            finally:
+                self.kind = None
 
-    async def read_data(self, client: BleakClient, timeout: float = 4.0) -> dict | None:
-        for _attempt in range(2):
+    async def read_data(self, client: BleakClient, timeout: float = 2.5) -> dict | None:
+        for attempt in range(2):
             frame = await self.request(client, RequestKind.DATA, timeout)
             data = self.protocol.parse_data(frame) if frame else None
             if data is not None:
@@ -85,6 +112,8 @@ class BleReader:
                     except Exception as exc:   # diagnostics must never break polling
                         print(f"[-] raw frame hook: {exc}")
                 return data
+            if attempt == 0:
+                await asyncio.sleep(RETRY_PAUSE)
         return None
 
     async def read_version(self, client: BleakClient, timeout: float = 2.0) -> dict:
