@@ -706,6 +706,30 @@ class MergeSameDeviceTest(unittest.TestCase):
         self.assertEqual(agg["cap_total_ah"], 100.0)
         self.assertEqual(agg["current_a"], 1.0)
 
+    def test_group_member_uses_merged_lookup_sources(self):
+        entry = {
+            "id": "aa", "name": "A", "server": "local", "connected": True,
+            "updated": 2.0,
+            "data": {"pack_mv": 13200, "current_a": 1.0, "soc": 80,
+                     "fcc_ah": 100.0, "remaining_ah": 50.0},
+            "merged": True,
+            "sources": [
+                {"id": "aa", "server": "local", "server_name": "Local",
+                 "name": "A", "original_name": "A", "connected": True,
+                 "updated": 2.0, "shared": False},
+                {"id": "pi/aa", "server": "pi", "server_name": "Pi",
+                 "name": "Remote", "original_name": "A", "connected": True,
+                 "updated": 2.0, "shared": True},
+            ],
+        }
+        agg = pq.aggregate({"members": ["aa"], "mode": "parallel"},
+                           ({"aa": entry}, {}))
+        member = agg["members"][0]
+        self.assertTrue(member["merged"])
+        self.assertEqual([s["server_name"] for s in member["sources"]],
+                         ["Local", "Pi"])
+        self.assertEqual(agg["members_total"], 1)
+
     def test_merged_device_history_reads_both_sources(self):
         local, remote = self._pair()
         local_payload = {"points": [[10, 1]], "from": 10, "to": 10,
