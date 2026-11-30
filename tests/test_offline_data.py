@@ -217,10 +217,37 @@ class RestoredRecordsTest(unittest.TestCase):
         pq.IGNORED.add("P-12345")
         self.assertEqual(pq.restored_records(), {})
 
+    def test_saved_device_keeps_original_name_and_log(self):
+        pq.SAVED_DEVICES["AA:BB"] = {
+            "name": "My bank", "original_name": "R-12280BNN200-B00143",
+            "log_name": "R-12280BNN200-B00143", "manual": True}
+        records = pq.restored_records()
+        self.assertEqual(records["AA:BB"]["name"], "My bank")
+        self.assertEqual(records["AA:BB"]["original_name"], "R-12280BNN200-B00143")
+        self.assertEqual(records["AA:BB"]["log_name"], "R-12280BNN200-B00143")
+
+    def test_saved_public_name_wins_over_last_values(self):
+        pq.SAVED_DEVICES["AA:BB"] = {"name": "My bank", "manual": True}
+        pq.LAST_VALUES["AA:BB"] = {"name": "Old name", "updated": 123.0,
+                                   "data": {"soc": 55}}
+        records = pq.restored_records()
+        self.assertEqual(records["AA:BB"]["name"], "My bank")
+        self.assertEqual(records["AA:BB"]["data"]["soc"], 55)
+
+    def test_restored_record_recovers_bms_name_from_seen(self):
+        pq.SAVED_DEVICES["AA:BB"] = {"name": "My bank", "manual": True}
+        pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12100BNNA70-B01607"}
+        records = pq.restored_records()
+        self.assertEqual(records["AA:BB"]["name"], "My bank")
+        self.assertEqual(records["AA:BB"]["original_name"], "12100BNNA70-B01607")
+
     def test_known_devices_round_trip(self):
         file = self.dir / "devices.json"
-        devices = {"AA:BB": {"name": "R-12280BNN200-B00143", "manual": True,
-                             "paused": True, "updated": None, "data": {}}}
+        devices = {"AA:BB": {"name": "My bank",
+                             "original_name": "R-12280BNN200-B00143",
+                             "log_name": "R-12280BNN200-B00143",
+                             "manual": True, "paused": True,
+                             "updated": None, "data": {}}}
         with mock.patch.object(pq, "DEVICES_FILE", file), \
                 mock.patch.object(pq, "DEVICES", devices):
             pq.save_known_devices(force=True)
@@ -228,7 +255,11 @@ class RestoredRecordsTest(unittest.TestCase):
             pq.load_known_devices()
         self.assertTrue(pq.SAVED_DEVICES["AA:BB"]["manual"])
         self.assertTrue(pq.SAVED_DEVICES["AA:BB"]["paused"])
-        self.assertEqual(pq.SAVED_DEVICES["AA:BB"]["name"], "R-12280BNN200-B00143")
+        self.assertEqual(pq.SAVED_DEVICES["AA:BB"]["name"], "My bank")
+        self.assertEqual(pq.SAVED_DEVICES["AA:BB"]["original_name"],
+                         "R-12280BNN200-B00143")
+        self.assertEqual(pq.SAVED_DEVICES["AA:BB"]["log_name"],
+                         "R-12280BNN200-B00143")
 
     def test_utf8_bom_is_accepted(self):
         import json
@@ -248,6 +279,68 @@ class RestoredRecordsTest(unittest.TestCase):
             pq.LAST_VALUES.clear()
             pq.load_last_values()
         self.assertEqual(pq.LAST_VALUES["AA:BB"]["data"]["soc"], 55)
+
+
+class RegisterDeviceNamesTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self._data_dir = pq.DATA_DIR
+        self._devices = pq.DEVICES
+        self._saved = pq.SAVED_DEVICES
+        self._seen = pq.SEEN
+        self._ignored = pq.IGNORED
+        pq.DATA_DIR = self.dir
+        pq.DEVICES = {}
+        pq.SAVED_DEVICES = {}
+        pq.SEEN = {}
+        pq.IGNORED = set()
+
+    def tearDown(self):
+        pq.DATA_DIR = self._data_dir
+        pq.DEVICES = self._devices
+        pq.SAVED_DEVICES = self._saved
+        pq.SEEN = self._seen
+        pq.IGNORED = self._ignored
+        self.tmp.cleanup()
+
+    async def _register(self, name, last=None):
+        with mock.patch.object(pq, "save_known_devices"), \
+                mock.patch.object(pq, "log_event"):
+            self.assertTrue(await pq.register_device("AA:BB", name, last=last,
+                                                     paused=True))
+        return pq.DEVICES["AA:BB"]
+
+    async def test_restored_public_name_keeps_bms_name_and_log(self):
+        entry = await self._register("My bank", last={
+            "name": "My bank", "original_name": "12100BNNA70-B01607",
+            "log_name": "12100BNNA70-B01607", "data": {}, "updated": None})
+        self.assertEqual(entry["name"], "My bank")
+        self.assertEqual(entry["original_name"], "12100BNNA70-B01607")
+        self.assertEqual(entry["log_name"], "12100BNNA70-B01607")
+        self.assertEqual(entry["logger"].base, "12100BNNA70-B01607")
+
+    async def test_old_record_recovers_bms_name_from_scan_history(self):
+        pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12100BNNA70-B01607"}
+        entry = await self._register("My bank", last={
+            "name": "My bank", "data": {}, "updated": None})
+        self.assertEqual(entry["name"], "My bank")
+        self.assertEqual(entry["original_name"], "12100BNNA70-B01607")
+        self.assertEqual(entry["log_name"], "12100BNNA70-B01607")
+
+    async def test_old_record_prefers_the_newest_csv_series(self):
+        pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12100BNNA70-B01607"}
+        (self.dir / "My_bank-2026-11.csv").write_text("", encoding="utf-8")
+        entry = await self._register("My bank", last={
+            "name": "My bank", "data": {}, "updated": None})
+        self.assertEqual(entry["original_name"], "12100BNNA70-B01607")
+        self.assertEqual(entry["log_name"], "My_bank")
+
+    async def test_new_device_uses_bms_name_for_both(self):
+        entry = await self._register("P-12100BNNA70-B01607")
+        self.assertEqual(entry["name"], "12100BNNA70-B01607")
+        self.assertEqual(entry["original_name"], "12100BNNA70-B01607")
+        self.assertEqual(entry["log_name"], "12100BNNA70-B01607")
 
 
 if __name__ == "__main__":

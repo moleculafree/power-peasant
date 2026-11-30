@@ -194,8 +194,10 @@ range. If the local machine has no Bluetooth adapter, the **Servers** dialog ope
 instead, with a hint to add a remote server. Name fragments on the command line
 (`python scripts/pq_monitor.py B02556`) still add the matching batteries explicitly.
 
-Known batteries can be edited with **✎ Edit** in the header: name and **Shared access**
-are saved in one dialog that also shows the MAC, status and server. **Delete** in the
+Known batteries can be edited with **✎ Edit** in the header: the public name and
+**Shared access** are saved in one dialog. **Battery details** shows the original BMS name
+(read-only), the MAC, status and server. Renaming the public name does not change the
+CSV/history files: they keep the original name. **Delete** in the
 same dialog hides the battery from the main page only - monitoring, group
 membership, CSV data and history are not changed. If the battery is shared, the
 confirmation can also revoke shared access; otherwise sharing stays on and other hubs
@@ -230,6 +232,26 @@ another port).
 - open **Servers → Show** for a remote server to choose which of the already shared
   batteries and groups are visible on this hub. The choice is stored per hub; hidden
   devices are not shown as chips or in charts, but they still count in their groups.
+
+### One battery seen from several servers
+
+If the same BMS is visible locally and through a remote server, enable **☰ → Settings →
+Device data → Merge the same battery seen on several servers**. The data layer resolves
+both ids to one canonical BLE address:
+
+- live/static values come from the local source while it is fresh; a remote source is the
+  fallback;
+- charts are merged on read (local first, remote fills gaps); per-source CSV files are
+  never rewritten;
+- groups always count the address once; the option controls merged live/chart data and
+  the ⧉ markers;
+- sharing stays per source: the merged stream is local to the hub and is not exported
+  through `scope=shared`; a remote history is read only from sources the owner shares,
+  otherwise the chart is partial;
+- merged chips and the device dialog show a **⧉** marker and the source list. Group
+  history remains the hub's own group log; sharing a group shares that aggregate, not the
+  per-source histories. Group rows written before the option was enabled are not
+  rewritten.
   Groups and batteries are selected independently: a group can be shown while its
   member batteries are hidden;
 - **Delete** on a remote battery or group only hides it on this hub - the remote
@@ -277,7 +299,10 @@ never changes a remote server's configuration: remove/edit actions are local onl
   a battery disappears (`100 / 201 Ah`);
 - parallel: voltage is averaged, current and capacity are summed;
 - series: voltage is summed, current/capacity follow the weakest battery;
-- group SOC is capacity-weighted: `Σ remaining / Σ FCC`.
+- group SOC is capacity-weighted: `Σ remaining / Σ FCC`; a member that reports more
+  remaining Ah than its FCC (a known coulomb-counter overshoot after charging) falls back
+  to the reported SOC × FCC, exactly like the battery page, so it cannot inflate the group
+  SOC.
 
 ### One member shows 0 A while the others work
 
@@ -320,6 +345,7 @@ on first start and is not part of the template.
 | `servers.items` | server registry: `{id,name,url,enabled,token}`; `local` is always first |
 | `servers.items[].visibleDevices` / `visibleGroups` | remote items shown on this hub; `null`/missing = all, a new server starts with `[]` |
 | `servers.items[].hiddenDevices` / `hiddenGroups` | remote items removed locally on this hub; reversible via **Show** |
+| `data.mergeSameDevice` | merge local and remote sources of the same BLE address into one data stream (local first, full merge-on-read history; groups count aliases once) |
 | `server.allowRemoteScan` | let other hosts trigger a radio scan on this server (default `false`; local scanning is always allowed) |
 | `ui.about.repo` | GitHub link in the About dialog |
 | `ui.about.donate` | extra donation link (FUNDING.yml links are shown anyway) |
@@ -392,7 +418,8 @@ permission does it fall back to `%LOCALAPPDATA%\PowerPeasant`.
   radio scan; a page reload always shows the dashboard at once, and a "No connection"
   dialog appears if the server stops answering for 10 s;
 - history lives in monthly `data/<name>-YYYY-MM.csv` files (new month = new file);
-  older single-file `data/<name>.csv` logs are imported once on first start and
+  the file prefix is the original BMS name, so renaming the public name does not split
+  history; older single-file `data/<name>.csv` logs are imported once on first start and
   renamed to `*.csv.imported`; the last CSV column `balance` lists balancing cells
   (e.g. `1 3`);
 - remote hubs request `/api/data?scope=shared` with the access token; the owner only

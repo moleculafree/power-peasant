@@ -1,0 +1,149 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from device_merge import DeviceMergeService, DeviceSource, LogicalDevice, MergePolicy
+
+
+def source(kind="local", sid="aa", name="A", data=None, updated=1.0,
+           connected=True, paused=False, shared=False):
+    return DeviceSource(kind=kind,
+                        server="local" if kind == "local" else "pi",
+                        server_name="Local" if kind == "local" else "Pi",
+                        source_id=sid, name=name, original_name=name,
+                        data=data if data is not None else {"soc": 80},
+                        updated=updated, connected=connected,
+                        paused=paused, shared=shared)
+
+
+class DeviceSourceTest(unittest.TestCase):
+    def test_from_entry_fills_defaults(self):
+        src = DeviceSource.from_entry(
+            {"id": "aa", "name": "Bank", "data": {"soc": 55}, "connected": True},
+            "local", "local", "Local", "aa")
+        self.assertEqual(src.source_id, "aa")
+        self.assertEqual(src.original_name, "Bank")
+        self.assertTrue(src.connected)
+        self.assertFalse(src.paused)
+
+    def test_meta_and_freshness(self):
+        src = source(updated=100.0)
+        self.assertTrue(src.is_fresh(105.0, 2.0))
+        self.assertFalse(src.is_fresh(200.0, 2.0))
+        self.assertEqual(src.meta()["id"], "aa")
+        self.assertEqual(src.meta()["server"], "local")
+
+
+class MergePolicyTest(unittest.TestCase):
+    def test_local_fresh_is_primary(self):
+        policy = MergePolicy(poll_interval=2.0)
+        local = source(updated=100.0)
+        remote = source("remote", "pi/aa", "Remote", updated=101.0)
+        self.assertIs(policy.primary([local, remote], now=105.0), local)
+
+    def test_remote_falls_back_when_local_is_stale(self):
+        policy = MergePolicy(poll_interval=2.0)
+        local = source(updated=100.0)
+        remote = source("remote", "pi/aa", "Remote", updated=120.0)
+        self.assertIs(policy.primary([local, remote], now=200.0), remote)
+
+    def test_newest_stale_source_is_used(self):
+        policy = MergePolicy(poll_interval=2.0)
+        older = source(updated=100.0, connected=False)
+        newer = source("remote", "pi/aa", "Remote", updated=120.0,
+                       connected=False)
+        self.assertIs(policy.primary([older, newer], now=300.0), newer)
+
+    def test_snapshot_is_one_stream(self):
+        policy = MergePolicy(poll_interval=2.0)
+        local = source(updated=100.0, data={"soc": 90})
+        remote = source("remote", "pi/aa", "Remote", updated=101.0,
+                        data={"soc": 40})
+        snap = policy.snapshot("AA", [local, remote], now=105.0)
+        self.assertEqual(snap["data"]["soc"], 90)
+        self.assertTrue(snap["merged"])
+        self.assertEqual([s["server_name"] for s in snap["sources"]],
+                         ["Local", "Pi"])
+
+    def test_history_merge_prefers_primary_and_fills_gaps(self):
+        local = {"points": [[10, 1], [20, 2]],
+                 "bounds": {"from": 10, "to": 20}}
+        remote = {"points": [[10.5, 9], [25, 3]],
+                  "bounds": {"from": 10.5, "to": 25}}
+        merged = MergePolicy().merge_history([
+            (source(), local),
+            (source("remote", "pi/aa"), remote)])
+
+        self.assertTrue(merged["merged"])
+        self.assertEqual([p[0] for p in merged["points"]], [10, 20, 25])
+        self.assertEqual(merged["points"][0][1], 1)
+        self.assertEqual(merged["points"][-1][1], 3)
+
+    def test_history_merge_marks_partial_sources(self):
+        local = {"points": [[10, 1]], "bounds": {"from": 10, "to": 10}}
+        remote = {"points": [], "bounds": None, "error": "server offline"}
+        merged = MergePolicy().merge_history([
+            (source(), local), (source("remote", "pi/aa"), remote)])
+        self.assertTrue(merged["partial"])
+        self.assertEqual(merged["missing_sources"], ["pi/aa"])
+
+
+class LogicalDeviceTest(unittest.TestCase):
+    def test_merged_property_and_metas(self):
+        policy = MergePolicy()
+        logical = LogicalDevice("AA", [source(), source("remote", "pi/aa")],
+                                policy)
+        self.assertTrue(logical.merged)
+        self.assertEqual(len(logical.metas()), 2)
+        self.assertEqual(logical.snapshot(now=2.0)["data"]["soc"], 80)
+
+    def test_single_source_is_not_marked_merged(self):
+        logical = LogicalDevice("AA", [source()], MergePolicy())
+        self.assertFalse(logical.merged)
+
+
+class DeviceMergeServiceTest(unittest.TestCase):
+    def _service(self):
+        return DeviceMergeService(
+            poll_interval=2.0,
+            label=lambda sid: "Local" if sid == "local" else "Pi")
+
+    def test_source_map_groups_local_and_remote_by_address(self):
+        devices = {"aa": {"id": "aa", "name": "Public", "connected": True,
+                          "updated": 100.0, "data": {"soc": 90}}}
+        remote = {"pi": {"status": "online", "name": "Pi", "data": {"devices": [
+            {"id": "aa", "name": "Remote", "connected": True,
+             "updated": 101.0, "data": {"soc": 40}}]}}}
+        sources = self._service().source_map(devices, remote)["AA"]
+        self.assertEqual(len(sources), 2)
+        self.assertEqual(sources[0].kind, "local")
+        self.assertTrue(sources[1].shared)
+
+    def test_apply_uses_one_snapshot_for_both_entries(self):
+        devices = {"aa": {"id": "aa", "name": "Public", "connected": True,
+                          "updated": 100.0, "data": {"soc": 90}}}
+        remote = {"pi": {"status": "online", "name": "Pi", "data": {"devices": [
+            {"id": "aa", "name": "Remote", "connected": True,
+             "updated": 101.0, "data": {"soc": 40}}]}}}
+        service = self._service()
+        logical = service.logical_devices(devices, remote)["AA"]
+        snapshots = {}
+        first = service.apply({"data": {"soc": 1}}, logical, snapshots, now=105.0)
+        second = service.apply({"data": {"soc": 1}}, logical, snapshots, now=105.0)
+        self.assertEqual(first["data"]["soc"], 90)
+        self.assertIs(first["data"], second["data"])
+        self.assertTrue(first["merged"])
+
+    def test_apply_marks_a_single_source_without_merging(self):
+        service = self._service()
+        logical = LogicalDevice("AA", [source()], service.policy)
+        entry = service.apply({"data": {"soc": 1}}, logical)
+        self.assertFalse(entry["merged"])
+        self.assertEqual(entry["primary"], "local")
+        self.assertEqual(entry["canonical_id"], "AA")
+
+
+if __name__ == "__main__":
+    unittest.main()

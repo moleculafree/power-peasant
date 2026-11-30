@@ -235,6 +235,17 @@ class DeviceLookupTest(unittest.TestCase):
         self.assertEqual(by_name["B"]["id"], "pi/bb")
         self.assertEqual(by_id["pi/bb"]["server"], "pi")
 
+    def test_original_name_is_an_alias(self):
+        local = device("Public", "aa")
+        local["original_name"] = "P-12345"
+        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
+                mock.patch.object(pq, "REMOTE", {}), \
+                mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
+            _, by_name = pq.device_lookup()
+
+        self.assertEqual(by_name["Public"]["id"], "aa")
+        self.assertEqual(by_name["P-12345"]["id"], "aa")
+
     def test_offline_server_marks_members_offline(self):
         remote_payload = {"devices": [device("B", "bb")]}
         with mock.patch.object(pq, "DEVICES", {}), \
@@ -481,6 +492,7 @@ class VisibilityTest(unittest.TestCase):
 
     def test_public_devices_report_effective_sharing(self):
         local = {"aa": device("A", "aa"), "bb": device("B", "bb")}
+        local["aa"]["original_name"] = "P-12345"
         groups = [{"id": "g1", "name": "Bank", "members": ["bb"], "shared": True}]
         with mock.patch.object(pq, "DEVICES", local), \
                 mock.patch.object(pq, "GROUPS", groups), \
@@ -494,6 +506,7 @@ class VisibilityTest(unittest.TestCase):
         self.assertEqual(by_id["bb"]["shared_via"], ["Bank"])
         self.assertFalse(by_id["aa"]["shared"])
         self.assertEqual(by_id["aa"]["shared_via"], [])
+        self.assertEqual(by_id["aa"]["original_name"], "P-12345")
 
     def test_group_keeps_shared_flag(self):
         group = pq.make_group({"id": "g", "name": "G", "members": [],
@@ -594,6 +607,128 @@ class MigrateGroupsTest(unittest.TestCase):
         self.assertTrue(changed)
         self.assertEqual(groups[0]["members"], ["aa", "pi/bb", "unknown"])
         save.assert_called_once()
+
+    def test_original_name_member_migrates_to_id(self):
+        groups = [{"id": "g", "name": "G", "mode": "parallel",
+                   "members": ["P-12345"]}]
+        dev = device("Public", "aa")
+        dev["original_name"] = "P-12345"
+        with mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "DEVICES", {"aa": dev}), \
+                mock.patch.object(pq, "save_groups_file") as save:
+            changed = pq.migrate_group_members()
+
+        self.assertTrue(changed)
+        self.assertEqual(groups[0]["members"], ["aa"])
+        save.assert_called_once()
+
+
+class MergeSameDeviceTest(unittest.TestCase):
+    def _pair(self, local_soc=90, remote_soc=40):
+        local = device("Public", "aa")
+        local["original_name"] = "BMS-A"
+        local["updated"] = 9_999_999_999
+        local["data"]["soc"] = local_soc
+        remote = device("Remote", "aa")
+        remote["server"] = "pi"
+        remote["data"]["soc"] = remote_soc
+        return local, remote
+
+    def _patched(self, local, remote, merge=True):
+        payload = {"devices": [remote]}
+        return mock.patch.object(pq, "DEVICES", {"aa": local}), \
+            mock.patch.object(pq, "REMOTE", {"pi": remote_server(payload)}), \
+            mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
+            mock.patch.object(pq, "merge_same_device", return_value=merge)
+
+    def test_device_lookup_uses_one_snapshot_for_both_aliases(self):
+        local, remote = self._pair()
+        p1, p2, p3, p4 = self._patched(local, remote)
+        with p1, p2, p3, p4:
+            by_id, _ = pq.device_lookup(merge=True)
+
+        self.assertTrue(by_id["aa"]["merged"])
+        self.assertTrue(by_id["pi/aa"]["merged"])
+        self.assertEqual(by_id["aa"]["data"]["soc"], 90)
+        self.assertEqual(by_id["pi/aa"]["data"]["soc"], 90)
+        self.assertEqual(len(by_id["aa"]["sources"]), 2)
+
+    def test_public_devices_marks_merged_entries(self):
+        local, remote = self._pair()
+        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
+                mock.patch.object(pq, "REMOTE", {
+                    "pi": remote_server({"devices": [remote]})}), \
+                mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
+                mock.patch.object(pq, "shared_access", return_value=(set(), set())), \
+                mock.patch.object(pq, "shared_via_groups", return_value={}), \
+                mock.patch.object(pq, "get_config", return_value={"ui": {}}), \
+                mock.patch.object(pq, "merge_same_device", return_value=True):
+            devices = pq.public_devices(merge=True)
+
+        self.assertEqual(len(devices), 2)
+        self.assertTrue(all(d["merged"] for d in devices))
+        self.assertEqual({d["data"]["soc"] for d in devices}, {90})
+
+    def test_public_devices_keeps_sources_separate_without_merge(self):
+        local, remote = self._pair()
+        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
+                mock.patch.object(pq, "REMOTE", {
+                    "pi": remote_server({"devices": [remote]})}), \
+                mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
+                mock.patch.object(pq, "shared_access", return_value=(set(), set())), \
+                mock.patch.object(pq, "shared_via_groups", return_value={}), \
+                mock.patch.object(pq, "get_config", return_value={"ui": {}}), \
+                mock.patch.object(pq, "merge_same_device", return_value=True):
+            devices = pq.public_devices(merge=False)
+
+        self.assertFalse(any(d.get("merged") for d in devices))
+        self.assertEqual({d["data"]["soc"] for d in devices}, {90, 40})
+
+    def test_group_counts_the_same_address_once(self):
+        local, remote = self._pair()
+        lookup = ({
+            "aa": {"id": "aa", "name": "Public", "server": "local",
+                   "connected": True, "updated": 2.0,
+                   "data": local["data"]},
+            "pi/aa": {"id": "pi/aa", "name": "Remote", "server": "pi",
+                      "connected": True, "updated": 2.0,
+                      "data": remote["data"]},
+        }, {})
+        with mock.patch.object(pq, "merge_same_device", return_value=True), \
+                mock.patch.object(pq, "server_by_id",
+                                  side_effect=lambda sid: {"id": "pi"}
+                                  if sid == "pi" else None):
+            agg = pq.aggregate({"members": ["aa", "pi/aa"], "mode": "parallel"}, lookup)
+
+        self.assertEqual(agg["members_total"], 1)
+        self.assertEqual(len(agg["members"]), 1)
+        self.assertEqual(len(agg["members"][0]["sources"]), 2)
+        self.assertEqual(agg["cap_total_ah"], 100.0)
+        self.assertEqual(agg["current_a"], 1.0)
+
+    def test_merged_device_history_reads_both_sources(self):
+        local, remote = self._pair()
+        local_payload = {"points": [[10, 1]], "from": 10, "to": 10,
+                         "step": 0, "bounds": {"from": 10, "to": 10}}
+        remote_payload = {"points": [[12, 2]], "from": 12, "to": 12,
+                          "step": 0, "bounds": {"from": 12, "to": 12}}
+        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
+                mock.patch.object(pq, "REMOTE", {
+                    "pi": remote_server({"devices": [remote]})}), \
+                mock.patch.object(pq, "GROUPS", []), \
+                mock.patch.object(pq, "server_by_id",
+                                  side_effect=lambda sid: {"id": "pi"}
+                                  if sid == "pi" else {"id": "local"}), \
+                mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
+                mock.patch.object(pq, "merge_same_device", return_value=True), \
+                mock.patch.object(pq, "get_history", return_value=local_payload), \
+                mock.patch.object(pq, "remote_history_payload",
+                                  return_value=remote_payload):
+            merged = pq.merged_device_history("aa", 600, None, None)
+
+        self.assertTrue(merged["merged"])
+        self.assertEqual([p[0] for p in merged["points"]], [10, 12])
+        self.assertEqual(len(merged["sources"]), 2)
 
 
 class ServersPayloadTest(unittest.TestCase):

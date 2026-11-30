@@ -36,6 +36,15 @@ class MergeConfigTest(unittest.TestCase):
                             {"ui": {"colors": {"chartPalette": ["#fff", 7, "#000"]}}})
         self.assertEqual(cfg["ui"]["colors"]["chartPalette"], ["#fff", "#000"])
 
+    def test_merge_same_device_is_boolean(self):
+        cfg = pq._merge_cfg(pq.DEFAULT_CONFIG, {"data": {"mergeSameDevice": True}})
+        self.assertTrue(cfg["data"]["mergeSameDevice"])
+        cfg = pq._merge_cfg(pq.DEFAULT_CONFIG, {"data": {"mergeSameDevice": "yes"}})
+        self.assertFalse(cfg["data"]["mergeSameDevice"])
+        cfg = pq._clean_config(pq._merge_cfg(
+            pq.DEFAULT_CONFIG, {"data": {"mergeSameDevice": True}}))
+        self.assertTrue(cfg["data"]["mergeSameDevice"])
+
 
 class DefaultConfigSourceTest(unittest.TestCase):
     def test_defaults_come_from_assets(self):

@@ -16,6 +16,9 @@ I18N = {code: json.loads(
     for code in ("uk", "en", "de")}
 
 
+CSS = (ROOT / "assets" / "ui" / "styles.css").read_text(encoding="utf-8")
+
+
 def block_at(marker):
     """Source of one call starting at `marker`, up to the first semicolon."""
     out = []
@@ -110,6 +113,53 @@ class ScopedConfigWritesTest(unittest.TestCase):
                       function_body("manualScan"))
 
 
+class ChipLayoutTest(unittest.TestCase):
+    def test_chip_flex_items_keep_the_row_height(self):
+        # a short SOC placeholder ("--") used to shrink and wrap inside the
+        # flex chip, making offline remote chips 61 px tall instead of 40 px
+        for rule in (".chip .soc{flex:none;white-space:nowrap;",
+                     ".chip .chipshare{flex:none;",
+                     ".chip .nm{flex:1 1 auto;min-width:0;",
+                     ".chip .dot{flex:none}",
+                     ".srvbadge{flex:none;white-space:nowrap;"):
+            self.assertIn(rule, CSS)
+
+    def test_add_button_sits_left_of_the_menu_button(self):
+        self.assertLess(HTML.index('id="addmenu"'), HTML.index('id="menubtn"'))
+        self.assertIn('class="scanright"', HTML)
+        self.assertIn('class="addwrap"', HTML)
+        self.assertNotIn("chipbtns", HTML)
+
+    def test_every_chip_has_a_delete_button(self):
+        self.assertIn('class="chipdel"', HTML)
+        self.assertIn("deleteChip(el.dataset.id)", HTML)
+        self.assertIn("async function deleteChip", HTML)
+        for rule in (".addwrap{position:relative}",
+                     ".scanright{display:flex;",
+                     ".chip .chipdel{flex:none;",
+                     ".iconbtn.addbtn{color:var(--blu);"):
+            self.assertIn(rule, CSS)
+
+
+class DeviceDetailsTest(unittest.TestCase):
+    def test_device_without_groups_shows_a_dash(self):
+        body = function_body("openDevice")
+        self.assertIn("memberOf.length", body)
+        self.assertNotIn("visNoGroups", body)
+
+
+class MergeSourcesUiTest(unittest.TestCase):
+    def test_merge_setting_and_markers_are_wired(self):
+        self.assertIn('id="cfgMerge"', HTML)
+        self.assertIn("data: { mergeSameDevice", HTML)
+        self.assertIn("chipmerge", HTML)
+        self.assertIn('id="devsources"', HTML)
+        for code, table in I18N.items():
+            for key in ("secMerge", "mergeSameDevice", "mergeSameDeviceHint",
+                        "merged", "sources", "mergedSources"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
+
 class ScanRssiTest(unittest.TestCase):
     def test_connected_rows_show_the_last_reading(self):
         body = function_body("renderScan")
@@ -143,6 +193,29 @@ class TranslationsTest(unittest.TestCase):
     def test_clear_failure_is_translated(self):
         for code, table in I18N.items():
             self.assertIn("scanClearFailed", table, code)
+
+    def test_remaining_tooltip_has_soc_and_fcc_variants(self):
+        for code, table in I18N.items():
+            for key in ("remOverCapSoc", "remOverCapFcc"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+                self.assertIn("{shown}", table[key], f"{key} has no {{shown}} in {code}")
+        self.assertIn("remainingFromSoc", HTML)
+
+    def test_device_bluetooth_errors_are_localised(self):
+        self.assertIn("function deviceErrorText", HTML)
+        for code, table in I18N.items():
+            for key in ("btOff", "btNoAdapter", "btDenied", "btUnavailable"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+        self.assertIn("bt_off", HTML)
+        self.assertIn("bt_unavailable", HTML)
+
+    def test_device_modal_separates_public_and_original_names(self):
+        self.assertIn('data-i18n="publicName"', HTML)
+        self.assertIn('class="devvalue" id="devorigin"', HTML)
+        self.assertLess(HTML.index('class="devgrid"'), HTML.index('id="devorigin"'))
+        for code, table in I18N.items():
+            self.assertIn("publicName", table, code)
+            self.assertIn("originalName", table, code)
 
     def test_group_alert_and_bms_state_markup(self):
         self.assertIn('id="groupalert"', HTML)

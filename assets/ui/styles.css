@@ -26,6 +26,8 @@ body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,Seg
 .scanbar{display:flex;align-items:center;justify-content:space-between;gap:12px;position:relative;
 padding:0 0 10px;border-bottom:1px solid var(--line);margin-bottom:16px}
 .scanleft{display:flex}
+.scanright{display:flex;align-items:center;gap:8px}
+.addwrap{position:relative}
 .menu-btn{display:inline-flex;align-items:center;justify-content:center;min-width:38px}
 .scanmenu{display:none;position:absolute;top:calc(100% + 8px);right:0;z-index:15;
 background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;
@@ -72,6 +74,7 @@ border-radius:.1em;background:var(--mut)}
 padding:5px 10px;cursor:pointer;font-size:13px}
 .iconbtn:hover{border-color:#3b6ea5}
 .iconbtn.menu-btn{min-width:40px;padding:9px 13px;font-size:14px;line-height:1.45}
+.iconbtn.addbtn{color:var(--blu);border-style:dashed}
 .iconbtn.danger{color:#f08a8a;border-color:#4a2020}
 .iconbtn.danger:hover{border-color:#7a3030}
 .iconbtn.tokempty{color:#e0b050;border-color:#5a4416}
@@ -124,17 +127,20 @@ max-width:260px;vertical-align:top;margin:0 8px 8px 0}
 .chip.sel{border-color:#3b6ea5;background:var(--sel);color:var(--txt)}
 .chip.grp{border-style:dashed}
 .chip.grp.sel{border-style:solid;border-color:#8b6cf0;background:var(--selgrp)}
-.chip .soc{font-variant-numeric:tabular-nums;color:var(--txt);font-weight:600}
-.chip .chipshare{color:#8b6cf0;font-size:12px;line-height:1;opacity:.9}
+.chip .soc{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--txt);font-weight:600}
+.chip .chipshare{flex:none;color:#8b6cf0;font-size:12px;line-height:1;opacity:.9}
+.chip .chipmerge{flex:none;color:#8b6cf0;font-size:12px;line-height:1;opacity:.9;cursor:help}
+.chip .chipdel{flex:none;background:none;border:0;color:var(--mut);font:inherit;font-size:15px;
+line-height:1;padding:0 2px;cursor:pointer;opacity:.5;border-radius:5px}
+.chip .chipdel:hover{color:var(--red);opacity:1}
+.chip.sel .chipdel{opacity:.7}
 .chip .cap{color:var(--mut);font-weight:500}
 .chip.stale .soc{color:var(--mut)}
 .grid.stale .v{opacity:.62}
 .tbl.stale .row:not(.head) .num{opacity:.72}
 .row.mem.stale .num{opacity:.72}
-.chip .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chip.add{color:var(--blu);border-style:dashed;margin:0}
-.chipbtns{position:relative;float:right;display:flex;gap:8px;margin:0 0 8px 8px}
-.chipbtn{font-family:inherit;font-size:14px;line-height:1.45;padding:9px 13px}
+.chip .nm{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip .dot{flex:none}
 .addmenu{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:16;
 background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;
 flex-direction:column;gap:2px;box-shadow:0 12px 34px #0006;
@@ -413,7 +419,7 @@ font-weight:600;margin:0}
 .fundlink{display:inline-flex;align-items:center;gap:6px;background:var(--btn);border:1px solid var(--line);
 border-radius:10px;padding:7px 12px;font-size:13.5px;color:var(--txt);text-decoration:none}
 .fundlink:hover{border-color:#3b6ea5;color:var(--blu)}
-html[data-theme=light] .chip.add{color:#2f6fd0}
+html[data-theme=light] .iconbtn.addbtn{color:#2f6fd0}
 html[data-theme=light] .chip.grpbtn{color:#6b4fd0;border-color:#c9b8f5}
 html[data-theme=light] .about-links a{color:#2f6fd0}
 html[data-theme=light] .about-update a{color:#2f6fd0}
@@ -424,7 +430,7 @@ html[data-theme=light] .iconbtn.tokempty{color:#9a6b00;border-color:#e3cf9a}
 html[data-theme=light] .iconbtn.tokempty:hover{border-color:#c9a84a}
 
 /* multi-server registry */
-.srvbadge{padding:0 6px;font-size:10.5px;line-height:1.7;background:var(--sunken);color:var(--mut);vertical-align:1px}
+.srvbadge{flex:none;white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis;padding:0 6px;font-size:10.5px;line-height:1.7;background:var(--sunken);color:var(--mut);vertical-align:1px}
 .srvsell{max-width:190px}
 .srvrow{display:grid;grid-template-columns:minmax(120px,1fr) minmax(180px,1.6fr) auto auto auto auto;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
 .srvrow:first-child{border-top:0}

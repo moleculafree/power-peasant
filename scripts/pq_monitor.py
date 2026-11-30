@@ -55,6 +55,7 @@ except ImportError:  # older bleak
 
 import bms_ble
 import raw_log
+from device_merge import DeviceMergeService, DeviceSource
 from protocols import registry
 from protocols.base import Advertisement
 
@@ -515,6 +516,9 @@ def _clean_config(cfg: dict) -> dict:
     net = cfg["servers"]
     net["pollIntervalSec"] = num(net, "pollIntervalSec", 1.0, 30.0, 2.0)
     net["items"] = _clean_servers(net.get("items"))
+    data = cfg.get("data")
+    if isinstance(data, dict):
+        data["mergeSameDevice"] = bool(data.get("mergeSameDevice", False))
     if ui.get("language") not in ("uk", "en", "de"):
         ui["language"] = "en"
     return cfg
@@ -1675,6 +1679,87 @@ def get_history(ident: str, window: int, from_ts: float | None = None,
     return with_bounds(memory_payload(fresh))
 
 
+def remote_history_payload(sid: str, addr: str, window: int,
+                           frm: float | None, to: float | None):
+    """Fetch one remote device/group history with the hub visibility rules."""
+    srv = server_by_id(sid)
+    if not srv:
+        return None
+    vd, vg, hd, hg = _visibility_parts(remote_visibility().get(sid))
+    remote_payload = (REMOTE.get(sid) or {}).get("data") or {}
+    group = next((g for g in remote_payload.get("groups") or []
+                  if isinstance(g, dict) and str(g.get("id")) == addr), None)
+    if ((group is not None and (str(group.get("id")) in hg
+                                or not _remote_group_allowed(group, vg)))
+            or (group is None and (addr in hd
+                                   or (vd is not None and addr not in vd)))):
+        return {"points": [], "from": None, "to": None, "step": 0,
+                "error": "not shared"}
+    params = {"id": addr, "window": window, "scope": "shared"}
+    if frm is not None:
+        params["from"] = frm
+    if to is not None:
+        params["to"] = to
+    query = urlencode(params)
+    key = (sid, addr, query)
+    now = time.monotonic()
+    cached = HISTORY_PROXY_CACHE.get(key)
+    if cached and cached[0] > now:
+        payload = cached[1]
+    elif (REMOTE.get(sid) or {}).get("status") == "offline":
+        payload = {"points": [], "from": None, "to": None,
+                   "step": 0, "error": "server offline"}
+    else:
+        try:
+            payload = http_json(remote_base(srv) + "/api/history?" + query,
+                                timeout=5.0, token=srv.get("token"))
+        except Exception as exc:
+            payload = {"points": [], "from": None, "to": None,
+                       "step": 0, "error": str(exc) or type(exc).__name__}
+        HISTORY_PROXY_CACHE[key] = (now + HISTORY_PROXY_TTL, payload)
+        if len(HISTORY_PROXY_CACHE) > 256:
+            for old in list(HISTORY_PROXY_CACHE)[:128]:
+                HISTORY_PROXY_CACHE.pop(old, None)
+    payload = dict(payload)
+    payload["server"] = sid
+    return payload
+
+
+def merged_device_history(ident: str, window: int,
+                          frm: float | None, to: float | None):
+    """One canonical history stream for a device (local + shared remotes)."""
+    if not merge_same_device():
+        return None
+    sid, addr = split_device_id(ident)
+    canonical = str(addr or "").strip().upper()
+    service = merge_service()
+    with LOCK:
+        if any(g.get("id") == addr for g in GROUPS):
+            return None
+        if sid != "local":
+            remote = (REMOTE.get(sid) or {}).get("data") or {}
+            if any(str(g.get("id")) == addr for g in remote.get("groups") or []):
+                return None
+        logical = service.logical_devices(DEVICES, REMOTE).get(canonical)
+        if not logical:
+            return None
+        primary = logical.primary()
+        ordered = [primary] + [s for s in logical.sources if s is not primary]
+    items = []
+    for src in ordered:
+        if src.kind == "local":
+            payload = get_history(src.source_id, window, frm, to)
+        else:
+            raddr = (src.source_id.split("/", 1)[1]
+                     if "/" in src.source_id else src.source_id)
+            payload = remote_history_payload(src.server, raddr,
+                                             window, frm, to)
+        payload = payload or {"points": [], "from": None, "to": None, "step": 0,
+                              "error": "no data"}
+        items.append((src, payload))
+    return service.merge_history(items)
+
+
 # ----------------------------------------------------------------- groups ---
 
 def sanitize_id(v) -> str:
@@ -1736,7 +1821,7 @@ def update_group(gid: str, name: str, mode: str, members: list,
         group["members"] = [str(m) for m in members]
         if shared is not None:
             group["shared"] = bool(shared)
-        group["data"] = aggregate(group, device_lookup(remote_visibility()))
+        group["data"] = aggregate(group, device_lookup(remote_visibility(), merge=merge_same_device()))
         result = {"id": group["id"], "name": group["name"], "mode": group["mode"],
                   "members": list(group["members"]), "shared": bool(group.get("shared")),
                   "hidden": bool(group.get("hidden"))}
@@ -1783,6 +1868,25 @@ def load_groups():
         print(f"[-] groups.json: {exc}")
 
 
+def _usable_remaining(d: dict) -> float:
+    """Remaining Ah used for group SOC and runtime.
+
+    Some BMS firmware reports a coulomb counter above FCC after a full charge.
+    The battery page falls back to `soc % x FCC` in that case (the brand app
+    shows the same SOC) and keeps the raw counter in the tooltip/CSV, so groups
+    must use the same value: otherwise one over-reporting member can inflate the
+    bank SOC (e.g. 100 % while a member is at 94 %).
+    """
+    rem = d.get("remaining_ah") or 0.0
+    fcc = d.get("fcc_ah") or 0.0
+    if fcc > 0 and rem > fcc:
+        soc = d.get("soc")
+        if isinstance(soc, (int, float)) and 0 <= soc <= 100:
+            return soc / 100.0 * fcc
+        return fcc
+    return rem
+
+
 def _group_times(mode: str, members: list):
     """Seconds to empty/full for a group. Returns (empty, full); idle -> (None, None)."""
     if not members:
@@ -1793,17 +1897,34 @@ def _group_times(mode: str, members: list):
     if abs(cur) < 0.1:
         return None, None
     if mode == "series":
-        remaining = min(d["remaining_ah"] for d in members)
-        need = max(max(0.0, d["fcc_ah"] - d["remaining_ah"]) for d in members)
+        remaining = min(_usable_remaining(d) for d in members)
+        need = max(max(0.0, d["fcc_ah"] - _usable_remaining(d)) for d in members)
     else:
-        remaining = sum(max(0.0, d["remaining_ah"]) for d in members)
-        need = sum(max(0.0, d["fcc_ah"] - d["remaining_ah"]) for d in members)
+        remaining = sum(max(0.0, _usable_remaining(d)) for d in members)
+        need = sum(max(0.0, d["fcc_ah"] - _usable_remaining(d)) for d in members)
     if cur < 0:
         return remaining / abs(cur) * 3600.0, None
     return None, need / cur * 3600.0
 
 
-def device_lookup(visibility=None):
+def merge_same_device() -> bool:
+    """Settings switch: one logical stream for the same BLE address."""
+    return bool((get_config().get("data") or {}).get("mergeSameDevice"))
+
+
+def _canonical_address(ident) -> str:
+    _sid, addr = split_device_id(str(ident or ""))
+    return str(addr or ident or "").strip().upper()
+
+
+def merge_service() -> DeviceMergeService:
+    """Build the merge service with the current poll interval and labels."""
+    cfg = get_config()
+    poll = float((cfg.get("server") or {}).get("pollIntervalSec") or 2.0)
+    return DeviceMergeService(poll_interval=poll, label=server_label)
+
+
+def device_lookup(visibility=None, merge: bool = False):
     """(by_id, by_name) for local and cached remote devices. Call with LOCK held.
 
     Hub visibility only decides which chips are drawn; group aggregation must
@@ -1811,15 +1932,22 @@ def device_lookup(visibility=None):
     """
     by_id, by_name = {}, {}
     local_name = server_label("local")
+    service = merge_service()
+    logical = (service.logical_devices(DEVICES, REMOTE)
+               if merge and merge_same_device() else {})
+    snapshots = {}
     for addr, e in DEVICES.items():
         ident = e.get("id") or addr
         entry = dict(e)
         entry["server"] = "local"
         entry["server_name"] = local_name
+        if logical:
+            entry = service.apply(entry, logical.get(_canonical_address(ident)),
+                                  snapshots)
         by_id[ident] = entry
-        name = e.get("name")
-        if name and name not in by_name:
-            by_name[name] = entry
+        for key in (e.get("name"), e.get("original_name")):
+            if key and key not in by_name:
+                by_name[key] = entry
     for sid, st in REMOTE.items():
         payload = st.get("data") or {}
         online = st.get("status") == "online"
@@ -1834,6 +1962,7 @@ def device_lookup(visibility=None):
             entry = {
                 "id": ident,
                 "name": d.get("name") or addr,
+                "original_name": d.get("original_name") or d.get("name") or addr,
                 "connected": bool(d.get("connected")) and online,
                 "data": d.get("data") or {},
                 "updated": d.get("updated"),
@@ -1841,10 +1970,13 @@ def device_lookup(visibility=None):
                 "server_name": sname,
                 "error": d.get("error") if online else "server offline",
             }
+            if logical:
+                entry = service.apply(entry, logical.get(addr.upper()), snapshots)
             by_id[ident] = entry
             # a local battery always wins a name collision
-            if entry["name"] not in by_name:
-                by_name[entry["name"]] = entry
+            for key in (entry["name"], entry["original_name"]):
+                if key and key not in by_name:
+                    by_name[key] = entry
     return by_id, by_name
 
 
@@ -1941,27 +2073,61 @@ def aggregate(g: dict, lookup=None) -> dict:
     `lookup` is (by_id, by_name) from device_lookup(); local devices by default.
     """
     if lookup is None:
-        lookup = device_lookup()
+        lookup = device_lookup(merge=merge_same_device())
     by_id, by_name = lookup
 
     def find(member):
         return by_id.get(member) or by_name.get(member)
 
-    members, live, stale_data = [], [], []
+    found = []
+    missing = []
     for name in g["members"]:
         e = find(name)
         if not e:
-            members.append({"name": name, "id": None, "connected": False, "missing": True,
-                            "server": None, "server_name": None})
-            continue
+            missing.append(name)
+        else:
+            found.append((name, e))
+
+    order = []
+    grouped = {}
+    for name, e in found:
+        canonical = _canonical_address(e.get("id") or name)
+        if canonical not in grouped:
+            grouped[canonical] = []
+            order.append(canonical)
+        grouped[canonical].append((name, e))
+
+    def rank(pair):
+        _name, entry = pair
+        data = entry.get("data") or {}
+        return (1 if entry.get("connected") and data else 0,
+                1 if data else 0,
+                float(entry.get("updated") or 0))
+
+    members, live, stale_data, unique_entries = [], [], [], []
+    for canonical in order:
+        entries = grouped[canonical]
+        name, e = max(entries, key=rank)
         sid = e.get("server") or "local"
-        m = {"name": e.get("name"), "id": e.get("id"), "connected": bool(e.get("connected")),
+        sources = []
+        for _member_name, entry in entries:
+            esid = entry.get("server") or "local"
+            src = DeviceSource.from_entry(
+                entry, "local" if esid == "local" else "remote", esid,
+                entry.get("server_name") or server_label(esid),
+                entry.get("id"))
+            sources.append(src.meta())
+        m = {"name": e.get("name"), "id": e.get("id"),
+             "connected": bool(e.get("connected")),
+             "original_name": e.get("original_name") or e.get("name"),
              "server": sid,
              "server_name": e.get("server_name") or server_label(sid),
              "bms_version": e.get("bms_version"),
              "bms_hardware": e.get("bms_hardware"),
              "protocol_label": e.get("protocol_label"),
-             "paused": bool(e.get("paused"))}
+             "paused": bool(e.get("paused")),
+             "sources": sources,
+             "merged": len(sources) > 1}
         d = e.get("data") or {}
         if d:
             m.update(
@@ -1976,29 +2142,34 @@ def aggregate(g: dict, lookup=None) -> dict:
                 updated=e.get("updated"),
                 stale=not m["connected"],
             )
-            stale_data.append(d)
+            if m["connected"]:
+                live.append(d)
+            else:
+                stale_data.append(d)
+        unique_entries.append((name, e))
         members.append(m)
-        if m["connected"] and d:
-            live.append(d)
+    for name in missing:
+        members.append({"name": name, "id": None, "connected": False, "missing": True,
+                        "server": None, "server_name": None})
 
     use = live or stale_data
     stale = bool(stale_data) and not live
 
-    # configured capacity: last known values of all members, even offline ones
+    # configured capacity: one entry per canonical device, even if it was
+    # added through several servers
     known_fcc = []
-    for name in g["members"]:
-        e = find(name) or {}
+    for _name, e in unique_entries:
         d = e.get("data") or {}
         if d.get("fcc_ah"):
             known_fcc.append(d["fcc_ah"])
     cap_total = (min(known_fcc) if g["mode"] == "series" else sum(known_fcc)) if known_fcc else 0.0
-    times = [e["updated"] for e in (find(n) for n in g["members"])
-             if e and e.get("updated") and e.get("data")]
+    times = [e["updated"] for _name, e in unique_entries
+             if e.get("updated") and e.get("data")]
 
     base = {"kind": "group", "mode": g["mode"], "members": members,
-            "members_total": len(g["members"]), "online": len(live),
+            "members_total": len(members), "online": len(live),
             "stale": stale, "updated": max(times) if times else None,
-            "partial": len(live) != len(g["members"]),
+            "partial": len(live) != len(members),
             "cap_online_ah": 0.0, "cap_total_ah": round(cap_total, 2),
             "cap_known": len(known_fcc),
             "alerts": _member_alerts(g, members, time.time())}
@@ -2007,11 +2178,13 @@ def aggregate(g: dict, lookup=None) -> dict:
 
     pack = sum(d["pack_mv"] for d in use) / 1000.0
     cur = sum(d["current_a"] for d in use)
-    rem = sum(d["remaining_ah"] for d in use)
+    # same fallback as the battery page: a BMS counter above FCC must not
+    # inflate the group SOC (see _usable_remaining)
+    rem = sum(_usable_remaining(d) for d in use)
     fcc = sum(d["fcc_ah"] for d in use)
     if g["mode"] == "series":
         cur /= len(use)
-        rem = min(d["remaining_ah"] for d in use)
+        rem = min(_usable_remaining(d) for d in use)
         fcc = min(d["fcc_ah"] for d in use)
     else:
         pack /= len(use)
@@ -2073,8 +2246,7 @@ def migrate_group_members() -> bool:
     with LOCK:
         by_name = {}
         for addr, e in DEVICES.items():
-            name = e.get("name")
-            if name:
+            for name in {e.get("name"), e.get("original_name")} - {None, ""}:
                 by_name.setdefault(name, []).append(addr)
         changed = False
         for g in GROUPS:
@@ -2329,9 +2501,9 @@ def _poll_remotes_once():
                                "data": prev.get("data") or _remote_empty(),
                                "about": prev.get("about") or {}}
         if any(any("/" in str(m) for m in g["members"]) for g in GROUPS):
-            logs = refresh_groups(now, device_lookup(visibility))
+            logs = refresh_groups(now, device_lookup(visibility, merge=merge_same_device()))
         else:
-            lookup = device_lookup(visibility)
+            lookup = device_lookup(visibility, merge=merge_same_device())
             for g in GROUPS:
                 g["data"] = aggregate(g, lookup)
     for logger, data, ts in logs:
@@ -2466,7 +2638,7 @@ def servers_payload(include_secret: bool = False) -> list:
     return out
 
 
-def public_devices(visibility=None, include_hidden=False) -> list:
+def public_devices(visibility=None, include_hidden=False, merge: bool = False) -> list:
     """Every visible battery, with a namespaced id. LOCK held by caller."""
     visibility = visibility or {}
     hidden_local = set()
@@ -2476,13 +2648,18 @@ def public_devices(visibility=None, include_hidden=False) -> list:
     local_name = server_label("local")
     shared_devices = shared_access()[0]
     shared_groups = shared_via_groups()
+    service = merge_service()
+    logical = (service.logical_devices(DEVICES, REMOTE)
+               if merge and merge_same_device() else {})
+    snapshots = {}
     out = []
     for addr, e in DEVICES.items():
         if addr in hidden_local:
             continue
-        out.append({
+        item = {
             "id": addr, "kind": "device",
             "name": e.get("name") or addr,
+            "original_name": e.get("original_name") or e.get("name") or addr,
             "connected": bool(e.get("connected")),
             "error": e.get("error"),
             "error_detail": e.get("error_detail"),
@@ -2505,7 +2682,10 @@ def public_devices(visibility=None, include_hidden=False) -> list:
             "shared_via": shared_groups.get(addr) or [],
             "data": e.get("data", {}),
             "server": "local", "server_name": local_name,
-        })
+        }
+        if logical:
+            item = service.apply(item, logical.get(addr.upper()), snapshots)
+        out.append(item)
     for sid, st in REMOTE.items():
         online = st.get("status") == "online"
         sname = st.get("name") or server_label(sid)
@@ -2532,6 +2712,8 @@ def public_devices(visibility=None, include_hidden=False) -> list:
                 item["connected"] = False
                 item["error"] = "server offline"
                 item["error_detail"] = st.get("error")
+            if logical:
+                item = service.apply(item, logical.get(addr.upper()), snapshots)
             out.append(item)
     out.sort(key=lambda d: (d.get("server_name") or "", (d.get("name") or "").lower()))
     return out
@@ -2758,7 +2940,10 @@ def load_last_values():
                 continue
             if updated <= 0:
                 continue
-            LAST_VALUES[str(addr)] = {"name": name, "data": rec["data"],
+            LAST_VALUES[str(addr)] = {"name": name,
+                                      "original_name": rec.get("original_name"),
+                                      "log_name": rec.get("log_name"),
+                                      "data": rec["data"],
                                       "updated": updated,
                                       "protocol": rec.get("protocol")}
 
@@ -2783,6 +2968,10 @@ def remember_last(addr: str, name: str, data: dict, ts: float,
     """Store the newest frame in memory and periodically on disk (lock held by caller)."""
     entry = DEVICES.get(addr) or {}
     rec = {"name": name, "data": data, "updated": ts}
+    if entry.get("original_name"):
+        rec["original_name"] = entry["original_name"]
+    if entry.get("log_name"):
+        rec["log_name"] = entry["log_name"]
     if protocol or entry.get("protocol"):
         rec["protocol"] = protocol or entry.get("protocol")
     if entry.get("bms_version"):
@@ -2814,6 +3003,8 @@ def load_known_devices():
             name = str(rec.get("name") or "").strip()
             if addr and name:
                 SAVED_DEVICES[addr] = {"name": name,
+                                       "original_name": rec.get("original_name"),
+                                       "log_name": rec.get("log_name"),
                                        "manual": bool(rec.get("manual")),
                                        "shared": bool(rec.get("shared")),
                                        "paused": bool(rec.get("paused")),
@@ -2829,7 +3020,11 @@ def save_known_devices(force: bool = False):
         return
     _known_save = now
     with LOCK:
-        payload = [{"address": addr, "name": e.get("name"), "manual": bool(e.get("manual")),
+        payload = [{"address": addr, "name": e.get("name"),
+                    "original_name": e.get("original_name"),
+                    "log_name": e.get("log_name") or (
+                        e["logger"].base if e.get("logger") else None),
+                    "manual": bool(e.get("manual")),
                     "shared": bool(e.get("shared")), "paused": bool(e.get("paused")),
                     "protocol": e.get("protocol"),
                     "bms_version": e.get("bms_version"),
@@ -2838,7 +3033,10 @@ def save_known_devices(force: bool = False):
                    if e.get("name") and (e.get("manual") or e.get("updated")
                                          or e.get("shared") or e.get("paused"))]
         SAVED_DEVICES.clear()
-        SAVED_DEVICES.update({rec["address"]: {"name": rec["name"], "manual": rec["manual"],
+        SAVED_DEVICES.update({rec["address"]: {"name": rec["name"],
+                                               "original_name": rec.get("original_name"),
+                                               "log_name": rec.get("log_name"),
+                                               "manual": rec["manual"],
                                                "shared": rec["shared"],
                                                "paused": rec["paused"],
                                                "protocol": rec.get("protocol"),
@@ -2883,6 +3081,15 @@ def _bt_failure(exc) -> tuple[str, str]:
         elif "no bluetooth" in low or "no adapter" in low:
             reason = "no_adapter"
     return reason, message
+
+
+def _device_error(exc) -> str:
+    """Short device error for the UI: a stable code for known BLE failures,
+    the raw exception text otherwise. The full detail stays in `error_detail`."""
+    reason, _ = _bt_failure(exc)
+    if reason != "error":
+        return f"bt_{reason}"
+    return f"{type(exc).__name__}: {exc}"[:180]
 
 
 async def probe_bluetooth() -> dict:
@@ -3007,10 +3214,21 @@ def restored_records() -> dict:
     """
     with LOCK:
         out = {}
+        seen_by_addr = {str(r.get("address")): r for r in SEEN.values()
+                        if r.get("address")}
         for addr, rec in SAVED_DEVICES.items():
-            name = registry.display_name(rec.get("name"))
+            name = str(rec.get("name") or "").strip()
+            seen_name = (seen_by_addr.get(addr) or {}).get("name")
+            saved_original = rec.get("original_name")
+            if saved_original and registry.display_name(saved_original) != name:
+                original = registry.display_name(saved_original)
+            else:
+                original = registry.display_name(
+                    seen_name or saved_original or name)
             if name and name not in IGNORED:
-                out[addr] = {"name": name, "data": {}, "updated": None,
+                out[addr] = {"name": name, "original_name": original,
+                             "log_name": rec.get("log_name"),
+                             "data": {}, "updated": None,
                              "protocol": rec.get("protocol"),
                              "bms_version": rec.get("bms_version"),
                              "bms_hardware": rec.get("bms_hardware"),
@@ -3018,20 +3236,37 @@ def restored_records() -> dict:
                              "manual": bool(rec.get("manual")),
                              "shared": bool(rec.get("shared"))}
         for addr, rec in LAST_VALUES.items():
-            if registry.display_name(rec.get("name")) in IGNORED:
+            original_name = rec.get("original_name")
+            if rec.get("name") in IGNORED or (
+                    registry.display_name(original_name or rec.get("name")) in IGNORED):
                 continue
+            saved = SAVED_DEVICES.get(addr) or {}
+            saved_out = out.get(addr) or {}
+            seen_name = (seen_by_addr.get(addr) or {}).get("name")
             item = dict(rec)
+            item["name"] = (saved_out.get("name")
+                            or str(item.get("name") or "").strip())
+            candidates = [x for x in (saved_out.get("original_name"),
+                                      item.get("original_name"),
+                                      saved.get("original_name")) if x]
+            real = next((x for x in candidates if x != item["name"]), None)
+            item["original_name"] = registry.display_name(
+                real or seen_name or (candidates[0] if candidates else item["name"]))
+            item["log_name"] = (saved_out.get("log_name")
+                                or item.get("log_name")
+                                or saved.get("log_name"))
             item["shared"] = bool(item.get("shared")
-                                  or (SAVED_DEVICES.get(addr) or {}).get("shared"))
-            item["protocol"] = item.get("protocol") or (SAVED_DEVICES.get(addr) or {}).get("protocol")
+                                  or saved.get("shared"))
+            item["protocol"] = item.get("protocol") or saved.get("protocol")
             item["bms_version"] = (item.get("bms_version")
-                                   or (SAVED_DEVICES.get(addr) or {}).get("bms_version"))
+                                   or saved.get("bms_version"))
             item["bms_hardware"] = (item.get("bms_hardware")
-                                    or (SAVED_DEVICES.get(addr) or {}).get("bms_hardware"))
+                                    or saved.get("bms_hardware"))
             item["paused"] = bool(item.get("paused")
-                                  or (SAVED_DEVICES.get(addr) or {}).get("paused"))
+                                  or saved.get("paused"))
             if not item["protocol"]:
-                match = registry.match_name(item.get("name"))
+                match = registry.match_name(
+                    item.get("original_name") or item.get("name"))
                 item["protocol"] = match.id if match else None
             out[addr] = item
         seen = [dict(rec) for rec in SEEN.values()]
@@ -3040,23 +3275,28 @@ def restored_records() -> dict:
         if not addr:
             continue
         raw_name = (rec.get("name") or "").strip()
+        name = registry.display_name(raw_name)
         match = registry.match_name(raw_name)
         if addr in out:
             if match and not out[addr].get("protocol"):
                 out[addr]["protocol"] = rec.get("protocol") or match.id
+            if name:
+                out[addr].setdefault("original_name", name)
+                out[addr].setdefault("log_name", name)
             continue
-        name = registry.display_name(raw_name)
         if not match or name in IGNORED or raw_name in IGNORED:
             continue
-        logger = CsvLog(DATA_DIR / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}.csv")
+        logger = CsvLog(DATA_DIR / f"{_sanitize_csv_name(name)}.csv")
         found = csv_last_record(logger)
         if found:
             data, ts = found
-            out[addr] = {"name": name, "data": data, "updated": ts,
+            out[addr] = {"name": name, "original_name": name, "log_name": name,
+                         "data": data, "updated": ts,
                          "protocol": rec.get("protocol") or match.id, "shared": False,
                          "paused": bool((SAVED_DEVICES.get(addr) or {}).get("paused"))}
     return {addr: rec for addr, rec in out.items()
-            if rec.get("name") and registry.display_name(rec["name"]) not in IGNORED}
+            if rec.get("name") and rec["name"] not in IGNORED
+            and registry.display_name(rec.get("original_name") or rec["name"]) not in IGNORED}
 
 
 async def worker(addr: str, name: str):
@@ -3068,16 +3308,17 @@ async def worker(addr: str, name: str):
             entry = DEVICES.get(addr) or {}
             if entry.get("paused"):
                 return
-            if entry.get("name"):
-                label = entry["name"]
-            protocol = registry.by_id(entry.get("protocol")) or registry.match_name(label)
+            public = entry.get("name") or label
+            original = entry.get("original_name") or public
+            label = public
+            protocol = registry.by_id(entry.get("protocol")) or registry.match_name(original)
         if protocol is None:
             set_entry(addr, connected=False, error="unsupported BMS protocol")
             log_event(f"{label}: no protocol driver for this battery", "!")
             await asyncio.sleep(10)
             continue
         base = ((entry.get("logger").base if entry.get("logger") else "")
-                or re.sub(r"[^A-Za-z0-9_.-]", "_", label))
+                or _sanitize_csv_name(original))
         reader = bms_ble.BleReader(
             protocol,
             on_frame=lambda frame, _data: capture_raw(base, protocol.id, frame))
@@ -3099,7 +3340,7 @@ async def worker(addr: str, name: str):
                           + (f", {rssi} dBm)" if rssi is not None else ")"))
             else:
                 log_event(f"{label}: no advertisement, searching by name")
-                found = await discover([label])
+                found = await discover([original])
                 if found:
                     if found[0]["address"] != addr:
                         old, addr = addr, found[0]["address"]
@@ -3122,6 +3363,23 @@ async def worker(addr: str, name: str):
                     via = "direct"
                     log_event(f"{label}: not advertised (miss #{retries}); "
                               f"direct connect to {addr}", "!")
+
+            adv_name = (getattr(dev, "name", None) or "").strip() if dev else ""
+            if adv_name:
+                adv_original = registry.display_name(adv_name)
+                if adv_original:
+                    changed = False
+                    with LOCK:
+                        current = DEVICES.get(addr) or {}
+                        old_name = current.get("name")
+                        old_original = current.get("original_name")
+                        if current and old_original != adv_original:
+                            current["original_name"] = adv_original
+                            if old_name in (None, "", old_original):
+                                current["name"] = adv_original
+                            changed = True
+                    if changed:
+                        save_known_devices(force=True)
 
             set_entry(addr, error="connecting" if dev is not None else "connecting (direct)")
             target = dev if dev is not None else addr
@@ -3160,7 +3418,7 @@ async def worker(addr: str, name: str):
                             if ts - e.get("last_log", 0) >= LOG_INTERVAL:
                                 e["last_log"] = ts
                                 dev_log = (e["logger"], data, ts)
-                            group_logs = refresh_groups(ts, device_lookup(remote_visibility()))
+                            group_logs = refresh_groups(ts, device_lookup(remote_visibility(), merge=merge_same_device()))
                         save_last_values()
                         if first_frame:
                             save_known_devices(force=True)
@@ -3203,7 +3461,7 @@ async def worker(addr: str, name: str):
         except Exception as exc:
             detail = bms_ble.describe_error(exc)
             not_found = dev is None and bms_ble.looks_not_found(exc)
-            short = "not in range" if not_found else f"{type(exc).__name__}: {exc}"[:180]
+            short = "not in range" if not_found else _device_error(exc)
             set_entry(addr, connected=False, error=short, error_detail=detail,
                       last_error_at=time.time())
             log_event(f"{label}: {'not in range' if not_found else 'connection failed'}: {detail}",
@@ -3241,6 +3499,37 @@ def scan_target(address: str):
             "protocol": rec.get("protocol") or (matched.id if matched else None)}
 
 
+def _sanitize_csv_name(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", name or "")
+
+
+def _csv_base_mtime(base: str) -> float:
+    base = _sanitize_csv_name(base)
+    if not base:
+        return 0.0
+    newest = 0.0
+    for path in DATA_DIR.glob(f"{base}-[0-9][0-9][0-9][0-9]-[0-9][0-9].csv"):
+        try:
+            newest = max(newest, path.stat().st_mtime)
+        except OSError:
+            pass
+    return newest
+
+
+def _resolve_log_base(public: str, original: str, saved: str | None) -> str:
+    """Keep one CSV series attached when only the public name changes."""
+    if saved:
+        return _sanitize_csv_name(saved)
+    # older devices.json files did not store log_name: keep the most recently
+    # written CSV series, whether it is named after the BMS or the public name
+    candidates = [base for base in (original, public) if base]
+    if candidates:
+        best = max(candidates, key=_csv_base_mtime)
+        if _csv_base_mtime(best) > 0:
+            return _sanitize_csv_name(best)
+    return _sanitize_csv_name(original or public)
+
+
 async def register_device(address: str, name: str, rssi=None, last: dict | None = None,
                           manual: bool = False, info: dict | None = None,
                           protocol: str | None = None, paused: bool | None = None) -> bool:
@@ -3250,15 +3539,30 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
     newest CSV row is used, so the dashboard has values before the first frame.
     Adding a battery never publishes it: only an explicit edit may set `shared`.
     """
-    name = registry.display_name(name)
-    if name in IGNORED:
-        with LOCK:
-            IGNORED.discard(name)
-        save_ignored()
+    saved = last if isinstance(last, dict) else {}
+    raw_name = registry.display_name(name)
+    saved_public = str(saved.get("name") or "").strip()
+    public = saved_public or raw_name
+    seen_name = (SEEN.get(address) or {}).get("name")
+    saved_original = saved.get("original_name")
+    if saved_original and registry.display_name(saved_original) != public:
+        original = registry.display_name(saved_original)
+    else:
+        # an old devices.json record has no original_name, and the restored
+        # name may already be a custom public one: the scan history still has
+        # the BMS name
+        original = registry.display_name(seen_name or saved_original or raw_name)
+    original = original or public
+    for known in {public, original}:
+        if known in IGNORED:
+            with LOCK:
+                IGNORED.discard(known)
+            save_ignored()
     with LOCK:
         if address in DEVICES:
             return False
-    logger = CsvLog(DATA_DIR / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}.csv")
+    log_base = _resolve_log_base(public, original, saved.get("log_name"))
+    logger = CsvLog(DATA_DIR / f"{_sanitize_csv_name(log_base)}.csv")
     seed_data, seed_updated = {}, None
     if isinstance(last, dict) and isinstance(last.get("data"), dict) and last["data"]:
         seed_data = last["data"]
@@ -3267,13 +3571,14 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
         found = csv_last_record(logger)
         if found:
             seed_data, seed_updated = found
-    matched = registry.match_name(name) if name else None
+    matched = registry.match_name(original) if original else None
     resolved = (protocol or (isinstance(last, dict) and last.get("protocol"))
                 or (matched.id if matched else None))
     is_paused = bool(paused if paused is not None
                      else (isinstance(last, dict) and last.get("paused")))
     entry = {
-        "id": address, "name": name, "connected": False,
+        "id": address, "name": public, "original_name": original,
+        "log_name": logger.base, "connected": False,
         "error": "paused" if is_paused else "starting",
         "error_detail": None, "updated": seed_updated, "polls": 0,
         "data": dict(seed_data), "restored": bool(seed_data),
@@ -3296,12 +3601,12 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
             return False
         DEVICES[address] = entry
     origin = "  (restored)" if last else ("  (added manually)" if manual else "")
-    log_event(f"{name}  {address}" + (f"  {rssi} dBm" if rssi is not None else "")
+    log_event(f"{public}  {address}" + (f"  {rssi} dBm" if rssi is not None else "")
               + origin + ("  (last data restored)" if seed_data else "")
               + ("  (monitoring paused)" if is_paused else ""))
     save_known_devices(force=True)
     if not is_paused:
-        task = asyncio.create_task(worker(address, name))
+        task = asyncio.create_task(worker(address, public))
         with LOCK:
             if address in DEVICES:
                 DEVICES[address]["task"] = task
@@ -3417,7 +3722,9 @@ class Handler(BaseHTTPRequestHandler):
             shared_only = (q.get("scope") or [""])[0] == "shared"
             with LOCK:
                 visibility = remote_visibility()
-                full_lookup = device_lookup(visibility)
+                shared_only = (q.get("scope") or [""])[0] == "shared"
+                merge = merge_same_device() and not shared_only
+                full_lookup = device_lookup(visibility, merge=merge)
                 scan_items = []
                 for it in scan_air_items():
                     e = DEVICES.get(it["address"])
@@ -3432,7 +3739,8 @@ class Handler(BaseHTTPRequestHandler):
                     (get_config().get("server") or {}).get("allowRemoteScan"))
                 if shared_only:
                     shared_devices, shared_groups = shared_access()
-                    devs = [d for d in public_devices(visibility, include_hidden=True)
+                    devs = [d for d in public_devices(visibility, include_hidden=True,
+                                                     merge=False)
                             if d.get("server") == "local" and d.get("id") in shared_devices]
                     by_id = {i: e for i, e in full_lookup[0].items()
                              if i in shared_devices and e.get("server") == "local"}
@@ -3470,7 +3778,7 @@ class Handler(BaseHTTPRequestHandler):
                     scan_payload["ts"] = SCAN.get("ts") or 0
                     servers = []
                 else:
-                    devs = public_devices(visibility)
+                    devs = public_devices(visibility, merge=True)
                     scan_payload["seen_total"] = len(scan_payload["seen"])
                     scan_payload["seen"] = scan_payload["seen"][:SEEN_PREVIEW]
                     for g in GROUPS:
@@ -3702,6 +4010,11 @@ class Handler(BaseHTTPRequestHandler):
 
             frm, to = bound("from"), bound("to")
             shared_only = (q.get("scope") or [""])[0] == "shared"
+            if not shared_only and merge_same_device():
+                merged = merged_device_history(ident, window, frm, to)
+                if merged is not None:
+                    self._send(json.dumps({"id": ident, **merged}).encode())
+                    return
             sid, addr = split_device_id(ident)
             if shared_only:
                 with LOCK:
@@ -3715,45 +4028,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
             srv = server_by_id(sid) if sid != "local" else None
             if srv:
-                vd, vg, hd, hg = _visibility_parts(remote_visibility().get(sid))
-                remote_payload = (REMOTE.get(sid) or {}).get("data") or {}
-                group = next((g for g in remote_payload.get("groups") or []
-                              if isinstance(g, dict) and str(g.get("id")) == addr), None)
-                if ((group is not None and (str(group.get("id")) in hg
-                                            or not _remote_group_allowed(group, vg)))
-                        or (group is None and (addr in hd
-                                               or (vd is not None and addr not in vd)))):
-                    self._send(json.dumps({"id": ident, "points": [], "from": None,
-                                           "to": None, "step": 0,
-                                           "error": "not shared"}).encode())
-                    return
-                params = {"id": addr, "window": window, "scope": "shared"}
-                if frm is not None:
-                    params["from"] = frm
-                if to is not None:
-                    params["to"] = to
-                query = urlencode(params)
-                key = (sid, addr, query)
-                now = time.monotonic()
-                cached = HISTORY_PROXY_CACHE.get(key)
-                if cached and cached[0] > now:
-                    payload = cached[1]
-                elif (REMOTE.get(sid) or {}).get("status") == "offline":
+                payload = remote_history_payload(sid, addr, window, frm, to)
+                if payload is None:
                     payload = {"points": [], "from": None, "to": None,
-                               "step": 0, "error": "server offline"}
-                else:
-                    try:
-                        payload = http_json(remote_base(srv) + "/api/history?" + query,
-                                            timeout=5.0, token=srv.get("token"))
-                    except Exception as exc:
-                        payload = {"points": [], "from": None, "to": None,
-                                   "step": 0, "error": str(exc) or type(exc).__name__}
-                    HISTORY_PROXY_CACHE[key] = (now + HISTORY_PROXY_TTL, payload)
-                    if len(HISTORY_PROXY_CACHE) > 256:
-                        for old in list(HISTORY_PROXY_CACHE)[:128]:
-                            HISTORY_PROXY_CACHE.pop(old, None)
-                payload = dict(payload)
-                payload["server"] = sid
+                               "step": 0, "error": "server unavailable"}
             else:
                 payload = get_history(ident, window, frm, to)
             self._send(json.dumps({"id": ident, **payload}).encode())
@@ -4426,6 +4704,8 @@ class Handler(BaseHTTPRequestHandler):
                             entry.update(connected=False, error="paused",
                                          error_detail=None)
                     saved_name = entry.get("name") or addr
+                    saved_original = entry.get("original_name") or saved_name
+                    saved_log = entry.get("log_name")
                     saved_shared = bool(entry.get("shared"))
                     saved_paused = bool(entry.get("paused"))
                 if name:
@@ -4433,6 +4713,9 @@ class Handler(BaseHTTPRequestHandler):
                         rec = LAST_VALUES.get(addr)
                         if isinstance(rec, dict):
                             rec["name"] = saved_name
+                            rec["original_name"] = saved_original
+                            if saved_log:
+                                rec["log_name"] = saved_log
                 save_known_devices(force=True)
                 if hidden is not None:
                     set_device_hidden(addr, bool(hidden))
@@ -4440,7 +4723,9 @@ class Handler(BaseHTTPRequestHandler):
                     coro = pause_device(addr) if paused else resume_device(addr)
                     asyncio.run_coroutine_threadsafe(coro, MAIN_LOOP)
                 self._send(json.dumps({"ok": True, "address": addr,
-                                       "name": saved_name, "shared": saved_shared,
+                                       "name": saved_name,
+                                       "original_name": saved_original,
+                                       "shared": saved_shared,
                                        "paused": saved_paused,
                                        "hidden": bool(hidden)}).encode())
             except Exception as exc:
@@ -4575,7 +4860,7 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     group = make_group({"id": new_id, "name": name, "mode": mode,
                                         "members": namespaced, "shared": shared})
-                    group["data"] = aggregate(group, device_lookup(remote_visibility()))
+                    group["data"] = aggregate(group, device_lookup(remote_visibility(), merge=merge_same_device()))
                     GROUPS.append(group)
                     payload = groups_payload()
                 save_groups_file(payload)
@@ -4665,7 +4950,7 @@ class Handler(BaseHTTPRequestHandler):
             items = [g for g in items if isinstance(g, dict) and g.get("name")]
             saved = set_groups(items)
             with LOCK:
-                lookup = device_lookup(remote_visibility())
+                lookup = device_lookup(remote_visibility(), merge=merge_same_device())
                 for g in GROUPS:
                     g["data"] = aggregate(g, lookup)
             self._send(json.dumps({"ok": True, "groups": saved}).encode())
@@ -4763,7 +5048,7 @@ async def run(args):
     migrate_group_members()
     with LOCK:
         DISCOVERY_DONE = True
-        lookup = device_lookup(remote_visibility())
+        lookup = device_lookup(remote_visibility(), merge=merge_same_device())
         for g in GROUPS:
             g["data"] = aggregate(g, lookup)
     if not count:

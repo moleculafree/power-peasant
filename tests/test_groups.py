@@ -53,6 +53,43 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(agg["soc"], 40)
         self.assertAlmostEqual(agg["power_w"], 39.3)
 
+    def test_member_remaining_above_fcc_does_not_inflate_group_soc(self):
+        # B02556 reports 105.54 Ah remaining for a 100.66 Ah pack; the bank
+        # falls back to its SOC (99 %), like the battery page, so it must not
+        # show 100 %.
+        devices = {
+            "a": device("A", soc=99, remaining_ah=105.54, fcc_ah=100.66),
+            "b": device("B", soc=94, remaining_ah=95.34, fcc_ah=100.43),
+        }
+        g = {"members": ["A", "B"], "mode": "parallel"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertEqual(agg["remaining_ah"], 194.99)
+        self.assertEqual(agg["fcc_ah"], 201.09)
+        self.assertEqual(agg["soc"], 97)
+
+    def test_series_uses_soc_when_remaining_above_fcc(self):
+        devices = {
+            "a": device("A", soc=90, remaining_ah=105.0, fcc_ah=100.0),
+            "b": device("B", soc=95, remaining_ah=95.0, fcc_ah=100.0),
+        }
+        g = {"members": ["A", "B"], "mode": "series"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertEqual(agg["remaining_ah"], 90.0)
+        self.assertEqual(agg["soc"], 90)
+
+    def test_missing_soc_falls_back_to_fcc(self):
+        devices = {"a": device("A", soc=None, remaining_ah=105.0, fcc_ah=100.0)}
+        g = {"members": ["A"], "mode": "parallel"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertEqual(agg["remaining_ah"], 100.0)
+        self.assertEqual(agg["soc"], 100)
+
     def test_series_averages_current_and_uses_min_capacity(self):
         devices = {"a": device("A", current_a=1.0), "b": device("B", current_a=2.0)}
         g = {"members": ["A", "B"], "mode": "series"}
@@ -174,6 +211,17 @@ class GroupTimeTest(unittest.TestCase):
             agg = pq.aggregate(g)
 
         self.assertAlmostEqual(agg["time_empty_sec"], 80.0 / 3.0 * 3600.0, places=0)
+        self.assertIsNone(agg["time_full_sec"])
+
+    def test_parallel_discharge_uses_soc_when_remaining_above_fcc(self):
+        devices = {
+            "a": device("A", soc=50, current_a=-1.0, remaining_ah=120.0, fcc_ah=100.0),
+        }
+        g = {"members": ["A"], "mode": "parallel"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertEqual(agg["time_empty_sec"], 50.0 * 3600.0)
         self.assertIsNone(agg["time_full_sec"])
 
     def test_series_discharge_uses_weakest_battery(self):

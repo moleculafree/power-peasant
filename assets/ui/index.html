@@ -23,8 +23,18 @@
   <div class="scanleft">
     <button class="iconbtn aboutbtn" id="aboutbtn" data-i18n-title="aboutTitle" data-i18n-aria="aboutTitle" aria-label="About"><img src="logo.png" alt=""></button>
   </div>
-  <button class="iconbtn menu-btn" id="menubtn" aria-controls="scanmenu" aria-expanded="false"
-          data-i18n-title="menu" data-i18n-aria="menu" aria-label="Menu" title="Menu">☰</button>
+  <div class="scanright">
+    <div class="addwrap">
+      <button type="button" class="iconbtn menu-btn addbtn" id="addmenu" aria-haspopup="menu" aria-expanded="false"
+              data-i18n-title="addMenu" data-i18n-aria="addMenu">＋</button>
+      <div class="addmenu" id="addmenu-list" role="menu">
+        <button type="button" class="menuitem" id="addbat" role="menuitem"></button>
+        <button type="button" class="menuitem" id="addgrp" role="menuitem"></button>
+      </div>
+    </div>
+    <button class="iconbtn menu-btn" id="menubtn" aria-controls="scanmenu" aria-expanded="false"
+            data-i18n-title="menu" data-i18n-aria="menu" aria-label="Menu" title="Menu">☰</button>
+  </div>
   <div class="scanmenu" id="scanmenu">
     <div class="menulist">
       <button type="button" class="menuitem" id="menusettings">
@@ -209,7 +219,7 @@
       </div>
     </div>
     <div class="devsection">
-      <div class="field"><label data-i18n="name">Назва</label><input id="devname"></div>
+      <div class="field"><label data-i18n="publicName">Публічна назва</label><input id="devname"></div>
       <label class="switchrow" id="devsharerow">
         <input type="checkbox" id="devshare">
         <span class="switch" aria-hidden="true"></span>
@@ -227,6 +237,7 @@
     <div class="devsection">
       <div class="devsectiontitle" data-i18n="batteryDetails">Дані батареї</div>
       <div class="devgrid">
+        <div class="devitem"><span class="devlabel" data-i18n="originalName">Оригінальна назва</span><span class="devvalue" id="devorigin"></span></div>
         <div class="devitem"><span class="devlabel" data-i18n="mac">MAC</span><span class="devvalue" id="devmac"></span></div>
         <div class="devitem"><span class="devlabel" data-i18n="srvVersion">Версія</span><span class="devvalue" id="devver"></span></div>
         <div class="devitem"><span class="devlabel" data-i18n="protocol">Протокол</span><span class="devvalue" id="devproto"></span></div>
@@ -234,6 +245,7 @@
         <div class="devitem"><span class="devlabel" data-i18n="serverLabel">Сервер</span><span class="devvalue" id="devserver"></span></div>
         <div class="devitem"><span class="devlabel" data-i18n="lastUpdate">Останнє оновлення</span><span class="devvalue" id="devupdated"></span></div>
         <div class="devitem full"><span class="devlabel" data-i18n="visGroups">Групи</span><span class="devgroups" id="devgroups"></span></div>
+        <div class="devitem full"><span class="devlabel" data-i18n="sources">Джерела</span><span class="devgroups" id="devsources"></span></div>
       </div>
     </div>
     <div class="devsection" id="devdiag">
@@ -388,6 +400,12 @@
 
           <div class="sec" data-i18n="secRemoteServers">Віддалені сервери</div>
           <div class="field"><label data-i18n="srvRemotePoll">Опитування віддалених серверів, с</label><input type="number" step="0.5" min="1" max="30" id="cfgRemotePoll"></div>
+
+          <div class="sec" data-i18n="secMerge">Дані пристроїв</div>
+          <label class="switchrow full"><input type="checkbox" id="cfgMerge">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="mergeSameDevice">Об'єднувати ту саму батарею з кількох серверів</span></label>
+          <div class="hint full" data-i18n="mergeSameDeviceHint">Дані локального й віддалених джерел читаються як один потік: локальне має пріоритет, віддалене заповнює прогалини. CSV-файли лишаються окремими; спільний доступ — за джерелами. Групи завжди рахують одну адресу один раз; перемикач керує об'єднанням live-даних і графіків.</div>
 
           <div class="sec" data-i18n="secRaw">Діагностика: raw-пакети</div>
           <label class="switchrow full"><input type="checkbox" id="cfgRawLog">
@@ -817,7 +835,10 @@ function archiveText(x, err){
 }
 function deviceMeta(x){
   if(!x) return '';
+  const original = (x.original_name && x.original_name !== x.name)
+    ? `${t('originalName')}: ${x.original_name}` : '';
   return [x.paused ? t('monitorPaused') : '', x.error_detail,
+          original,
           (x.rtt_ms !== null && x.rtt_ms !== undefined)
             ? t('bleRtt', {rtt: fmt(x.rtt_ms, 0), n: x.misses || 0}) : '',
           x.protocol_label ? `BMS ${x.protocol_label}` : '',
@@ -1702,7 +1723,24 @@ function btMessage(b){
   if(b.reason === 'off') return t('btOff');
   if(b.reason === 'no_adapter') return t('btNoAdapter');
   if(b.reason === 'denied') return t('btDenied');
+  if(b.reason === 'unavailable') return t('btUnavailable');
   return t('btError', {msg: b.message || 'unknown'});
+}
+
+function deviceErrorText(x){
+  const err = x && x.error;
+  if(!err) return '';
+  const code = String(err);
+  if(code === 'bt_off') return t('btOff');
+  if(code === 'bt_no_adapter') return t('btNoAdapter');
+  if(code === 'bt_denied') return t('btDenied');
+  if(code === 'bt_unavailable') return t('btUnavailable');
+  // entries saved before the error codes: recognise the raw Bleak text
+  if(/Bluetooth radio is not powered|powered off/i.test(code)) return t('btOff');
+  if(/No Bluetooth adapter|no adapter/i.test(code)) return t('btNoAdapter');
+  if(/denied/i.test(code)) return t('btDenied');
+  if(/BleakBluetoothNotAvailableError/i.test(code)) return t('btUnavailable');
+  return err;
 }
 
 function btShort(b){
@@ -1788,6 +1826,22 @@ function renderServerWarnings(){
   showInfoLines(lines);
 }
 
+function mergeSources(x){
+  return (x && Array.isArray(x.sources) ? x.sources : [])
+    .map(s => s && (s.server_name || s.name || s.id))
+    .filter(Boolean);
+}
+
+function deviceCanonical(d){
+  const id = String((d && (d.address || d.id)) || '');
+  return id.split('/').pop().toUpperCase();
+}
+
+function mergeTitle(x){
+  const list = mergeSources(x);
+  return list.length > 1 ? t('mergedSources', {list: list.join(' + ')}) : '';
+}
+
 function chip(x){
   const st = connState(x);
   const on = st === 'live';
@@ -1795,11 +1849,16 @@ function chip(x){
   const name = x.name || '';
   const short = name;
   const cap = capLabel(x);
-  const title = (has && !on) ? archiveTitle(x) : name;
+  const original = (x.original_name && x.original_name !== name)
+    ? `\n${t('originalName')}: ${x.original_name}` : '';
+  const merge = mergeTitle(x);
+  const title = ((has && !on) ? archiveTitle(x) : name + original)
+    + (merge ? `\n${merge}` : '');
+  const delTitle = x.kind === 'group' ? t('delGroup') : t('delBattery');
   return `<div class="chip ${x.kind==='group'?'grp':''} ${x.id===sel?'sel':''} ${has&&!on?'stale':''}" data-id="${x.id}" aria-busy="${st==='connecting'}" title="${esc(title)}">
     <span class="dot ${on?'on':(st==='offline'?'off':(st==='paused'?'paused':'wait'))}"></span>
     <span class="nm" title="${esc(name)}">${short}${cap ? ' <span class="cap">'+cap+'</span>' : ''}</span>${serverBadge(x)}
-    <span class="soc">${has ? x.data.soc+'%' : '--'}</span>${x.shared ? `<span class="chipshare" title="${esc(t('share'))}">⇄</span>` : ''}
+    <span class="soc">${has ? x.data.soc+'%' : '--'}</span>${x.shared ? `<span class="chipshare" title="${esc(t('share'))}">⇄</span>` : ''}${x.merged ? `<span class="chipmerge" title="${esc(merge)}">⧉</span>` : ''}<button type="button" class="chipdel" title="${esc(delTitle)}" aria-label="${esc(delTitle)}">×</button>
   </div>`;
 }
 
@@ -1814,12 +1873,30 @@ function fmtDuration(sec){
   return days > 0 ? `${days}d ${hh}:${mm}` : `${hh}:${mm}`;
 }
 
+function remainingFromSoc(d){
+  // true when the raw counter is unusable and the SOC is a valid fallback
+  const rem = Number(d && d.remaining_ah);
+  const fcc = Number(d && d.fcc_ah);
+  if(!(isFinite(rem) && isFinite(fcc) && fcc > 0 && rem > fcc)) return false;
+  const soc = d && d.soc !== null && d.soc !== undefined ? Number(d.soc) : NaN;
+  return isFinite(soc) && soc >= 0 && soc <= 100;
+}
+
 function saneRemaining(d){
   const rem = Number(d && d.remaining_ah);
   const fcc = Number(d && d.fcc_ah);
   if(!isFinite(rem)) return rem;
+  // a BMS coulomb counter above FCC is not usable: fall back to the SOC the
+  // battery reports (it matches the brand app), or to FCC when SOC is absent
+  if(remainingFromSoc(d)) return Number(d.soc) / 100 * fcc;
   if(isFinite(fcc) && fcc > 0 && rem > fcc) return fcc;
   return rem;
+}
+
+function remOverCapText(d, rem, fcc){
+  return t(remainingFromSoc(d) ? 'remOverCapSoc' : 'remOverCapFcc',
+           {rem:fmt(rem,2), fcc:fmt(fcc,2),
+            shown:fmt(saneRemaining(d),2)});
 }
 
 function remOverCapacity(d){
@@ -1834,8 +1911,7 @@ function anomaliesFor(d){
   const rem = Number(d.remaining_ah);
   const fcc = Number(d.fcc_ah);
   if(isFinite(rem) && isFinite(fcc) && fcc > 0 && rem > fcc + 0.05)
-    out.push({code:'rem_gt_fcc',
-              text:t('remOverCap', {rem:fmt(rem,2), fcc:fmt(fcc,2)})});
+    out.push({code:'rem_gt_fcc', text:remOverCapText(d, rem, fcc)});
   const soc = Number(d.soc);
   if(d.soc !== null && d.soc !== undefined && isFinite(soc) && (soc < 0 || soc > 100))
     out.push({code:'soc_range', text:t('warnSocRange', {soc})});
@@ -1885,13 +1961,7 @@ function groupTimeEstimate(d){
 
 function renderChips(){
   if(!$('chipitems')){
-    $('chips').innerHTML = `<div class="chipbtns" id="chipbtns">
-         <button type="button" class="chip add chipbtn" id="addmenu" aria-haspopup="menu" aria-expanded="false">＋</button>
-         <div class="addmenu" id="addmenu-list" role="menu">
-           <button type="button" class="menuitem" id="addbat" role="menuitem"></button>
-           <button type="button" class="menuitem" id="addgrp" role="menuitem"></button>
-         </div>
-       </div><div id="chipitems"></div>`;
+    $('chips').innerHTML = '<div id="chipitems"></div>';
     wireAddMenu();
   }
   $('addmenu').title = t('addMenu');
@@ -1899,7 +1969,15 @@ function renderChips(){
   $('addbat').textContent = t('addBat');
   $('addgrp').textContent = t('addGroup');
   $('chipitems').innerHTML = groups.map(chip).join('') + devices.map(chip).join('');
-  document.querySelectorAll('.chip[data-id]').forEach(el => el.onclick = () => select(el.dataset.id));
+  document.querySelectorAll('.chip[data-id]').forEach(el => {
+    el.onclick = () => select(el.dataset.id);
+    const del = el.querySelector('.chipdel');
+    if(del) del.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      deleteChip(el.dataset.id);
+    };
+  });
 }
 
 function wireAddMenu(){
@@ -2248,9 +2326,12 @@ function memberRow(m){
   const paused = !!m.paused;
   const meta = [m.protocol_label, m.bms_version ? `v${m.bms_version}` : '']
     .filter(Boolean).join(' · ');
+  const merge = mergeTitle(m);
+  const mergeBadge = (m.sources && m.sources.length > 1)
+    ? `<span class="badge grp" title="${esc(merge)}">⧉ ${m.sources.length}</span>` : '';
   return `<div class="row mem ${has && !on ? 'stale' : ''}" data-dev="${known ? m.id : ''}"
        title="${has && !on ? esc(archiveTitle(m)) : ''}">
-    <div><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}"></span> ${m.name || ''}${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}</div>
+    <div><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}"></span> ${m.name || ''}${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}${mergeBadge}</div>
     <div class="num">${has ? fmt(m.pack_v,3)+' V' : '--'}</div>
     <div class="num">${has ? (m.current_a>0?'+':'')+fmt(m.current_a,2)+' A' : '--'}</div>
     <div class="num">${has ? m.soc+' %' : '--'}</div>
@@ -2304,9 +2385,10 @@ function render(){
     : t('liveStatus', {time:new Date(x.updated*1000).toLocaleTimeString(), n:x.polls});
   else if(x.paused) statusText = archiveText(x, t('monitorPaused'));
   else if(avail){
-    const err = x.error && !/^(starting|scanning|connecting)/.test(String(x.error)) ? x.error : '';
+    const err = x.error && !/^(starting|scanning|connecting)/.test(String(x.error))
+      ? deviceErrorText(x) : '';
     statusText = archiveText(x, err || t('noLink'));
-  } else statusText = x.error || t(st === 'offline' ? 'noLink' : 'connecting');
+  } else statusText = deviceErrorText(x) || t(st === 'offline' ? 'noLink' : 'connecting');
   if(g && !on && x && x.data && x.data.members_total > 0){
     statusText = `[${x.data.online || 0}/${x.data.members_total}] · ${statusText}`;
   }
@@ -2326,7 +2408,7 @@ function render(){
     : '';
   $('rem').textContent = avail ? fmt(saneRemaining(d),2) : '--';
   $('rem').title = avail && remOverCapacity(d)
-    ? t('remOverCap', {rem: fmt(d.remaining_ah,2), fcc: fmt(d.fcc_ah,2)}) : '';
+    ? remOverCapText(d, d.remaining_ah, d.fcc_ah) : '';
   const anomalies = (avail && !g) ? anomaliesFor(d) : [];
   const anomalyFor = code => anomalies.find(a => a.code === code);
   setWarn($('warnRem'), anomalyFor('rem_gt_fcc'));
@@ -2941,6 +3023,11 @@ function openModal(group){
     });
   }
   const pool = [...poolMap.values()];
+  const dupes = {};
+  pool.forEach(d => {
+    const key = deviceCanonical(d);
+    dupes[key] = (dupes[key] || 0) + 1;
+  });
   $('mtitle').textContent = group ? t('editGroup') : t('newGroup');
   $('gname').value = group ? group.name : '';
   $('gshare').checked = group ? (!remote && !!group.shared) : false;
@@ -2959,7 +3046,7 @@ function openModal(group){
         const meta = [d.protocol_label, d.bms_version ? `v${d.bms_version}` : '']
           .filter(Boolean).join(' · ');
         return `<label><input type="checkbox" value="${esc(value)}" ${members.has(value)?'checked':''}>
-          <span class="nm" title="${esc(d.name)}">${esc(d.name)}${meta ? ` <span class="membadge">${esc(meta)}</span>` : ''}${serverBadge(d)}</span>
+          <span class="nm" title="${esc(d.name)}">${esc(d.name)}${meta ? ` <span class="membadge">${esc(meta)}</span>` : ''}${serverBadge(d)}${(d.merged || dupes[deviceCanonical(d)] > 1) ? `<span class="badge grp" title="${esc(mergeTitle(d) || t('merged'))}">⧉</span>` : ''}</span>
           <span class="st">${d.connected ? t('online') : t('offline')}</span></label>`;
       }).join('')
     : `<div style="padding:10px 12px" class="mut">${t('noDevices')}</div>`;
@@ -3101,6 +3188,9 @@ function openDevice(x){
   $('devtitle').textContent = t('editBattery');
   $('devname').value = x.name || '';
   $('devname').disabled = remote;
+  const original = x.original_name || x.name || '';
+  $('devorigin').textContent = original || '—';
+  $('devorigin').title = original;
   const direct = (x.shared_direct === undefined) ? !!x.shared : !!x.shared_direct;
   const via = Array.isArray(x.shared_via) ? x.shared_via.filter(Boolean) : [];
   $('devshare').checked = direct;
@@ -3124,7 +3214,7 @@ function openDevice(x){
   const st = connState(x);
   const status = st === 'live' ? t('online')
     : st === 'paused' ? t('monitorPaused')
-    : st === 'offline' ? (x.error || t('offline'))
+    : st === 'offline' ? (deviceErrorText(x) || t('offline'))
     : t('connecting');
   const dot = st === 'live' ? 'on'
     : (st === 'offline' ? 'off' : (st === 'paused' ? 'paused' : 'wait'));
@@ -3142,7 +3232,15 @@ function openDevice(x){
     Array.isArray(g.members) && g.members.some(m => memberKeys.has(String(m))));
   $('devgroups').innerHTML = memberOf.length
     ? memberOf.map(g => `<span class="devgroup">${esc(g.name)}</span>`).join('')
-    : `<span class="mut">${esc(t('visNoGroups'))}</span>`;
+    : `<span class="mut">—</span>`;
+  const sources = Array.isArray(x.sources) ? x.sources : [];
+  $('devsources').innerHTML = sources.length
+    ? sources.map(s => {
+        const label = s.server_name || s.name || s.id || '';
+        const state = s.connected ? '' : ` · ${t('offline')}`;
+        return `<span class="devgroup" title="${esc(s.original_name || s.name || '')}">${esc(label)}${esc(state)}</span>`;
+      }).join('')
+    : `<span class="mut">—</span>`;
   $('devsave').style.display = remote ? 'none' : '';
   $('devsave').disabled = false;
   $('devmodal').classList.add('show');
@@ -3168,6 +3266,31 @@ async function saveDevice(){
     showToast(t('viewSaveFailed'), true);
   }
 }
+
+async function deleteChip(id){
+  setMenu(false);
+  closeAddMenu();
+  const key = String(id);
+  const item = (groups || []).find(g => String(g.id) === key)
+            || (devices || []).find(d => String(d.id) === key);
+  if(!item) return;
+  const keep = sel;
+  if(item.kind === 'group'){
+    editing = item;
+    await deleteGroup();
+  } else {
+    editingDevice = item;
+    await deleteDevice();
+  }
+  // deleting an unselected chip must not drop the page the user was on
+  if(keep && String(keep) !== key &&
+     ((groups || []).some(g => String(g.id) === String(keep)) ||
+      (devices || []).some(d => String(d.id) === String(keep)))){
+    sel = keep;
+    render();
+  }
+}
+
 
 async function deleteDevice(){
   const x = editingDevice;
@@ -3331,6 +3454,7 @@ function openSettings(){
   $('cfgRawLog').checked = !!srv.rawLog;
   $('cfgRawDays').value = srv.rawLogDays ?? 7;
   $('cfgRawArchive').checked = srv.rawMode !== 'delete';
+  $('cfgMerge').checked = !!(cfg && cfg.data && cfg.data.mergeSameDevice);
   syncRawControls();
   setCfgTab(cfgTab);
   $('cfgmodal').classList.add('show');
@@ -3369,7 +3493,8 @@ function settingsBody(){
               rawLog: $('cfgRawLog').checked,
               rawLogDays: numv('cfgRawDays', 7),
               rawMode: $('cfgRawArchive').checked ? 'archive' : 'delete' },
-    servers: { pollIntervalSec: numv('cfgRemotePoll', 2) }
+    servers: { pollIntervalSec: numv('cfgRemotePoll', 2) },
+    data: { mergeSameDevice: $('cfgMerge').checked }
   };
 }
 
@@ -3527,7 +3652,7 @@ document.addEventListener('click', e => {
   if($('scanmenu').classList.contains('open') && !e.target.closest('.scanbar')) setMenu(false);
 });
 document.addEventListener('click', e => {
-  if(e.target.closest('#chipbtns')) return;
+  if(e.target.closest('.addwrap')) return;
   closeAddMenu();
 });
 document.addEventListener('keydown', e => {

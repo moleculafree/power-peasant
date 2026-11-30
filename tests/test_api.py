@@ -96,6 +96,18 @@ class ApiTestCase(unittest.TestCase):
                     if s["id"] == sid)
 
 
+class MergeSettingApiTest(ApiTestCase):
+    def test_merge_same_device_setting_is_saved(self):
+        status, data = self.post("/api/config", {"data": {"mergeSameDevice": True}})
+        self.assertEqual(status, 200)
+        self.assertTrue(data.get("ok"))
+        self.assertTrue(pq.get_config()["data"]["mergeSameDevice"])
+
+        status, data = self.post("/api/config", {"data": {"mergeSameDevice": False}})
+        self.assertEqual(status, 200)
+        self.assertFalse(pq.get_config()["data"]["mergeSameDevice"])
+
+
 class TokenApiTest(ApiTestCase):
     def test_local_token_is_generated_and_persisted(self):
         status, data = self.post("/api/server/token", {"generate": True})
@@ -187,8 +199,8 @@ class ServerRegistryApiTest(ApiTestCase):
 
 class DeviceApiTest(ApiTestCase):
     def _device(self, shared=False):
-        pq.DEVICES["aa"] = {"name": "A", "manual": True, "updated": 1.0,
-                            "shared": shared}
+        pq.DEVICES["aa"] = {"name": "A", "original_name": "BMS-1", "manual": True,
+                            "updated": 1.0, "shared": shared}
 
     def test_share_is_persisted_to_devices_json(self):
         self._device()
@@ -207,6 +219,7 @@ class DeviceApiTest(ApiTestCase):
 
         self.assertEqual(status, 200)
         self.assertEqual(pq.DEVICES["aa"]["name"], "New")
+        self.assertEqual(pq.DEVICES["aa"]["original_name"], "BMS-1")
         self.assertTrue(pq.DEVICES["aa"]["shared"])
         self.assertIn("aa", pq.get_config()["ui"]["hiddenDevices"])
 

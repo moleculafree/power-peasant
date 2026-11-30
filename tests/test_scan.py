@@ -133,5 +133,24 @@ class ScanLockTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 2)
 
 
+class BtFailureTest(unittest.TestCase):
+    def test_powered_off_maps_to_a_ui_code(self):
+        if pq.BleakBluetoothNotAvailableError is None:
+            self.skipTest("bleak is not available")
+        exc = pq.BleakBluetoothNotAvailableError(
+            "Bluetooth radio is not powered on. Turn on Bluetooth and try again.",
+            pq.BleakBluetoothNotAvailableReason.POWERED_OFF)
+        self.assertEqual(pq._bt_failure(exc)[0], "off")
+        self.assertEqual(pq._device_error(exc), "bt_off")
+
+    def test_raw_powered_off_text_is_recognised(self):
+        exc = Exception("Bluetooth radio is not powered on. Turn on Bluetooth and try again.")
+        self.assertEqual(pq._bt_failure(exc)[0], "off")
+        self.assertEqual(pq._device_error(exc), "bt_off")
+
+    def test_unknown_error_keeps_its_text(self):
+        self.assertEqual(pq._device_error(ValueError("boom")), "ValueError: boom")
+
+
 if __name__ == "__main__":
     unittest.main()
