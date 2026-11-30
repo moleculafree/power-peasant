@@ -136,6 +136,16 @@ class ScanPayloadApiTest(ApiTestCase):
         finally:
             conn.close()
 
+    def test_scan_preview_is_capped(self):
+        for i in range(150):
+            addr = f"AA:BB:CC:DD:{i // 256:02X}:{i % 256:02X}"
+            pq.SEEN[addr] = {"address": addr, "name": f"P-12100-{i:04d}",
+                             "last_seen": float(i), "count": 1, "last_rssi": -60}
+        status, data = self.get("/api/data?scan=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["scan"]["seen"]), 100)
+        self.assertEqual(data["scan"]["seen_total"], 150)
+
     def test_scan_history_is_opt_in(self):
         pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12345",
                             "last_seen": 1.0, "count": 1, "last_rssi": -50}
