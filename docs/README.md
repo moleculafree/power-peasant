@@ -15,8 +15,9 @@
 | Driver contract | [`scripts/protocols/base.py`](../scripts/protocols/base.py) | — |
 | Driver registry | [`scripts/protocols/registry.py`](../scripts/protocols/registry.py) | `base.py`, `pq.py` |
 | Power Queen / Redodo / LiTime driver | [`scripts/protocols/pq.py`](../scripts/protocols/pq.py) | `base.py` |
-| Orchestration, HTTP API, federation | [`scripts/pq_monitor.py`](../scripts/pq_monitor.py) | `bms_ble`, `raw_log`, `registry`, `device_merge` |
+| Orchestration, HTTP API, federation | [`scripts/pq_monitor.py`](../scripts/pq_monitor.py) | `bms_ble`, `raw_log`, `registry`, `device_merge`, `http_pool` |
 | Merged device data | [`scripts/device_merge.py`](../scripts/device_merge.py) (`DeviceSource`, `MergePolicy`, `LogicalDevice`, `DeviceMergeService`) | local `DEVICES`, remote `REMOTE`, `data.mergeSameDevice` |
+| Remote JSON transport | [`scripts/http_pool.py`](../scripts/http_pool.py) | `http.client` |
 | Dashboard | [`assets/ui/index.html`](../assets/ui/index.html) | HTTP API, [`assets/ui/i18n/uk.json`](../assets/ui/i18n/uk.json) |
 | Tests | [`tests/`](../tests/) | `scripts/`, `assets/`, `packaging/` |
 

@@ -8,6 +8,7 @@ remote `REMOTE` cache are turned into `DeviceSource` values, then a
 from __future__ import annotations
 
 from dataclasses import dataclass
+import threading
 import time
 
 
@@ -158,13 +159,42 @@ class LogicalDevice:
         return [s.meta() for s in self.sources]
 
 
+class MergedHistoryCache:
+    """Small thread-safe cache keyed by range and source version."""
+
+    def __init__(self, max_entries: int = 128):
+        self._lock = threading.Lock()
+        self._max = max(8, int(max_entries))
+        self._data: dict[tuple, tuple] = {}
+
+    def get(self, key: tuple, version: tuple):
+        with self._lock:
+            item = self._data.get(key)
+            if item is not None and item[0] == version:
+                return item[1]
+        return None
+
+    def put(self, key: tuple, version: tuple, payload: dict):
+        with self._lock:
+            self._data.pop(key, None)
+            self._data[key] = (version, payload)
+            if len(self._data) > self._max:
+                for old in list(self._data)[:len(self._data) - self._max]:
+                    self._data.pop(old, None)
+
+    def clear(self):
+        with self._lock:
+            self._data.clear()
+
+
 class DeviceMergeService:
     """Builds logical devices and applies one merged snapshot to DTOs."""
 
     def __init__(self, poll_interval: float = 2.0, bucket_sec: float = 2.0,
-                 label=None):
+                 label=None, history_cache: MergedHistoryCache | None = None):
         self.policy = MergePolicy(poll_interval, bucket_sec)
         self.label = label or (lambda sid: "Local" if sid == "local" else sid)
+        self.history_cache = history_cache or MergedHistoryCache()
 
     def source_map(self, devices: dict,
                    remote: dict) -> dict[str, list[DeviceSource]]:
@@ -196,6 +226,11 @@ class DeviceMergeService:
                         remote: dict) -> dict[str, LogicalDevice]:
         return {canonical: LogicalDevice(canonical, sources, self.policy)
                 for canonical, sources in self.source_map(devices, remote).items()}
+
+    def logical_device(self, canonical: str, devices: dict,
+                       remote: dict) -> LogicalDevice | None:
+        sources = self.source_map(devices, remote).get(canonical) or []
+        return LogicalDevice(canonical, sources, self.policy) if sources else None
 
     def apply(self, entry: dict, logical: LogicalDevice | None,
               snapshots: dict | None = None,
@@ -229,3 +264,16 @@ class DeviceMergeService:
 
     def merge_history(self, items: list[tuple[DeviceSource, dict]]) -> dict:
         return self.policy.merge_history(items)
+
+    @staticmethod
+    def history_version(sources: list[DeviceSource]) -> tuple:
+        return tuple(sorted((s.source_id, s.updated, s.connected, s.paused)
+                            for s in sources))
+
+    def cached_history(self, key: tuple, version: tuple, loader) -> dict:
+        cached = self.history_cache.get(key, version)
+        if cached is not None:
+            return cached
+        payload = loader()
+        self.history_cache.put(key, version, payload)
+        return payload

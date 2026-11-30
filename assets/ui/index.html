@@ -904,16 +904,21 @@ function applyData(s){
     battTs = scan.ts; renderBatteryList();
   }
   if($('smodal').classList.contains('show')) renderScan();
+  if($('bmodal').classList.contains('show')) renderBatteryList();
   if($('srvmodal').classList.contains('show')) refreshServerBadges();
   bootGate(s);
   maybePromptEmpty();
 }
 
 async function poll(){
+  if(document.visibilityState === 'hidden') return;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 5000);
   try{
-    const r = await fetch('/api/data', {cache:'no-store', signal: ctl.signal});
+    const scanWanted = $('smodal').classList.contains('show')
+    || $('bmodal').classList.contains('show');
+  const r = await fetch('/api/data' + (scanWanted ? '?scan=1' : ''),
+                        {cache:'no-store', signal: ctl.signal});
     if(!r.ok) throw new Error('HTTP ' + r.status);
     const s = await r.json();
     const wasDown = serverDown;
@@ -1063,8 +1068,19 @@ async function loadHistory(id, silent){
       if(zoomBase) zoomBase.to = Math.max(zoomBase.to, last.to);
     }
   }
-  const range = z ? `from=${Math.round(z.from)}&to=${Math.round(z.to)}`
-                  : `window=${winSec}`;
+  const range = (() => {
+    if(z) return `from=${Math.round(z.from)}&to=${Math.round(z.to)}`;
+    const prev = Array.isArray(hist[id]) ? hist[id] : [];
+    const lastTs = prev.length ? Number(prev[prev.length - 1][0]) : null;
+    if(silent && winSec > 0 && lastTs){
+      const step = Number(histMeta[id] && histMeta[id].step) || 2;
+      return `from=${Math.round(lastTs - Math.max(10, step * 3))}`;
+    }
+    return `window=${winSec}`;
+  })();
+  const prevPoints = Array.isArray(hist[id]) ? hist[id] : [];
+  const prevMeta = histMeta[id] || {};
+  const incremental = !z && silent && winSec > 0 && prevPoints.length > 0;
   if(!silent){
     histLoading[id] = (histLoading[id] || 0) + 1;
     if(id === sel) updateBusy();
@@ -1074,11 +1090,29 @@ async function loadHistory(id, silent){
                           {cache:'no-store', signal: ctl.signal});
     const h = await r.json();
     if(gen !== histReq[id]) return;          // a newer range/selection won
-    hist[id] = h.points || [];
-    histMeta[id] = {from: h.from || null, to: h.to || null,
-                    step: Number(h.step) || 0, zoomed: !!zoom,
-                    bounds: (h.bounds && Number.isFinite(h.bounds.from)
-                             && Number.isFinite(h.bounds.to)) ? h.bounds : null};
+    if(incremental){
+      const merged = new Map(prevPoints.map(p => [Number(p[0]), p]));
+      (h.points || []).forEach(p => merged.set(Number(p[0]), p));
+      let points = [...merged.values()].sort((a, b) => Number(a[0]) - Number(b[0]));
+      const newest = points.length ? Number(points[points.length - 1][0])
+                                   : Number(prevPoints[prevPoints.length - 1][0]);
+      points = points.filter(p => Number(p[0]) >= newest - winSec);
+      hist[id] = points;
+    } else {
+      hist[id] = h.points || [];
+    }
+    const points = hist[id];
+    const newBounds = (h.bounds && Number.isFinite(h.bounds.from)
+                       && Number.isFinite(h.bounds.to)) ? h.bounds : null;
+    const bounds = incremental && prevMeta.bounds && newBounds
+      ? {from: Math.min(prevMeta.bounds.from, newBounds.from),
+         to: Math.max(prevMeta.bounds.to, newBounds.to)}
+      : (newBounds || (incremental ? prevMeta.bounds : null));
+    histMeta[id] = {
+      from: points.length ? points[0][0] : (h.from || null),
+      to: points.length ? points[points.length - 1][0] : (h.to || null),
+      step: Number(h.step) || Number(prevMeta.step) || 0,
+      zoomed: !!zoom, bounds: bounds};
     if(id === sel){ histError = false; renderRange(); drawChart(); updateBusy(); }
   }catch(e){
     if(!silent && id === sel && gen === histReq[id]){ histError = true; renderRange(); }
@@ -2990,6 +3024,7 @@ function openBatteryModal(){
   $('bmodal').classList.add('show');
   setTimeout(() => $('bfilter').focus(), 50);
   loadBatteryCatalog();
+  poll();
   const target = $('bserver') ? $('bserver').value : 'all';
   const srv = (servers || []).find(s => s.id === target);
   const canScan = target === 'all' ? (servers || []).some(serverCanScan) : serverCanScan(srv);
@@ -3672,6 +3707,7 @@ function openScan(){
   syncServerSelects();
   scanRenderedTs = -1;
   renderScan();
+  poll();
   const target = $('sserver') ? $('sserver').value : 'all';
   const srv = (servers || []).find(s => s.id === target);
   const canScan = target === 'all' ? (servers || []).some(serverCanScan) : serverCanScan(srv);
@@ -3999,8 +4035,15 @@ async function boot(){
   } else {
     poll();
   }
-  setInterval(poll, 1000);
-  setInterval(() => { if(sel) loadHistory(sel, true); }, 2000);
+  setInterval(() => { if(document.visibilityState !== 'hidden') poll(); }, 1000);
+  setInterval(() => {
+    if(document.visibilityState !== 'hidden' && sel) loadHistory(sel, true);
+  }, 2000);
+  document.addEventListener('visibilitychange', () => {
+    if(document.visibilityState !== 'visible') return;
+    poll();
+    if(sel) loadHistory(sel);
+  });
   setTimeout(() => checkUpdates(false, true), 1500);
 }
 boot();

@@ -70,5 +70,8 @@
         "builtin": true
       }
     ]
+  },
+  "data": {
+    "mergeSameDevice": false
   }
 }

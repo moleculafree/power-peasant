@@ -712,6 +712,9 @@ class MergeSameDeviceTest(unittest.TestCase):
                          "step": 0, "bounds": {"from": 10, "to": 10}}
         remote_payload = {"points": [[12, 2]], "from": 12, "to": 12,
                           "step": 0, "bounds": {"from": 12, "to": 12}}
+        pq.merge_service().history_cache.clear()
+        local_get = mock.Mock(return_value=local_payload)
+        remote_get = mock.Mock(return_value=remote_payload)
         with mock.patch.object(pq, "DEVICES", {"aa": local}), \
                 mock.patch.object(pq, "REMOTE", {
                     "pi": remote_server({"devices": [remote]})}), \
@@ -721,14 +724,17 @@ class MergeSameDeviceTest(unittest.TestCase):
                                   if sid == "pi" else {"id": "local"}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
                 mock.patch.object(pq, "merge_same_device", return_value=True), \
-                mock.patch.object(pq, "get_history", return_value=local_payload), \
-                mock.patch.object(pq, "remote_history_payload",
-                                  return_value=remote_payload):
+                mock.patch.object(pq, "get_history", local_get), \
+                mock.patch.object(pq, "remote_history_payload", remote_get):
             merged = pq.merged_device_history("aa", 600, None, None)
+            cached = pq.merged_device_history("aa", 600, None, None)
 
         self.assertTrue(merged["merged"])
         self.assertEqual([p[0] for p in merged["points"]], [10, 12])
         self.assertEqual(len(merged["sources"]), 2)
+        self.assertIs(merged, cached)
+        local_get.assert_called_once()
+        remote_get.assert_called_once()
 
 
 class ServersPayloadTest(unittest.TestCase):
@@ -817,43 +823,6 @@ class ProbeBluetoothTest(unittest.TestCase):
 
     def test_default_config_disables_remote_scan(self):
         self.assertFalse(pq.DEFAULT_CONFIG["server"]["allowRemoteScan"])
-
-
-class FakeResponse:
-    def __init__(self, payload):
-        self.payload = json.dumps(payload).encode()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-    def read(self, *args):
-        return self.payload
-
-
-class HttpJsonTest(unittest.TestCase):
-    def test_get(self):
-        with mock.patch.object(pq, "urlopen", return_value=FakeResponse({"ok": 1})) as call:
-            result = pq.http_json("http://pi:8791/api/data", timeout=1)
-        self.assertEqual(result, {"ok": 1})
-        request = call.call_args[0][0]
-        self.assertEqual(request.get_method(), "GET")
-
-    def test_post_serializes_json(self):
-        with mock.patch.object(pq, "urlopen", return_value=FakeResponse({"ok": 1})) as call:
-            pq.http_json("http://pi:8791/api/scan", {}, timeout=1)
-        request = call.call_args[0][0]
-        self.assertEqual(request.get_method(), "POST")
-        self.assertEqual(json.loads(request.data.decode()), {})
-
-    def test_token_is_sent_as_bearer(self):
-        with mock.patch.object(pq, "urlopen", return_value=FakeResponse({"ok": 1})) as call:
-            pq.http_json("http://pi:8791/api/data", timeout=1, token="secret")
-        request = call.call_args[0][0]
-        self.assertEqual(request.get_header("Authorization"), "Bearer secret")
-        self.assertEqual(request.get_header("X-api-key"), "secret")
 
 
 if __name__ == "__main__":

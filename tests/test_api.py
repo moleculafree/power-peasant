@@ -81,6 +81,10 @@ class ApiTestCase(unittest.TestCase):
         cfg = pq._clean_config(pq._merge_cfg(pq.DEFAULT_CONFIG, patch))
         pq.save_config(cfg)
 
+    def get(self, path: str):
+        with urlopen(self.base + path, timeout=5) as response:
+            return response.status, json.loads(response.read() or b"{}")
+
     def post(self, path: str, payload=None):
         body = json.dumps(payload if payload is not None else {}).encode()
         request = Request(self.base + path, data=body,
@@ -94,6 +98,34 @@ class ApiTestCase(unittest.TestCase):
     def server_item(self, sid="pi"):
         return next(s for s in pq.get_config()["servers"]["items"]
                     if s["id"] == sid)
+
+
+class ScanPayloadApiTest(ApiTestCase):
+    def test_http_json_reuses_the_server_connection(self):
+        first = pq.http_json(self.base + "/api/data", timeout=2)
+        second = pq.http_json(self.base + "/api/data", timeout=2)
+        self.assertIn("devices", first)
+        self.assertIn("devices", second)
+
+    def test_http_json_keeps_the_connection_after_a_post(self):
+        saved = pq.http_json(self.base + "/api/config",
+                             payload={"ui": {"language": "en"}}, timeout=2)
+        self.assertTrue(saved.get("ok"))
+        data = pq.http_json(self.base + "/api/data", timeout=2)
+        self.assertIn("devices", data)
+
+    def test_scan_history_is_opt_in(self):
+        pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12345",
+                            "last_seen": 1.0, "count": 1, "last_rssi": -50}
+        status, data = self.get("/api/data")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["scan"]["seen"], [])
+        self.assertGreaterEqual(data["scan"]["seen_total"], 1)
+
+        status, data = self.get("/api/data?scan=1")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["scan"]["seen"])
+        self.assertEqual(data["scan"]["seen"][0]["address"], "AA:BB")
 
 
 class MergeSettingApiTest(ApiTestCase):

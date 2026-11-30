@@ -4,7 +4,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from device_merge import DeviceMergeService, DeviceSource, LogicalDevice, MergePolicy
+from device_merge import (DeviceMergeService, DeviceSource, LogicalDevice,
+                          MergePolicy, MergedHistoryCache)
 
 
 def source(kind="local", sid="aa", name="A", data=None, updated=1.0,
@@ -88,6 +89,37 @@ class MergePolicyTest(unittest.TestCase):
             (source(), local), (source("remote", "pi/aa"), remote)])
         self.assertTrue(merged["partial"])
         self.assertEqual(merged["missing_sources"], ["pi/aa"])
+
+
+class MergedHistoryCacheTest(unittest.TestCase):
+    def test_version_change_invalidates_the_entry(self):
+        cache = MergedHistoryCache()
+        self.assertIsNone(cache.get(("k",), ("v1",)))
+        cache.put(("k",), ("v1",), {"points": [[1, 2]]})
+        self.assertEqual(cache.get(("k",), ("v1",)), {"points": [[1, 2]]})
+        self.assertIsNone(cache.get(("k",), ("v2",)))
+
+    def test_service_calls_the_loader_once_per_version(self):
+        service = DeviceMergeService()
+        calls = []
+
+        def loader():
+            calls.append(1)
+            return {"points": []}
+
+        service.cached_history(("k",), ("v1",), loader)
+        service.cached_history(("k",), ("v1",), loader)
+        self.assertEqual(len(calls), 1)
+        service.cached_history(("k",), ("v2",), loader)
+        self.assertEqual(len(calls), 2)
+
+    def test_history_version_tracks_updated_and_connection(self):
+        service = DeviceMergeService()
+        before = service.history_version([source(updated=1.0)])
+        after = service.history_version([source(updated=2.0)])
+        offline = service.history_version([source(updated=2.0, connected=False)])
+        self.assertNotEqual(before, after)
+        self.assertNotEqual(after, offline)
 
 
 class LogicalDeviceTest(unittest.TestCase):

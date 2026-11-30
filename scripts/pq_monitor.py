@@ -56,6 +56,7 @@ except ImportError:  # older bleak
 import bms_ble
 import raw_log
 from device_merge import DeviceMergeService, DeviceSource
+from http_pool import JsonHttpClient
 from protocols import registry
 from protocols.base import Advertisement
 
@@ -127,6 +128,10 @@ def clear_history_cache():
     """Drop cached chart payloads (used after a CSV rewrite)."""
     with HISTORY_CACHE_LOCK:
         HISTORY_CACHE.clear()
+    try:
+        merge_service().history_cache.clear()
+    except NameError:  # during early module initialisation
+        pass
 
 DEVICES = {}             # address -> entry
 GROUPS = []              # [{id,name,mode,members,history,logger,last_log,data}]
@@ -438,25 +443,14 @@ def remote_base(srv: dict) -> str:
     return str(srv.get("url") or "").rstrip("/")
 
 
+_HTTP_CLIENT = JsonHttpClient()
+
+
 def http_json(url: str, payload=None, timeout: float = REMOTE_TIMEOUT,
               token: str | None = None) -> dict:
     """Small JSON client used for remote servers and their proxied actions."""
-    data = None
-    headers = {"User-Agent": "PowerPeasant"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-        headers["X-Api-Key"] = token
-    if payload is not None:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    request = Request(url, data=data, headers=headers,
-                      method="POST" if data is not None else "GET")
-    with urlopen(request, timeout=timeout) as response:
-        raw = response.read(8_000_000)
-    data = json.loads(raw.decode("utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("server returned a non-object payload")
-    return data
+    return _HTTP_CLIENT.request(url, payload=payload, timeout=timeout,
+                                token=token)
 
 
 def _clean_config(cfg: dict) -> dict:
@@ -1740,24 +1734,30 @@ def merged_device_history(ident: str, window: int,
             remote = (REMOTE.get(sid) or {}).get("data") or {}
             if any(str(g.get("id")) == addr for g in remote.get("groups") or []):
                 return None
-        logical = service.logical_devices(DEVICES, REMOTE).get(canonical)
+        logical = service.logical_device(canonical, DEVICES, REMOTE)
         if not logical:
             return None
         primary = logical.primary()
         ordered = [primary] + [s for s in logical.sources if s is not primary]
-    items = []
-    for src in ordered:
-        if src.kind == "local":
-            payload = get_history(src.source_id, window, frm, to)
-        else:
-            raddr = (src.source_id.split("/", 1)[1]
-                     if "/" in src.source_id else src.source_id)
-            payload = remote_history_payload(src.server, raddr,
-                                             window, frm, to)
-        payload = payload or {"points": [], "from": None, "to": None, "step": 0,
-                              "error": "no data"}
-        items.append((src, payload))
-    return service.merge_history(items)
+    version = service.history_version(logical.sources) + (primary.source_id,)
+    key = (canonical, window, frm, to)
+
+    def load():
+        items = []
+        for src in ordered:
+            if src.kind == "local":
+                payload = get_history(src.source_id, window, frm, to)
+            else:
+                raddr = (src.source_id.split("/", 1)[1]
+                         if "/" in src.source_id else src.source_id)
+                payload = remote_history_payload(src.server, raddr,
+                                                 window, frm, to)
+            payload = payload or {"points": [], "from": None, "to": None,
+                                  "step": 0, "error": "no data"}
+            items.append((src, payload))
+        return service.merge_history(items)
+
+    return service.cached_history(key, version, load)
 
 
 # ----------------------------------------------------------------- groups ---
@@ -1917,14 +1917,24 @@ def _canonical_address(ident) -> str:
     return str(addr or ident or "").strip().upper()
 
 
+_MERGE_SERVICE = None
+_MERGE_POLL = None
+
+
 def merge_service() -> DeviceMergeService:
-    """Build the merge service with the current poll interval and labels."""
+    """Singleton service: keeps the merged-history cache between requests."""
+    global _MERGE_SERVICE, _MERGE_POLL
     cfg = get_config()
     poll = float((cfg.get("server") or {}).get("pollIntervalSec") or 2.0)
-    return DeviceMergeService(poll_interval=poll, label=server_label)
+    if _MERGE_SERVICE is None or _MERGE_POLL != poll:
+        _MERGE_SERVICE = DeviceMergeService(poll_interval=poll, label=server_label)
+        _MERGE_POLL = poll
+    return _MERGE_SERVICE
 
 
-def device_lookup(visibility=None, merge: bool = False):
+def device_lookup(visibility=None, merge: bool = False,
+                  service: DeviceMergeService | None = None,
+                  logical: dict | None = None):
     """(by_id, by_name) for local and cached remote devices. Call with LOCK held.
 
     Hub visibility only decides which chips are drawn; group aggregation must
@@ -1932,9 +1942,10 @@ def device_lookup(visibility=None, merge: bool = False):
     """
     by_id, by_name = {}, {}
     local_name = server_label("local")
-    service = merge_service()
-    logical = (service.logical_devices(DEVICES, REMOTE)
-               if merge and merge_same_device() else {})
+    service = service or merge_service()
+    if logical is None:
+        logical = (service.logical_devices(DEVICES, REMOTE)
+                   if merge and merge_same_device() else {})
     snapshots = {}
     for addr, e in DEVICES.items():
         ident = e.get("id") or addr
@@ -2638,7 +2649,9 @@ def servers_payload(include_secret: bool = False) -> list:
     return out
 
 
-def public_devices(visibility=None, include_hidden=False, merge: bool = False) -> list:
+def public_devices(visibility=None, include_hidden=False, merge: bool = False,
+                   service: DeviceMergeService | None = None,
+                   logical: dict | None = None) -> list:
     """Every visible battery, with a namespaced id. LOCK held by caller."""
     visibility = visibility or {}
     hidden_local = set()
@@ -2648,9 +2661,10 @@ def public_devices(visibility=None, include_hidden=False, merge: bool = False) -
     local_name = server_label("local")
     shared_devices = shared_access()[0]
     shared_groups = shared_via_groups()
-    service = merge_service()
-    logical = (service.logical_devices(DEVICES, REMOTE)
-               if merge and merge_same_device() else {})
+    service = service or merge_service()
+    if logical is None:
+        logical = (service.logical_devices(DEVICES, REMOTE)
+                   if merge and merge_same_device() else {})
     snapshots = {}
     out = []
     for addr, e in DEVICES.items():
@@ -2841,6 +2855,7 @@ def merged_scan(local_items, local_seen) -> dict:
     local_name = server_label("local")
     items = [_tag_scan("local", local_name, it) for it in local_items]
     seen = [_tag_scan("local", local_name, rec) for rec in local_seen]
+    seen_total = len(seen)
     ts = float(SCAN.get("ts") or 0)
     visibility = remote_visibility()
     for sid, st in REMOTE.items():
@@ -2854,12 +2869,15 @@ def merged_scan(local_items, local_seen) -> dict:
         for it in scan.get("items") or []:
             if isinstance(it, dict):
                 items.append(_tag_remote_scan(sid, sname, it, added, online))
-        for rec in scan.get("seen") or []:
-            if isinstance(rec, dict):
-                seen.append(_tag_remote_scan(sid, sname, rec, added, online))
+        remote_seen = [rec for rec in (scan.get("seen") or [])
+                       if isinstance(rec, dict)]
+        for rec in remote_seen:
+            seen.append(_tag_remote_scan(sid, sname, rec, added, online))
+        seen_total += max(len(remote_seen), int(scan.get("seen_total") or 0))
     items.sort(key=lambda x: -(x.get("rssi") or -999))
     seen.sort(key=lambda x: -float(x.get("last_seen") or 0))
-    return {"ts": ts, "items": items, "seen": seen}
+    return {"ts": ts, "items": items, "seen": seen,
+            "seen_total": seen_total}
 
 
 # -------------------------------------------------------------------- ble ---
@@ -3681,6 +3699,8 @@ def serve_static(path: str):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def _is_local(self) -> bool:
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
@@ -3696,10 +3716,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, body: bytes, ctype="application/json", code=200):
         try:
+            if code >= 400:
+                self.close_connection = True
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
+            if code >= 400:
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -3724,7 +3748,11 @@ class Handler(BaseHTTPRequestHandler):
                 visibility = remote_visibility()
                 shared_only = (q.get("scope") or [""])[0] == "shared"
                 merge = merge_same_device() and not shared_only
-                full_lookup = device_lookup(visibility, merge=merge)
+                service = merge_service()
+                logical = (service.logical_devices(DEVICES, REMOTE)
+                           if merge else {})
+                full_lookup = device_lookup(visibility, merge=merge,
+                                            service=service, logical=logical)
                 scan_items = []
                 for it in scan_air_items():
                     e = DEVICES.get(it["address"])
@@ -3733,6 +3761,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "connected": bool(e and e.get("connected")),
                                        "label": (e.get("name") if e else None)})
                 seen = scan_seen_rows()
+                include_scan = (q.get("scan") or ["0"])[0].lower() in ("1", "true", "yes")
                 scan_payload = merged_scan(scan_items, seen)
                 bt_payload = dict(BT_STATUS)
                 allow_remote_scan = bool(
@@ -3774,13 +3803,16 @@ class Handler(BaseHTTPRequestHandler):
                                             if x.get("server") == "local"
                                             and x.get("address") in shared_devices]
                     scan_payload["seen_total"] = len(scan_payload["seen"])
-                    scan_payload["seen"] = scan_payload["seen"][:SEEN_PREVIEW]
+                    scan_payload["seen"] = []
                     scan_payload["ts"] = SCAN.get("ts") or 0
                     servers = []
                 else:
-                    devs = public_devices(visibility, merge=True)
-                    scan_payload["seen_total"] = len(scan_payload["seen"])
-                    scan_payload["seen"] = scan_payload["seen"][:SEEN_PREVIEW]
+                    devs = public_devices(visibility, merge=True,
+                                          service=service, logical=logical)
+                    scan_payload["seen_total"] = scan_payload.get(
+                        "seen_total", len(scan_payload["seen"]))
+                    scan_payload["seen"] = (scan_payload["seen"][:SEEN_PREVIEW]
+                                            if include_scan else [])
                     for g in GROUPS:
                         g["data"] = aggregate(g, full_lookup)
                     grps = [{

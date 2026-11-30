@@ -159,6 +159,21 @@ class MergeSourcesUiTest(unittest.TestCase):
                         "merged", "sources", "mergedSources"):
                 self.assertIn(key, table, f"{key} missing in {code}")
 
+    def test_scan_history_is_requested_only_when_needed(self):
+        self.assertIn("scanWanted", HTML)
+        self.assertIn("?scan=1", HTML)
+        self.assertIn("if($('bmodal').classList.contains('show')) renderBatteryList();",
+                      HTML)
+
+    def test_history_uses_an_incremental_tail(self):
+        self.assertIn("incremental", HTML)
+        self.assertIn("prevPoints", HTML)
+        self.assertIn("newest - winSec", HTML)
+
+    def test_polling_pauses_when_hidden(self):
+        self.assertIn("document.visibilityState === 'hidden'", HTML)
+        self.assertIn("visibilitychange", HTML)
+
 
 class ScanRssiTest(unittest.TestCase):
     def test_connected_rows_show_the_last_reading(self):
