@@ -20,6 +20,7 @@ import asyncio
 import bisect
 import copy
 import getpass
+import gzip
 import hmac
 import mimetypes
 import csv
@@ -3718,14 +3719,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if code >= 400:
                 self.close_connection = True
+            accept = (self.headers.get("Accept-Encoding") or "").lower()
+            compressed = (ctype.startswith("application/json")
+                          and "gzip" in accept and len(body) >= 512)
+            payload = gzip.compress(body, 5) if compressed else body
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Length", str(len(payload)))
+            if compressed:
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Vary", "Accept-Encoding")
             if code >= 400:
                 self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             # the chart aborts stale requests on purpose; do not spam the log
             pass

@@ -1,3 +1,4 @@
+import gzip
 import json
 import sys
 import unittest
@@ -11,14 +12,20 @@ import http_pool
 
 
 class FakeResponse:
-    def __init__(self, payload, status=200, reason="OK", will_close=False):
-        self.payload = json.dumps(payload).encode("utf-8")
+    def __init__(self, payload=None, status=200, reason="OK", will_close=False,
+                 headers=None, body=None):
+        self.body = (body if body is not None
+                     else json.dumps(payload if payload is not None else {}).encode("utf-8"))
         self.status = status
         self.reason = reason
         self.will_close = will_close
+        self.headers = headers or {}
 
     def read(self, limit=None):
-        return self.payload
+        return self.body
+
+    def getheader(self, name):
+        return self.headers.get(name)
 
 
 class FakeConnection:
@@ -96,6 +103,16 @@ class JsonHttpClientTest(unittest.TestCase):
         with mock.patch("http.client.HTTPConnection", FakeConnection):
             with self.assertRaises(HTTPError):
                 self._client().request("http://pi:8791/api/data", timeout=1)
+
+    def test_gzip_response_is_decoded(self):
+        body = gzip.compress(json.dumps({"ok": 2}).encode("utf-8"))
+        FakeConnection.response = FakeResponse(
+            headers={"Content-Encoding": "gzip"}, body=body)
+        with mock.patch("http.client.HTTPConnection", FakeConnection):
+            result = self._client().request("http://pi:8791/api/data", timeout=1)
+        self.assertEqual(result, {"ok": 2})
+        headers = FakeConnection.instances[0].requests[0][3]
+        self.assertEqual(headers["Accept-Encoding"], "gzip")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import http.client
 import json
 import threading
@@ -51,7 +52,7 @@ class JsonHttpClient:
     def request(self, url: str, payload=None, timeout: float = 2.5,
                 token: str | None = None) -> dict:
         data = None
-        headers = {"User-Agent": "PowerPeasant"}
+        headers = {"User-Agent": "PowerPeasant", "Accept-Encoding": "gzip"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
             headers["X-Api-Key"] = token
@@ -82,6 +83,9 @@ class JsonHttpClient:
                         path += "?" + parsed.query
             status = int(getattr(response, "status", 0) or 0)
             reason = getattr(response, "reason", "")
+            if (getattr(response, "getheader", lambda name: None)(
+                    "Content-Encoding") or "").lower() == "gzip":
+                raw = gzip.decompress(raw)
             will_close = bool(getattr(response, "will_close", True))
             if not getattr(response, "isclosed", lambda: True)():
                 will_close = True

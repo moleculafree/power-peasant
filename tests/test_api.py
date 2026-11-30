@@ -5,6 +5,8 @@ starts the real handler on loopback and checks that the endpoint actually
 persists the change (see AGENTS.md, "no business-process stubs").
 """
 import json
+import gzip
+import http.client
 import sys
 import tempfile
 import threading
@@ -13,6 +15,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -113,6 +116,25 @@ class ScanPayloadApiTest(ApiTestCase):
         self.assertTrue(saved.get("ok"))
         data = pq.http_json(self.base + "/api/data", timeout=2)
         self.assertIn("devices", data)
+
+    def test_api_data_is_gzipped_when_requested(self):
+        pq.DEVICES["AA:BB"] = {
+            "name": "P-12345", "connected": True, "updated": 1.0,
+            "data": {"pack_mv": 13200, "current_a": 1.0, "power_w": 13.2,
+                     "soc": 80, "cells_mv": [3300, 3301, 3299, 3302],
+                     "remaining_ah": 50.0, "fcc_ah": 100.0},
+        }
+        parsed = urlparse(self.base)
+        conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+        try:
+            conn.request("GET", "/api/data", headers={"Accept-Encoding": "gzip"})
+            response = conn.getresponse()
+            raw = response.read()
+            self.assertEqual(response.getheader("Content-Encoding"), "gzip")
+            data = json.loads(gzip.decompress(raw))
+            self.assertIn("devices", data)
+        finally:
+            conn.close()
 
     def test_scan_history_is_opt_in(self):
         pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12345",
