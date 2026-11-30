@@ -21,6 +21,7 @@
   "scanning": "Scanning…",
   "scanDone": "Scan complete: {n} devices",
   "scanFailed": "Scan failed: {err}",
+  "scanClearFailed": "History was not cleared everywhere: {err}",
   "added": "Added: {name}",
   "alreadyAdded": "Already added: {name}",
   "addFailed": "Could not add: {err}",

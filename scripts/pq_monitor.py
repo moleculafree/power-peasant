@@ -4248,18 +4248,31 @@ class Handler(BaseHTTPRequestHandler):
             target = str(body.get("server") or "all")
             servers = configured_servers()
             if target == "all":
+                results = {}
+                errors = []
                 with LOCK:
                     SEEN.clear()
                 save_seen(force=True)
+                results["local"] = {"ok": True}
                 for srv in servers:
                     if srv["id"] == "local":
                         continue
+                    sid = srv["id"]
                     try:
-                        http_json(remote_base(srv) + "/api/scan/clear", {}, 8.0,
-                                  token=srv.get("token"))
-                    except Exception:
-                        pass
-                self._send(json.dumps({"ok": True}).encode())
+                        res = http_json(remote_base(srv) + "/api/scan/clear", {},
+                                        8.0, token=srv.get("token"))
+                        ok = isinstance(res, dict) and bool(res.get("ok", True))
+                        results[sid] = {"ok": ok,
+                                        "error": (res or {}).get("error")}
+                        if not ok:
+                            errors.append(f"{server_label(sid)}: "
+                                          f"{(res or {}).get('error') or 'clear failed'}")
+                    except Exception as exc:
+                        results[sid] = {"ok": False, "error": str(exc)}
+                        errors.append(f"{server_label(sid)}: {exc}")
+                body = {"ok": not errors, "servers": results, "errors": errors}
+                self._send(json.dumps(body).encode(),
+                           code=200 if not errors else 502)
                 return
             if target == "local":
                 with LOCK:
@@ -4275,9 +4288,13 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 res = http_json(remote_base(srv) + "/api/scan/clear", {}, 8.0,
                                 token=srv.get("token"))
-                self._send(json.dumps(res).encode())
+                if not isinstance(res, dict):
+                    res = {"ok": False, "error": "unexpected response"}
+                self._send(json.dumps(res).encode(),
+                           code=200 if res.get("ok", True) else 502)
             except Exception as exc:
-                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=502)
+                self._send(json.dumps({"ok": False, "server": target,
+                                       "error": str(exc)}).encode(), code=502)
             return
 
         if url.path == "/api/devices":

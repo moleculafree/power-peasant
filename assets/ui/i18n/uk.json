@@ -21,6 +21,7 @@
   "scanning": "Сканую…",
   "scanDone": "Скан завершено: {n} пристроїв",
   "scanFailed": "Скан не вдався: {err}",
+  "scanClearFailed": "Історію очищено не всюди: {err}",
   "added": "Додано: {name}",
   "alreadyAdded": "Уже додано: {name}",
   "addFailed": "Не вдалося додати: {err}",

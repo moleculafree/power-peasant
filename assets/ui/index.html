@@ -3590,7 +3590,7 @@ async function manualScan(btn, target){
     });
     const n = data.count || 0;
     showToast(n ? t('scanDone', {n}) : t('nothingFound'));
-    if(target !== 'all' && data.errors && data.errors.length)
+    if(data.errors && data.errors.length)
       showToast(data.errors.join(' · '), true);
   } else if(data.reason){
     showToast(scanReasonText(data.reason), true);
@@ -3690,7 +3690,13 @@ document.querySelectorAll('#scantabs button').forEach(b => b.onclick = () => {
 });
 $('clearhist').onclick = async () => {
   if(!(await askConfirm(t('confirmClearTitle'), t('confirmClear'), t('clearHistory')))) return;
-  try{ await postJson('/api/scan/clear', {server: ($('sserver') && $('sserver').value) || 'all'}); }catch(e){}
+  const res = await postJson('/api/scan/clear', {server: ($('sserver') && $('sserver').value) || 'all'});
+  const data = res.data || {};
+  if(!res.ok || data.ok === false){
+    const errs = (data.errors && data.errors.length)
+      ? data.errors.join(' · ') : apiError(res);
+    showToast(t('scanClearFailed', {err: errs}), true);
+  }
   await poll();
   scanRenderedTs = -1; histKey = ''; histScanTs = -1; scanPage.hist = 0;
   renderScan();

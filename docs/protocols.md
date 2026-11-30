@@ -15,7 +15,7 @@ scripts/
 
 ## Driver contract
 
-Every driver subclasses `BmsProtocol` (`protocols/base.py`):
+Every driver subclasses `BmsProtocol` ([`protocols/base.py`](../scripts/protocols/base.py)):
 
 ```python
 class BmsProtocol(ABC):
@@ -63,7 +63,8 @@ with a length byte or fragmented frames.
 
 ## Register a driver
 
-Add a module and one instance to `PROTOCOLS` in `protocols/registry.py`:
+Add a module and one instance to `PROTOCOLS` in
+[`protocols/registry.py`](../scripts/protocols/registry.py):
 
 ```python
 from .jbd import JbdProtocol
@@ -93,9 +94,9 @@ An unknown `FFE0` device is never auto-enrolled: it has to answer the probe firs
 
 Protocol tests use recorded frames and do not need Bluetooth:
 
-- `tests/test_protocol.py` — PQ frames, decoder, version parser, names.
-- `tests/test_offline_data.py` — probe contract and archived values.
-- `tests/test_scan.py` — advertisement matching and discovery filters.
+- [`tests/test_protocol.py`](../tests/test_protocol.py) — PQ frames, decoder, version parser, names.
+- [`tests/test_offline_data.py`](../tests/test_offline_data.py) — probe contract and archived values.
+- [`tests/test_scan.py`](../tests/test_scan.py) — advertisement matching and discovery filters.
 
 For a new driver add a fixture file with real request/response bytes and a test
 that calls `parse_data()` / `frame_size()` for every supported cell count.

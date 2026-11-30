@@ -103,6 +103,12 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertIn("hidden: true", body)
         self.assertNotIn("/api/devices/remove", body)
 
+    def test_clear_history_surfaces_remote_failures(self):
+        self.assertIn("postJson('/api/scan/clear'", HTML)
+        self.assertIn("scanClearFailed", HTML)
+        self.assertIn("if(data.errors && data.errors.length)",
+                      function_body("manualScan"))
+
 
 class ScanRssiTest(unittest.TestCase):
     def test_connected_rows_show_the_last_reading(self):
@@ -133,6 +139,10 @@ class TranslationsTest(unittest.TestCase):
         self.assertIn("const STR = { uk:{}, en:{}, de:{} };", HTML)
         self.assertIn("const LANG_CODES = ['uk', 'en', 'de'];", HTML)
         self.assertIn("load('i18n/' + code + '.json')", HTML)
+
+    def test_clear_failure_is_translated(self):
+        for code, table in I18N.items():
+            self.assertIn("scanClearFailed", table, code)
 
     def test_group_alert_and_bms_state_markup(self):
         self.assertIn('id="groupalert"', HTML)

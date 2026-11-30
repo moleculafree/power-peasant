@@ -21,6 +21,7 @@
   "scanning": "Scanne…",
   "scanDone": "Scan abgeschlossen: {n} Geräte",
   "scanFailed": "Scan fehlgeschlagen: {err}",
+  "scanClearFailed": "Verlauf nicht überall gelöscht: {err}",
   "added": "Hinzugefügt: {name}",
   "alreadyAdded": "Bereits hinzugefügt: {name}",
   "addFailed": "Hinzufügen fehlgeschlagen: {err}",

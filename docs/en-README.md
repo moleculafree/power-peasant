@@ -353,8 +353,9 @@ python -m unittest discover -s tests
 ```
 
 They cover protocol frames, config merging/clamping and the assets template, group
-aggregation, server federation, access tokens, remote visibility, history, migration
-and funding/version metadata.
+aggregation, server federation, access tokens, remote visibility, history, migration,
+funding/version metadata, and HTTP-level regression tests for every action that
+changes data or access (sharing, visibility, tokens, scan history).
 
 ## Windows app
 
