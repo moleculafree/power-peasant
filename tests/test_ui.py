@@ -147,6 +147,16 @@ class DeviceDetailsTest(unittest.TestCase):
         self.assertIn("memberOf.length", body)
         self.assertNotIn("visNoGroups", body)
 
+    def test_sources_sit_beside_groups_and_flags_follow_the_details(self):
+        self.assertIn('<div class="devpaircol"><span class="devlabel" '
+                      'data-i18n="visGroups">', HTML)
+        self.assertIn('<div class="devpaircol"><span class="devlabel" '
+                      'data-i18n="sources">', HTML)
+        self.assertLess(HTML.index('id="devgroups"'), HTML.index('id="devsources"'))
+        self.assertLess(HTML.index('class="devgrid"'), HTML.index('id="devsharerow"'))
+        self.assertLess(HTML.index('class="devgrid"'), HTML.index('id="devmonrow"'))
+        self.assertIn(".devpair{display:grid;grid-template-columns:1fr 1fr", CSS)
+
 
 class MergeSourcesUiTest(unittest.TestCase):
     def test_merge_setting_and_markers_are_wired(self):

@@ -314,6 +314,8 @@ width:100%;max-width:430px;box-shadow:0 20px 60px #0008}
 .devgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px}
 .devitem{min-width:0;display:flex;flex-direction:column;gap:4px}
 .devitem.full{grid-column:1/-1}
+.devpair{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px}
+.devpaircol{min-width:0;display:flex;flex-direction:column;gap:4px}
 .devlabel{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
 .devvalue{font-size:13.5px;color:var(--txt);font-variant-numeric:tabular-nums;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -334,7 +336,7 @@ width:100%;max-width:430px;box-shadow:0 20px 60px #0008}
 .switchrow input:checked + .switch::after{left:18px;background:#fff}
 .switchrow input:focus-visible + .switch{outline:2px solid var(--blu);outline-offset:2px}
 @media(max-width:560px){
-  .devgrid{grid-template-columns:1fr}
+  .devgrid,.devpair{grid-template-columns:1fr}
   .devbox{max-height:92vh;overflow:auto}
 }
 .field{margin-bottom:12px}

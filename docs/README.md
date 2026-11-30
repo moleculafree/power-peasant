@@ -20,6 +20,7 @@
 | Remote JSON transport | [`scripts/http_pool.py`](../scripts/http_pool.py) | `http.client` |
 | Dashboard | [`assets/ui/index.html`](../assets/ui/index.html) | HTTP API, [`assets/ui/i18n/uk.json`](../assets/ui/i18n/uk.json) |
 | Tests | [`tests/`](../tests/) | `scripts/`, `assets/`, `packaging/` |
+| Browser smoke test | [`tests/test_e2e.py`](../tests/test_e2e.py) (optional) | real handler + headless Chromium (`playwright`) |
 
 Transformation chain:
 

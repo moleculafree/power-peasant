@@ -220,19 +220,7 @@
     </div>
     <div class="devsection">
       <div class="field"><label data-i18n="publicName">Публічна назва</label><input id="devname"></div>
-      <label class="switchrow" id="devsharerow">
-        <input type="checkbox" id="devshare">
-        <span class="switch" aria-hidden="true"></span>
-        <span data-i18n="share">Спільний доступ</span>
-      </label>
-      <div class="hint" id="devsharehint" style="display:none"></div>
-      <div class="hint" id="devremotehint" style="display:none" data-i18n="sharedManagedRemote">Ім'я та доступ керуються на віддаленому сервері; «Видалити» ховає батарею лише тут.</div>
-      <label class="switchrow" id="devmonrow">
-        <input type="checkbox" id="devmonitor">
-        <span class="switch" aria-hidden="true"></span>
-        <span data-i18n="monitorBattery">Опитувати батарею</span>
-      </label>
-      <div class="hint" data-i18n="monitorBatteryHint">Вимкніть, щоб зупинити BLE-опитування та запис історії. Останні дані й історія збережуться.</div>
+      <div class="hint" id="devremotehint" style="display:none" data-i18n="sharedManagedRemote">Керується на віддаленому сервері.</div>
     </div>
     <div class="devsection">
       <div class="devsectiontitle" data-i18n="batteryDetails">Дані батареї</div>
@@ -244,14 +232,30 @@
         <div class="devitem"><span class="devlabel" data-i18n="status">Статус</span><span class="devstatus" id="devstatus"></span></div>
         <div class="devitem"><span class="devlabel" data-i18n="serverLabel">Сервер</span><span class="devvalue" id="devserver"></span></div>
         <div class="devitem"><span class="devlabel" data-i18n="lastUpdate">Останнє оновлення</span><span class="devvalue" id="devupdated"></span></div>
-        <div class="devitem full"><span class="devlabel" data-i18n="visGroups">Групи</span><span class="devgroups" id="devgroups"></span></div>
-        <div class="devitem full"><span class="devlabel" data-i18n="sources">Джерела</span><span class="devgroups" id="devsources"></span></div>
+        <div class="devitem full devpair">
+          <div class="devpaircol"><span class="devlabel" data-i18n="visGroups">Групи</span><span class="devgroups" id="devgroups"></span></div>
+          <div class="devpaircol"><span class="devlabel" data-i18n="sources">Джерела</span><span class="devgroups" id="devsources"></span></div>
+        </div>
       </div>
+    </div>
+    <div class="devsection">
+      <label class="switchrow" id="devsharerow">
+        <input type="checkbox" id="devshare">
+        <span class="switch" aria-hidden="true"></span>
+        <span data-i18n="share">Спільний доступ</span>
+      </label>
+      <div class="hint" id="devsharehint" style="display:none"></div>
+      <label class="switchrow" id="devmonrow">
+        <input type="checkbox" id="devmonitor">
+        <span class="switch" aria-hidden="true"></span>
+        <span data-i18n="monitorBattery">Опитувати батарею</span>
+      </label>
+      <div class="hint" data-i18n="monitorBatteryHint">Зупиняє BLE-опитування та запис історії; дані зберігаються.</div>
     </div>
     <div class="devsection" id="devdiag">
       <div class="devsectiontitle" data-i18n="diagnostics">Діагностика</div>
       <button class="iconbtn" id="devrebuild" type="button" data-i18n="rebuildCsv">Перерахувати історію з raw-пакетів</button>
-      <div class="hint" data-i18n="rebuildCsvHint">Бере збережені raw-пакети, декодує їх поточним протоколом і замінює відповідні записи історії. Попередній файл зберігається як .bak.</div>
+      <div class="hint" data-i18n="rebuildCsvHint">Декодує raw-пакети поточним протоколом і замінює історію; старий файл — .bak.</div>
     </div>
     <div class="devsection">
       <button class="iconbtn danger" id="devdel" data-i18n="delBattery">Видалити батарею</button>

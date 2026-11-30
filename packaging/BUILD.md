@@ -22,6 +22,20 @@ python -m unittest discover -s tests              # optional pre-flight check
 .\packaging\build.ps1 -Installer -Version v1.0.0  # + installer (or SFX without NSIS)
 ```
 
+The test suite includes an optional dashboard smoke test (`tests/test_e2e.py`).
+It is skipped when Playwright is not installed. To run the browser path locally:
+
+```powershell
+pip install playwright
+python -m playwright install chromium
+python -m unittest tests.test_e2e -v
+```
+
+The smoke test starts the real HTTP handler on loopback with temporary data and
+drives the dashboard in headless Chromium: merged chips and group members,
+on-demand scan history, the incremental history tail, hidden-tab polling pause
+and the settings merge toggle.
+
 If PowerShell blocks the script (`running scripts is disabled on this system`):
 
 ```powershell
