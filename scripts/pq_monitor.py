@@ -2122,13 +2122,16 @@ def aggregate(g: dict, lookup=None) -> dict:
         name, e = max(entries, key=rank)
         sid = e.get("server") or "local"
         sources = []
-        for _member_name, entry in entries:
-            esid = entry.get("server") or "local"
-            src = DeviceSource.from_entry(
-                entry, "local" if esid == "local" else "remote", esid,
-                entry.get("server_name") or server_label(esid),
-                entry.get("id"))
-            sources.append(src.meta())
+        if isinstance(e.get("sources"), list) and e.get("sources"):
+            sources.extend(e["sources"])
+        else:
+            for _member_name, entry in entries:
+                esid = entry.get("server") or "local"
+                src = DeviceSource.from_entry(
+                    entry, "local" if esid == "local" else "remote", esid,
+                    entry.get("server_name") or server_label(esid),
+                    entry.get("id"))
+                sources.append(src.meta())
         m = {"name": e.get("name"), "id": e.get("id"),
              "connected": bool(e.get("connected")),
              "original_name": e.get("original_name") or e.get("name"),

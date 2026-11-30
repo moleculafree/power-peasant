@@ -141,6 +141,10 @@ class RebuildCsvTest(unittest.TestCase):
     def test_rebuild_refreshes_csv_rows_from_nearest_frame(self):
         base = "BAT"
         ts = time.time() - 600
+        # keep both rows in the same monthly CSV even when the test runs just
+        # after midnight on the first day of a month
+        if time.localtime(ts - 3600).tm_mon != time.localtime(ts).tm_mon:
+            ts += 3 * 86400
         frame = make_frame(remaining_ah=15.0, fcc_ah=20.0)
         self.journal.append(base, ts, registry.index_of("pq"), frame)
         logger = pq.CsvLog(self.dir / f"{base}.csv")
