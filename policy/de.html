@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Datenschutzerklärung — Power Peasant</title>
+  <meta name="description" content="Datenschutzerklärung für die Android-App Power Peasant: Batterieüberwachung per Bluetooth LE ohne Konto, Cloud, Werbung oder Analyse.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://moleculafree.github.io/power-peasant/policy/de.html">
+  <link rel="alternate" hreflang="en" href="https://moleculafree.github.io/power-peasant/policy/en.html">
+  <link rel="alternate" hreflang="uk" href="https://moleculafree.github.io/power-peasant/policy/uk.html">
+  <link rel="alternate" hreflang="de" href="https://moleculafree.github.io/power-peasant/policy/de.html">
+  <link rel="alternate" hreflang="x-default" href="https://moleculafree.github.io/power-peasant/policy/en.html">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true">PP</span>
+        <span>Power Peasant</span>
+      </a>
+      <nav class="lang" aria-label="Sprache">
+        <a href="en.html" hreflang="en" lang="en">English</a>
+        <a href="uk.html" hreflang="uk" lang="uk">Українська</a>
+        <a href="de.html" hreflang="de" lang="de" aria-current="page">Deutsch</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="eyebrow">Datenschutzerklärung</p>
+    <h1>Datenschutzerklärung</h1>
+    <p class="meta">
+      <strong>Power Peasant</strong> — Android-App zur Überwachung von LiFePO4-Batterien über Bluetooth Low Energy (BLE).<br>
+      Inkrafttreten: <time datetime="2026-12-02">2. Dezember 2026</time> · Letzte Aktualisierung: <time datetime="2026-12-02">2. Dezember 2026</time> · Version 1.0
+    </p>
+
+    <section class="callout" id="summary" aria-labelledby="summary-title">
+      <h2 id="summary-title">Kurzfassung</h2>
+      <ul>
+        <li><strong>Kein Konto.</strong> Sie müssen sich nicht registrieren, anmelden oder Ihren Namen, Ihre E-Mail-Adresse oder Telefonnummer angeben.</li>
+        <li><strong>Keine Cloud.</strong> Wir betreiben keinen Server, der Ihre Batteriedaten empfängt.</li>
+        <li><strong>Keine Werbung, keine Analyse, kein Tracking.</strong> Die App enthält keine Werbe-SDKs, Analyse-SDKs, Crash-Reporting-SDKs oder appübergreifendes Tracking.</li>
+        <li><strong>Ihre Daten bleiben auf Ihrem Gerät.</strong> Batteriewerte, Bluetooth-Scanergebnisse, Einstellungen, Verlauf und Protokolle werden lokal im privaten Speicher der App gespeichert.</li>
+        <li><strong>Wir verkaufen oder teilen Ihre Daten nicht.</strong></li>
+        <li><strong>Sie können die Daten jederzeit löschen,</strong> indem Sie den Speicher der App leeren oder die App deinstallieren.</li>
+      </ul>
+    </section>
+
+    <nav class="toc" aria-label="Inhalt">
+      <h2>Inhalt</h2>
+      <ol>
+        <li><a href="#summary">Kurzfassung</a></li>
+        <li><a href="#who-we-are">Wer wir sind</a></li>
+        <li><a href="#data">Welche Informationen die App abruft und speichert</a></li>
+        <li><a href="#permissions">Berechtigungen und warum sie benötigt werden</a></li>
+        <li><a href="#use">Wie die App Informationen verwendet</a></li>
+        <li><a href="#sharing">Weitergabe und Offenlegung</a></li>
+        <li><a href="#network">Netzwerkzugriff</a></li>
+        <li><a href="#security">Sicherheit</a></li>
+        <li><a href="#retention">Aufbewahrung von Daten</a></li>
+        <li><a href="#deletion">Löschung von Daten</a></li>
+        <li><a href="#children">Datenschutz für Kinder</a></li>
+        <li><a href="#rights">Ihre Datenschutzrechte</a></li>
+        <li><a href="#transfers">Internationale Übermittlungen</a></li>
+        <li><a href="#third-parties">Links und Dienste Dritter</a></li>
+        <li><a href="#changes">Änderungen dieser Erklärung</a></li>
+        <li><a href="#contact">Kontakt</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="who-we-are">1. Wer wir sind</h2>
+    <p>
+      Power Peasant wird von <strong>Molecula Free</strong>, einem unabhängigen Open-Source-Entwickler
+      („wir“, „uns“, „unser“), entwickelt und veröffentlicht.
+    </p>
+    <p>Datenschutzkontakt:</p>
+    <ul>
+      <li>E-Mail: <a href="mailto:molecularukhu@gmail.com">molecularukhu@gmail.com</a></li>
+      <li>GitHub: <a href="https://github.com/moleculafree/power-peasant/issues">github.com/moleculafree/power-peasant/issues</a></li>
+    </ul>
+    <p>
+      Diese Datenschutzerklärung erläutert, wie die Android-App Power Peasant („die App“) auf
+      Informationen zugreift, sie verwendet, speichert und weitergibt. Sie gilt nur für die App. Sie
+      gilt nicht für Websites, Apps oder Dienste Dritter, die Sie über die App öffnen können.
+    </p>
+
+    <h2 id="data">2. Welche Informationen die App abruft und speichert</h2>
+    <p>
+      Die App verarbeitet die folgenden Datenkategorien. Keine davon wird an uns gesendet.
+    </p>
+
+    <h3>2.1 Bluetooth-Scaninformationen</h3>
+    <p>
+      Um kompatible Batterien zu finden, scannt die App nach Bluetooth-Low-Energy-Geräten. Je nach
+      Ihren Einstellungen und Ihrer Android-Version kann der Scan Folgendes liefern:
+    </p>
+    <ul>
+      <li>den Namen des Bluetooth-Geräts;</li>
+      <li>die Bluetooth-MAC-Adresse;</li>
+      <li>die Signalstärke (RSSI);</li>
+      <li>den Zeitpunkt, zu dem das Gerät zuerst und zuletzt gesehen wurde;</li>
+      <li>technische Advertisement-Daten, mit denen unterstützte Batteriemodelle erkannt werden.</li>
+    </ul>
+    <p>
+      Wenn der Scanverlauf aktiviert ist, kann die App diese Informationen für Geräte in der Nähe
+      speichern, auch für Geräte, die keine Batterien sind, damit Sie sie später identifizieren und
+      filtern können. Geräte in der Nähe können anderen Personen gehören; der Verlauf kann daher deren
+      Gerätenamen und -adressen enthalten. Er wird nur auf Ihrem Gerät gespeichert und nicht an uns
+      gesendet. Sie können den Scanverlauf jederzeit löschen.
+    </p>
+
+    <h3>2.2 Batterietelemetrie</h3>
+    <p>
+      Nach der Verbindung mit einem kompatiblen Batteriemanagementsystem (BMS) liest die App:
+    </p>
+    <ul>
+      <li>Batteriemodell, Name, Bluetooth-Adresse und, sofern vom BMS gemeldet, Firmware-, Hardware- und Herstellungsinformationen;</li>
+      <li>Packspannung, Strom und Leistung;</li>
+      <li>Ladezustand (SOC) und Gesundheitszustand (SOH);</li>
+      <li>Zellspannungen, Balancierungszustand und Spannungsabweichung;</li>
+      <li>Temperaturen;</li>
+      <li>Zyklenzahl und Restkapazität;</li>
+      <li>geschätzte Lade- und Entladezeit;</li>
+      <li>Alarme, Warnungen und andere vom BMS gemeldete Statusflags.</li>
+    </ul>
+    <p>
+      Die App liest nur Daten. Sie sendet keine Steuerbefehle, die Batterieeinstellungen, Schalter
+      oder Schutzgrenzen ändern.
+    </p>
+
+    <h3>2.3 Einstellungen und Präferenzen</h3>
+    <p>Die App speichert Ihre Einstellungen lokal, zum Beispiel:</p>
+    <ul>
+      <li>Sprache, Design und Anzeigeoptionen;</li>
+      <li>Spannungsschwellen und Diagrammeinstellungen;</li>
+      <li>die Liste der von Ihnen hinzugefügten Batterien, ihre Namen und Gruppen;</li>
+      <li>ausgeblendete Geräte und Scanfilter;</li>
+      <li>Optionen für Verlaufsaufbewahrung und Protokollierung.</li>
+    </ul>
+
+    <h3>2.4 Verlauf und Diagnoseprotokolle</h3>
+    <p>
+      Die App kann den Batterieverlauf (zum Beispiel CSV-Datensätze für Diagramme) und
+      Diagnoseprotokolle auf Ihrem Gerät speichern. Diese Datensätze können Batterienamen,
+      Bluetooth-Adressen und Telemetrie enthalten. Sie bleiben auf Ihrem Gerät, bis Sie sie löschen
+      oder die App-Daten leeren.
+    </p>
+
+    <h3>2.5 Informationen, auf die die App nicht zugreift</h3>
+    <p>Die App greift nicht auf Folgendes zu und erfasst es nicht:</p>
+    <ul>
+      <li>Ihren Namen, Ihre E-Mail-Adresse, Telefonnummer oder Postanschrift;</li>
+      <li>Ihre Kontakte, Ihren Kalender, SMS oder Anrufprotokolle;</li>
+      <li>Ihre Fotos, Videos, Ihr Mikrofon oder Ihre Kamera;</li>
+      <li>Ihren genauen oder ungefähren Standort;</li>
+      <li>die Werbe-ID Ihres Telefons, IMEI, IMSI, SIM-Seriennummer oder andere dauerhafte Kennungen Ihres Telefons;</li>
+      <li>Ihre Liste installierter Apps;</li>
+      <li>Gesundheitsdaten oder Finanzinformationen.</li>
+    </ul>
+
+    <h2 id="permissions">3. Berechtigungen und warum sie benötigt werden</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Berechtigung</th>
+            <th scope="col">Warum die App sie benötigt</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Bluetooth / Geräte in der Nähe (Android 12+)</td>
+            <td>Um nach dem BMS der Batterie zu suchen, sich damit zu verbinden und Daten zu lesen.</td>
+          </tr>
+          <tr>
+            <td>Standort (nur Android 11 und älter)</td>
+            <td>Ältere Android-Versionen verlangen für das Bluetooth-Scannen eine Standortberechtigung. Die App verwendet kein GPS, ermittelt Ihren Standort nicht und speichert oder teilt keine Standortdaten.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      Die App fordert Berechtigungen nur an, wenn Sie die zugehörige Funktion nutzen. Sie können eine
+      Berechtigung ablehnen, aber ohne sie funktionieren die Bluetooth-Funktionen nicht. Sie können
+      Berechtigungen jederzeit in den Android-Einstellungen ändern.
+    </p>
+
+    <h2 id="use">4. Wie die App Informationen verwendet</h2>
+    <p>Die App verwendet die Informationen ausschließlich, um ihre Funktionen bereitzustellen:</p>
+    <ul>
+      <li>kompatible Batterien finden und verbinden;</li>
+      <li>Live-Batteriedaten, Zellspannungen, Temperaturen und Status anzeigen;</li>
+      <li>Gruppen und aggregierte Werte berechnen;</li>
+      <li>Diagramme zeichnen und den von Ihnen gewählten Verlauf speichern;</li>
+      <li>Ihre Einstellungen und Präferenzen merken;</li>
+      <li>Warnungen anzeigen und bei der Diagnose von Verbindungsproblemen helfen.</li>
+    </ul>
+    <p>
+      Wir verwenden die Informationen nicht für Werbung, Profiling, Marketing, Kreditentscheidungen
+      oder andere Zwecke.
+    </p>
+
+    <h2 id="sharing">5. Weitergabe und Offenlegung</h2>
+    <p>
+      Wir verkaufen, vermieten oder tauschen Ihre Informationen nicht. Wir geben sie nicht an
+      Werbetreibende, Datenhändler, Analyseanbieter oder andere Dritte weiter.
+    </p>
+    <p>Die App gibt Informationen nur in diesen begrenzten Fällen weiter:</p>
+    <ul>
+      <li>
+        <strong>Sie entscheiden sich, eine Datei zu exportieren oder zu teilen.</strong> Wenn Sie
+        CSV-/JSON-Daten oder einen Screenshot exportieren und an eine andere App oder Person senden,
+        erfolgt diese Aktion auf Ihre Veranlassung. Die empfangende App oder der Dienst verarbeitet
+        die Daten nach ihrer eigenen Datenschutzerklärung.
+      </li>
+      <li>
+        <strong>Gesetzliche Anforderungen.</strong> Wir speichern Ihre Daten nicht auf unseren Servern
+        und können sie daher nicht offenlegen. Sollten wir jemals eine gültige rechtliche Aufforderung
+        erhalten, können wir nur Informationen bereitstellen, die uns tatsächlich vorliegen – in der
+        Regel keine.
+      </li>
+      <li>
+        <strong>Betriebssystem und Google Play.</strong> Android, Google Play-Dienste und Google Play
+        können technische Informationen unabhängig von der App verarbeiten (zum Beispiel
+        App-Installation, vom Betriebssystem behandelte Abstürze oder in Ihren Geräteeinstellungen
+        aktivierte Backups). Diese Verarbeitung unterliegt der Datenschutzerklärung von Google, nicht
+        dieser Erklärung.
+      </li>
+    </ul>
+
+    <h2 id="network">6. Netzwerkzugriff</h2>
+    <p>
+      Die App sendet Ihre Batteriedaten, Scanergebnisse, Einstellungen oder Protokolle nicht an uns
+      oder an Dritte. Ihre Kernfunktionen arbeiten ohne Internetverbindung.
+    </p>
+    <p>
+      Wenn eine Version der App eine optionale Update-Prüfung enthält, kontaktiert die App die
+      öffentliche GitHub-API über HTTPS, um festzustellen, ob eine neuere Version verfügbar ist. Diese
+      Anfrage kann Ihre IP-Adresse und standardmäßige HTTP-Informationen (z. B. App-Version und
+      User-Agent) enthalten, die GitHub nach seiner Datenschutzerklärung verarbeitet. Die Anfrage
+      enthält keine Batteriedaten, Gerätelisten, Scanverläufe oder Einstellungen. Wenn Ihre Version
+      die Update-Prüfung oder die Internetberechtigung nicht enthält, führt die App überhaupt keine
+      Netzwerkanfragen aus.
+    </p>
+
+    <h2 id="security">7. Sicherheit</h2>
+    <p>Wir treffen angemessene Maßnahmen zum Schutz von Informationen:</p>
+    <ul>
+      <li>App-Daten werden im privaten Speicher der App gespeichert, der durch die Android-App-Sandbox geschützt ist.</li>
+      <li>Ruhende Daten sind durch die Geräteverschlüsselung und die Bildschirmsperre geschützt, sofern aktiviert.</li>
+      <li>Die Bluetooth-LE-Kommunikation erfolgt auf kurze Distanz und wird von Android abgewickelt. Das von einigen Batterien verwendete BMS-Protokoll bietet möglicherweise keine Verschlüsselung auf Anwendungsebene; die App liest nur Daten und sendet keine Steuerbefehle.</li>
+      <li>Die optionale Update-Prüfung verwendet HTTPS.</li>
+      <li>Wir betreiben keinen Server, der Ihre Daten speichert; es gibt daher keine zentrale Datenbank, die kompromittiert werden könnte.</li>
+    </ul>
+    <p>
+      Keine Speicher- oder Übertragungsmethode ist vollständig sicher. Sie sind dafür verantwortlich,
+      Ihr Gerät nur dann zu entsperren, wenn Sie es nutzen möchten, es mit einer Bildschirmsperre zu
+      schützen und beim Exportieren oder Teilen von Dateien mit Batteriekennungen oder Verlaufsdaten
+      vorsichtig zu sein.
+    </p>
+
+    <h2 id="retention">8. Aufbewahrung von Daten</h2>
+    <ul>
+      <li>Einstellungen, Geräteliste und Gruppen: werden aufbewahrt, bis Sie sie löschen oder die App-Daten leeren.</li>
+      <li>Batterieverlauf und CSV-Datensätze: werden gemäß Ihren Einstellungen oder bis zu Ihrer Löschung aufbewahrt.</li>
+      <li>Scanverlauf: wird aufbewahrt, bis Sie ihn löschen.</li>
+      <li>Diagnoseprotokolle: werden aufbewahrt, bis Sie sie löschen oder sie rotiert werden.</li>
+      <li>Exportierte Dateien: verbleiben am von Ihnen gewählten Ort, bis Sie sie löschen.</li>
+    </ul>
+    <p>Wir bewahren keine dieser Daten auf unseren Servern auf.</p>
+    <p>
+      Wenn Sie das Android-Backup aktivieren, kann Ihr Gerät App-Daten in Ihrem Google-Konto sichern.
+      Wir kontrollieren dieses Backup nicht. Sie können Backups deaktivieren oder in den Einstellungen
+      Ihres Android- oder Google-Kontos löschen.
+    </p>
+
+    <h2 id="deletion">9. Löschung von Daten</h2>
+    <p>
+      Die App erstellt kein Konto, daher gibt es kein Konto zu löschen. Sie können Ihre Daten direkt
+      löschen:
+    </p>
+    <p><strong>In der App</strong></p>
+    <ul>
+      <li>einzelne Batterien und Gruppen entfernen;</li>
+      <li>den Scanverlauf löschen;</li>
+      <li>den Batterieverlauf und die Diagnoseprotokolle löschen;</li>
+      <li>die Einstellungen zurücksetzen.</li>
+    </ul>
+    <p><strong>In Android</strong></p>
+    <ul>
+      <li>Einstellungen → Apps → Power Peasant → Speicher und Cache → Speicher leeren; oder</li>
+      <li>die App deinstallieren.</li>
+    </ul>
+    <p><strong>Externe Anfrage</strong></p>
+    <p>
+      Sie können uns auch unter <a href="mailto:molecularukhu@gmail.com">molecularukhu@gmail.com</a>
+      kontaktieren und um Hilfe beim Löschen von Daten bitten. Da wir Ihre Daten nicht speichern,
+      erklären wir Ihnen, welche Schritte auf dem Gerät sie entfernen. Wir antworten innerhalb von 30
+      Tagen oder innerhalb der nach geltendem Recht erforderlichen Frist.
+    </p>
+    <p>
+      Das Leeren der App-Daten oder die Deinstallation der App löscht keine Dateien, die Sie in andere
+      Ordner exportiert oder mit anderen Apps geteilt haben. Löschen Sie diese Dateien separat. Wenn
+      das Android-Backup aktiviert ist, löschen Sie auch das Backup in den Einstellungen Ihres
+      Google-Kontos.
+    </p>
+
+    <h2 id="children">10. Datenschutz für Kinder</h2>
+    <p>
+      Die App richtet sich nicht an Kinder unter 13 Jahren (oder unter 16 Jahren im Europäischen
+      Wirtschaftsraum und im Vereinigten Königreich). Wir erfassen wissentlich keine
+      personenbezogenen Daten von Kindern. Wenn Sie glauben, dass ein Kind uns personenbezogene Daten
+      übermittelt hat, kontaktieren Sie uns, und wir werden geeignete Schritte unternehmen. Da die App
+      Daten nur auf dem Gerät speichert, können Sie sie auch mit den Schritten in Abschnitt 9 löschen.
+    </p>
+
+    <h2 id="rights">11. Ihre Datenschutzrechte</h2>
+    <p>
+      Je nach Ihrem Wohnort haben Sie möglicherweise Rechte nach der EU-Datenschutz-Grundverordnung
+      (DSGVO), der britischen DSGVO, dem schweizerischen Bundesgesetz über den Datenschutz (DSG),
+      dem California Consumer Privacy Act (CCPA/CPRA) oder anderen Gesetzen. Dazu können gehören:
+    </p>
+    <ul>
+      <li>das Recht auf Auskunft über die personenbezogenen Daten, die wir über Sie speichern;</li>
+      <li>das Recht auf Berichtigung unrichtiger Daten;</li>
+      <li>das Recht auf Löschung;</li>
+      <li>das Recht auf Einschränkung der Verarbeitung oder Widerspruch;</li>
+      <li>das Recht auf Datenübertragbarkeit;</li>
+      <li>das Recht, eine Einwilligung zu widerrufen;</li>
+      <li>das Recht, Beschwerde bei einer Aufsichtsbehörde einzulegen.</li>
+    </ul>
+    <p>
+      Da die App Daten lokal verarbeitet und wir sie nicht erhalten, speichern wir in der Regel keine
+      personenbezogenen Daten über Sie. Die meisten Rechte können Sie direkt auf Ihrem Gerät mit den
+      Löschschritten in Abschnitt 9 ausüben. Bei Fragen oder Anfragen kontaktieren Sie uns unter
+      <a href="mailto:molecularukhu@gmail.com">molecularukhu@gmail.com</a>.
+    </p>
+    <p>
+      Wir verkaufen keine personenbezogenen Daten und geben sie nicht für kontextübergreifende
+      verhaltensbasierte Werbung weiter; wir benachteiligen Nutzer nicht, die ihre Datenschutzrechte
+      ausüben.
+    </p>
+    <p>
+      <strong>Rechtsgrundlagen (EWR/Vereinigtes Königreich/Schweiz).</strong> Soweit die DSGVO oder
+      das schweizerische DSG gilt, verarbeiten wir Daten auf der Grundlage:
+    </p>
+    <ul>
+      <li>der Erbringung des von Ihnen angeforderten Dienstes (Bereitstellung der Batterieüberwachungsfunktionen);</li>
+      <li>unseres berechtigten Interesses an der Sicherheit und Funktionsfähigkeit der App;</li>
+      <li>Ihrer Einwilligung, wenn das Betriebssystem sie anfordert (z. B. Bluetooth- oder Standortberechtigung).</li>
+    </ul>
+
+    <h2 id="transfers">12. Internationale Übermittlungen</h2>
+    <p>
+      Wir übermitteln Ihre Batteriedaten, Scanergebnisse, Einstellungen oder Protokolle nicht in ein
+      anderes Land. Wenn die optionale Update-Prüfung verwendet wird, geht die Anfrage an GitHub, das
+      sie in den USA oder anderen Ländern nach seinen eigenen Garantien verarbeiten kann. Das
+      Android-Backup, sofern aktiviert, wird von Google gemäß Ihren Kontoeinstellungen verarbeitet.
+    </p>
+
+    <h2 id="third-parties">13. Links und Dienste Dritter</h2>
+    <p>
+      Die App kann Links zu GitHub, zur Projektdokumentation, zu Websites von Batterieherstellern oder
+      zu Spendenseiten enthalten. Diese Websites haben ihre eigenen Datenschutzerklärungen. Diese
+      Datenschutzerklärung gilt nicht für sie.
+    </p>
+
+    <h2 id="changes">14. Änderungen dieser Datenschutzerklärung</h2>
+    <p>
+      Wir können diese Datenschutzerklärung von Zeit zu Zeit aktualisieren. Die neue Version wird mit
+      einem neuen Inkrafttretensdatum auf dieser Seite veröffentlicht. Wenn eine Änderung die
+      Verarbeitung Ihrer Daten durch die App wesentlich beeinflusst, beschreiben wir sie in den
+      Versionshinweisen oder in der App, bevor die Änderung wirksam wird. Die weitere Nutzung der App
+      nach dem Inkrafttretensdatum bedeutet, dass Sie die aktualisierte Erklärung akzeptieren.
+    </p>
+
+    <h2 id="contact">15. Kontakt</h2>
+    <p>
+      Wenn Sie Fragen, Anfragen oder Beschwerden zu dieser Datenschutzerklärung oder den
+      Datenschutzpraktiken der App haben, kontaktieren Sie:
+    </p>
+    <div class="contact-card">
+      <p><strong>Molecula Free</strong></p>
+      <p>E-Mail: <a href="mailto:molecularukhu@gmail.com">molecularukhu@gmail.com</a></p>
+      <p>GitHub: <a href="https://github.com/moleculafree/power-peasant/issues">github.com/moleculafree/power-peasant/issues</a></p>
+    </div>
+    <p>
+      Wir bemühen uns, zeitnah und, soweit gesetzlich vorgeschrieben, innerhalb von 30 Tagen zu
+      antworten.
+    </p>
+
+    <p class="back-top"><a href="#top">↑ Nach oben</a></p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>© 2026 Molecula Free · Power Peasant</p>
+      <p>Diese Seite verwendet keine Cookies, Analyse oder externen Ressourcen.</p>
+      <p><a href="index.html">Alle Sprachen</a> · <a href="https://github.com/moleculafree/power-peasant">GitHub</a></p>
+    </div>
+  </footer>
+</body>
+</html>
