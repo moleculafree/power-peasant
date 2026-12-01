@@ -10,17 +10,19 @@ import http.client
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import pq_monitor as pq
+import raw_log
 
 
 class ApiTestCase(unittest.TestCase):
@@ -42,6 +44,7 @@ class ApiTestCase(unittest.TestCase):
             "GROUPS": [],
             "SEEN": {},
             "REMOTE": {},
+            "CLIENTS": pq.ClientRegistry(),
             "SCAN": {"ts": 0, "items": []},
             "BT_STATUS": {"ok": True, "reason": None, "message": None,
                           "checked": 1.0},
@@ -316,9 +319,9 @@ class DeviceApiTest(ApiTestCase):
         self.assertTrue(data["ok"])
         self.assertTrue(data["added"])
 
-    def test_rebuild_refreshes_the_csv_rows(self):
+    def test_rebuild_refreshes_the_history_rows(self):
         pq.DEVICES["aa"] = {"name": "A", "logger": mock.Mock(base="A")}
-        with mock.patch.object(pq, "rebuild_csv_from_raw",
+        with mock.patch.object(pq, "rebuild_history_from_raw",
                                return_value={"ok": True, "rows": 1}) as rebuild, \
                 mock.patch.object(pq, "refresh_after_rebuild") as refresh:
             status, data = self.post("/api/devices/rebuild",
@@ -421,6 +424,416 @@ class ScanClearApiTest(ApiTestCase):
         self.assertEqual(data["error"], "nope")
 
 
+class RemoteScanHistoryApiTest(ApiTestCase):
+    """The air history is token-gated and never filtered by sharing rules."""
+
+    def setUp(self):
+        super().setUp()
+        cfg = pq.get_config()
+        cfg["server"]["token"] = "tok"
+        pq.save_config(pq._clean_config(cfg))
+        pq.SEEN["aa"] = {"address": "aa", "name": "TV in the kitchen",
+                         "last_seen": 5.0, "count": 1, "last_rssi": -70}
+        pq.DEVICES.clear()
+
+    def _get_authed(self, path):
+        request = Request(self.base + path,
+                          headers={"Authorization": "Bearer tok"})
+        with urlopen(request, timeout=5) as response:
+            return response.status, json.loads(response.read() or b"{}")
+
+    def test_history_returns_devices_that_are_not_shared(self):
+        with mock.patch.object(pq.Handler, "_is_local", return_value=False):
+            status, data = self._get_authed(
+                "/api/scan/history?server=local&offset=0&limit=50")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["items"][0]["address"], "aa")
+
+    def test_local_history_is_available_without_bluetooth(self):
+        pq.BT_STATUS["ok"] = False
+        status, data = self._get_authed(
+            "/api/scan/history?server=local&offset=0&limit=50")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["items"][0]["address"], "aa")
+
+    def test_shared_data_reports_the_full_history_size(self):
+        # a cached remote's seen_total must not leak into this server's own
+        # history count: /api/scan/history?server=local only pages local rows
+        pq.REMOTE["pi"] = {
+            "id": "pi", "name": "Pi", "status": "online",
+            "data": {"devices": [], "groups": [],
+                     "scan": {"ts": 0, "items": [], "seen": [],
+                              "seen_total": 5}},
+        }
+        with mock.patch.object(pq.Handler, "_is_local", return_value=False):
+            status, data = self._get_authed("/api/data?scope=shared")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(data["scan"]["seen"], [])
+        self.assertEqual(data["scan"]["seen_total"], 1)
+
+
+class SyncApiTest(ApiTestCase):
+    class FakeSync:
+        def __init__(self):
+            self.calls = []
+            self.job = {"state": "running", "server": "pi",
+                        "devices_done": 1, "devices_total": 2,
+                        "rows": 10, "errors": [], "current": "aa"}
+            self.cancelled = []
+
+        def start_manual(self, sid, **kwargs):
+            self.calls.append((sid, kwargs))
+            return {"ok": True, "job": dict(self.job)}
+
+        def status_for(self, sid):
+            return {"job": dict(self.job), "scan": {"count": 0}}
+
+        def status(self):
+            return {"job": dict(self.job), "queued": 0}
+
+        def cancel(self, sid=None):
+            self.cancelled.append(sid)
+            return True
+
+    def setUp(self):
+        super().setUp()
+        self.fake = self.FakeSync()
+        self._old_sync = pq._REMOTE_SYNC
+        pq._REMOTE_SYNC = self.fake
+        self.addCleanup(self._restore_sync)
+
+    def _restore_sync(self):
+        pq._REMOTE_SYNC = self._old_sync
+
+    def test_start_and_status_are_local_only(self):
+        status, data = self.post("/api/servers/sync",
+                                 {"server": "pi", "all": True, "scan": True})
+        self.assertEqual(status, 202)
+        self.assertTrue(data["ok"])
+        self.assertEqual(self.fake.calls[0][0], "pi")
+        self.assertTrue(self.fake.calls[0][1]["all_history"])
+        self.assertTrue(self.fake.calls[0][1]["include_scan"])
+        status, data = self.get("/api/servers/sync/status?server=pi")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["archive"]["job"]["state"], "running")
+
+    def test_sync_rejects_unknown_or_local_server(self):
+        for sid in ("local", "nope"):
+            status, data = self.post("/api/servers/sync", {"server": sid})
+            self.assertEqual(status, 404)
+            self.assertFalse(data["ok"])
+
+    def test_sync_is_forbidden_remotely(self):
+        with mock.patch.object(pq.Handler, "_is_local", return_value=False):
+            status, data = self.post("/api/servers/sync", {"server": "pi"})
+        self.assertEqual(status, 403)
+        self.assertFalse(data["ok"])
+
+    def test_cancel_reaches_the_service(self):
+        status, data = self.post("/api/servers/sync/cancel", {"server": "pi"})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(self.fake.cancelled, ["pi"])
+
+
+class StorageApiTest(ApiTestCase):
+    def test_storage_status_is_local_only(self):
+        status, data = self.get("/api/storage")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["backend"], "csv")
+        with mock.patch.object(pq.Handler, "_is_local", return_value=False):
+            with self.assertRaises(HTTPError) as caught:
+                self.get("/api/storage")
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_switch_to_the_same_backend_is_a_noop(self):
+        status, data = self.post("/api/storage/switch", {"backend": "csv"})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["restart"])
+
+    def test_raw_transfer_rejects_an_invalid_backend(self):
+        status, data = self.post("/api/storage/raw-transfer",
+                                 {"backend": "nope"})
+        self.assertEqual(status, 400)
+        self.assertFalse(data["ok"])
+
+    def test_vacuum_is_available_locally(self):
+        status, data = self.post("/api/storage/vacuum", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+
+    def test_purge_rejects_an_invalid_period(self):
+        status, data = self.post("/api/storage/purge",
+                                 {"from": 20, "to": 10})
+        self.assertEqual(status, 400)
+        self.assertFalse(data["ok"])
+
+    def test_invalid_storage_backend_is_rejected(self):
+        status, data = self.post("/api/storage/switch", {"backend": "nope"})
+        self.assertEqual(status, 400)
+        self.assertFalse(data["ok"])
+
+    def test_progress_endpoint_reports_the_last_job(self):
+        status, data = self.get("/api/storage/progress")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertIn(data["job"]["state"], ("idle", "done", "error"))
+        with mock.patch.object(pq.Handler, "_is_local", return_value=False):
+            with self.assertRaises(HTTPError) as caught:
+                self.get("/api/storage/progress")
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_raw_transfer_is_idempotent_and_reports_progress(self):
+        journal = raw_log.RawJournal(Path(pq.DATA_DIR) / "raw")
+        for ts, frame in ((100, b"abc"), (200, b"def")):
+            self.assertTrue(journal.append("BAT", ts, 1, frame))
+        with mock.patch.object(pq, "raw_journal", return_value=journal):
+            status, data = self.post("/api/storage/raw-transfer",
+                                     {"backend": "sqlite"})
+            self.assertEqual(status, 200)
+            self.assertEqual((data["frames"], data["skipped"]), (2, 0))
+            status, again = self.post("/api/storage/raw-transfer",
+                                      {"backend": "sqlite"})
+        self.assertEqual(status, 200)
+        self.assertEqual((again["frames"], again["skipped"]), (0, 2))
+        status, progress = self.get("/api/storage/progress")
+        self.assertEqual(status, 200)
+        self.assertEqual(progress["job"]["action"], "raw-transfer")
+        self.assertEqual(progress["job"]["state"], "done")
+        self.assertEqual(progress["job"]["frames"], 0)
+
+    def test_purge_clears_files_raw_frames(self):
+        journal = raw_log.RawJournal(Path(pq.DATA_DIR) / "raw")
+        for ts in (100, 200):
+            journal.append("BAT", ts, 1, b"frame")
+        with mock.patch.object(pq, "raw_journal", return_value=journal), \
+                mock.patch.object(pq, "_REMOTE_ARCHIVE", None):
+            status, data = self.post("/api/storage/purge", {
+                "from": 150, "to": 250,
+                "local": False, "remote": False, "raw": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["removed"]["raw"], 1)
+
+    def test_restart_is_scheduled_and_local_only(self):
+        with mock.patch.object(pq, "schedule_restart") as restart:
+            status, data = self.post("/api/app/restart", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        restart.assert_called_once_with()
+        with mock.patch.object(pq.Handler, "_is_local", return_value=False):
+            status, data = self.post("/api/app/restart", {})
+        self.assertEqual(status, 403)
+        self.assertFalse(data["ok"])
+
+    def test_storage_action_is_busy_while_another_runs(self):
+        self.assertTrue(pq.STORAGE_JOB.begin("test"))
+        try:
+            status, data = self.post("/api/storage/vacuum", {})
+        finally:
+            pq.STORAGE_JOB.reset()
+        self.assertEqual(status, 409)
+        self.assertEqual(data["error"], "busy")
+
+
+class HistoryRowsApiTest(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        root = Path(pq.DATA_DIR)
+        self.logger = pq.CsvLog(root / "aa.csv")
+        for ts, soc in ((100, 50), (200, 60), (300, 70)):
+            self.logger.append({"pack_mv": 13200, "current_a": 1.0,
+                                "power_w": 13.2, "soc": soc,
+                                "remaining_ah": 50, "fcc_ah": 100,
+                                "cells_mv": [3300, 3301, 3299, 3302]}, ts)
+        pq.DEVICES["aa"] = {"id": "aa", "name": "A", "logger": self.logger,
+                            "data": {}, "updated": 300, "connected": True}
+        self.store = pq.RemoteHistoryStore(Path(self.tmp.name) / "remote.db")
+        self.store.append("pi", "bb", "device", [
+            {"ts": ts, "pack_v": 13.2, "current_a": 1.0, "soc": 80,
+             "cell1": 3.3, "cell2": 3.301} for ts in (100, 200, 300)])
+        pq._REMOTE_ARCHIVE = self.store
+        pq._REMOTE_SYNC = None
+        self.addCleanup(self._cleanup_archive)
+
+    def _cleanup_archive(self):
+        pq._REMOTE_ARCHIVE = None
+        pq._REMOTE_SYNC = None
+        self.store.close_all()
+
+    def _text(self, path):
+        with urlopen(self.base + path, timeout=5) as response:
+            return response.status, response.headers, response.read().decode()
+
+    def test_local_rows_are_paged(self):
+        status, data = self.get("/api/history/rows?id=aa&from=0&to=400&limit=2")
+        self.assertEqual(status, 200)
+        self.assertEqual([row[0] for row in data["rows"]], [100.0, 200.0])
+        self.assertTrue(data["has_more"])
+        self.assertEqual(data["next"], 200.0)
+        status, data = self.get(
+            "/api/history/rows?id=aa&from=0&to=400&limit=2&after=200")
+        self.assertEqual([row[0] for row in data["rows"]], [300.0])
+        self.assertFalse(data["has_more"])
+
+    def test_remote_rows_come_from_the_archive(self):
+        status, data = self.get("/api/history/rows?id=pi/bb&from=0&to=400")
+        self.assertEqual(status, 200)
+        self.assertEqual([row[0] for row in data["rows"]], [100.0, 200.0, 300.0])
+
+    def test_shared_scope_rejects_unshared_rows(self):
+        status, data = self.get(
+            "/api/history/rows?id=pi/bb&from=0&to=400&scope=shared")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["rows"], [])
+        self.assertEqual(data["error"], "not shared")
+
+    def test_archived_air_history_is_served_offline(self):
+        self.store.replace_scan("pi", [
+            {"address": "aa", "name": "A", "last_seen": 10, "count": 1},
+        ], now=100)
+        status, data = self.get(
+            "/api/scan/history?server=pi&offset=0&limit=50")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["items"][0]["address"], "aa")
+
+    def test_export_returns_csv_for_a_range(self):
+        status, headers, text = self._text(
+            "/api/history/export?id=aa&from=0&to=400")
+        self.assertEqual(status, 200)
+        self.assertIn("text/csv", headers.get("Content-Type"))
+        import csv as csv_module
+        rows = list(csv_module.reader(text.strip().splitlines()))
+        self.assertEqual(rows[0][0], "epoch")
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(all(len(row) == len(pq.CSV_HEADER) for row in rows))
+
+    def test_export_remote_uses_the_archive(self):
+        status, headers, text = self._text(
+            "/api/history/export?id=pi/bb&from=0&to=400")
+        self.assertEqual(status, 200)
+        self.assertIn("text/csv", headers.get("Content-Type"))
+        self.assertEqual(len(text.strip().splitlines()), 4)
+
+    def test_export_remote_without_range_uses_the_bounds(self):
+        status, _headers, text = self._text("/api/history/export?id=pi/bb")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(text.strip().splitlines()), 4)
+
+
+class LocalClientsApiTest(ApiTestCase):
+    """Inbound client sessions are local-only and never part of shared data."""
+
+    def _get(self, path, headers=None):
+        request = Request(self.base + path, headers=headers or {})
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except HTTPError as exc:
+            return exc.code, json.loads(exc.read() or b"{}")
+
+    def test_user_agent_creates_a_session(self):
+        status, _data = self._get("/api/data", {
+            "Authorization": "Bearer tok",
+            "User-Agent": "PowerPeasant/1.2.3 (Home%20hub)",
+        })
+        self.assertEqual(status, 200)
+        status, payload = self._get("/api/clients")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        hub = next(c for c in payload["clients"] if c["name"] == "Home hub")
+        self.assertEqual(hub["type"], "hub")
+        self.assertEqual(hub["version"], "1.2.3")
+        self.assertGreaterEqual(hub["duration"], 0)
+
+    def test_clients_are_local_only(self):
+        with mock.patch.object(pq.Handler, "_is_local", return_value=False):
+            status, data = self._get("/api/clients")
+        self.assertEqual(status, 403)
+        self.assertFalse(data["ok"])
+
+    def test_shared_data_never_contains_client_sessions(self):
+        self._get("/api/data", {
+            "Authorization": "Bearer tok",
+            "User-Agent": "PowerPeasant/1.2.3 (Home%20hub)",
+        })
+        _status, data = self._get("/api/data?scope=shared")
+        self.assertNotIn("clients", data)
+
+    def test_old_client_without_identity_is_kept_as_api(self):
+        self._get("/api/data", {"Authorization": "Bearer old",
+                                "User-Agent": "curl/8.5.0"})
+        _status, payload = self._get("/api/clients")
+        old = next(c for c in payload["clients"] if c["requests"] >= 1)
+        self.assertEqual(old["type"], "api")
+        self.assertEqual(old["name"], "")
+        self.assertEqual(old["version"], "")
+
+
+class MergedHistoryApiTest(ApiTestCase):
+    """A merged chart must use every shared source, not only shown chips."""
+
+    MAC = "AA:BB:CC:DD:EE:01"
+
+    def setUp(self):
+        super().setUp()
+        cfg = pq.get_config()
+        cfg["data"] = dict(cfg.get("data") or {}, mergeSameDevice=True)
+        cfg["servers"]["items"] = [
+            {"id": "local", "name": "Local", "url": "", "enabled": True,
+             "builtin": True},
+            {"id": "pi", "name": "Pi", "url": "http://pi:8791",
+             "enabled": True, "builtin": False, "token": "t",
+             "visibleDevices": [], "visibleGroups": [],
+             "hiddenDevices": [self.MAC], "hiddenGroups": []},
+        ]
+        pq.save_config(pq._clean_config(cfg))
+        now = time.time()
+        pq.DEVICES[self.MAC] = {
+            "id": self.MAC, "name": "Local", "original_name": "Local",
+            "connected": True, "updated": now,
+            "data": {"pack_mv": 13000, "current_a": -1.0, "soc": 80,
+                     "fcc_ah": 100.0, "remaining_ah": 80.0},
+            "history": [[now - 20, 13.0, -1.0, 80]],
+            "logger": None, "paused": False, "shared": False,
+        }
+        pq.REMOTE["pi"] = {
+            "id": "pi", "name": "Pi", "url": "http://pi:8791",
+            "status": "online",
+            "data": {"devices": [{
+                "id": self.MAC, "name": "Remote", "connected": True,
+                "updated": now,
+                "data": {"pack_mv": 13100, "current_a": -0.5, "soc": 75,
+                         "fcc_ah": 100.0, "remaining_ah": 75.0},
+            }], "groups": []},
+        }
+        pq.merge_service().history_cache.clear()
+
+    def test_merged_chart_includes_a_hidden_remote_source(self):
+        remote = {"points": [[time.time() - 5, 13.1, -0.5, 75]],
+                  "from": time.time() - 5, "to": time.time() - 5,
+                  "step": 0, "bounds": {"from": time.time() - 5,
+                                        "to": time.time() - 5}}
+        with mock.patch.object(pq, "remote_history_payload",
+                               return_value=remote):
+            status, data = self.get(
+                "/api/history?id=" + quote(self.MAC, safe="") + "&window=600")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(data["merged"])
+        self.assertFalse(data["partial"])
+        self.assertEqual(len(data["points"]), 2)
+
+
 class SettingsApiTest(ApiTestCase):
     def test_config_patch_is_persisted_and_tokens_stay_private(self):
         status, data = self.post("/api/config",
@@ -437,6 +850,18 @@ class SettingsApiTest(ApiTestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["view"]["metric"], "soc")
         self.assertEqual(pq.get_config()["ui"]["view"]["metric"], "soc")
+
+    def test_view_patch_keeps_per_selection_chart_settings(self):
+        status, data = self.post("/api/view", {"charts": {
+            "B01607": {"metric": "current", "chartStyle": "area",
+                       "windowSec": 3600}}})
+
+        self.assertEqual(status, 200)
+        self.assertEqual(data["view"]["charts"]["B01607"],
+                         {"metric": "current", "chartStyle": "area",
+                          "windowSec": 3600})
+        self.assertEqual(pq.get_config()["ui"]["view"]["charts"],
+                         data["view"]["charts"])
 
 
 if __name__ == "__main__":

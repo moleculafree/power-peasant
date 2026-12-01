@@ -89,6 +89,16 @@ class JsonHttpClientTest(unittest.TestCase):
         self.assertEqual(headers["Authorization"], "Bearer secret")
         self.assertEqual(headers["X-Api-Key"], "secret")
 
+    def test_user_agent_identity_is_sent(self):
+        with mock.patch("http.client.HTTPConnection", FakeConnection):
+            self._client().request(
+                "http://pi:8791/api/data", timeout=1, token="secret",
+                headers={"User-Agent": "PowerPeasant/1.2.3 (Home)"})
+        headers = FakeConnection.instances[0].requests[0][3]
+        self.assertEqual(headers["User-Agent"], "PowerPeasant/1.2.3 (Home)")
+        self.assertEqual(headers["Authorization"], "Bearer secret")
+        self.assertNotIn("X-PowerPeasant-Client", headers)
+
     def test_will_close_reconnects_on_the_next_request(self):
         FakeConnection.response = FakeResponse({"ok": 1}, will_close=True)
         with mock.patch("http.client.HTTPConnection", FakeConnection):

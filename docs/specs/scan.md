@@ -1,0 +1,286 @@
+# Scan and air-history API
+
+Endpoints for Bluetooth checks, live radio scans and the persisted discovery
+history (“In air → History”).
+
+Scan history is not limited to shared batteries: the access token is the gate.
+A hub’s Show/Hide lists do not filter `/api/scan/history`.
+
+---
+
+## `POST /api/bluetooth/check`
+
+Probes the local Bluetooth adapter.
+
+The desktop app also watches the Windows radio state directly (no scanning).
+When the radio turns on, one confirmation probe runs in the background; while
+it is off there is no periodic scanning and no repeated system prompts.
+
+### Request
+
+```http
+POST /api/bluetooth/check HTTP/1.1
+Host: 127.0.0.1:8791
+Content-Type: application/json
+
+{}
+```
+
+### Response — adapter available
+
+```json
+{
+  "ok": true,
+  "reason": null,
+  "message": null,
+  "checked": 1796310124.74
+}
+```
+
+### Response — adapter off
+
+```json
+{
+  "ok": false,
+  "reason": "off",
+  "message": "POWERED_OFF",
+  "checked": 1796310124.74
+}
+```
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | probe completed |
+| `401` | token missing or invalid |
+| `502` | probe failed |
+| `503` | BLE loop is not ready |
+
+---
+
+## `POST /api/scan`
+
+Runs a radio scan on one target, the local server, or all configured servers.
+
+### Request — local scan
+
+```http
+POST /api/scan HTTP/1.1
+Host: 127.0.0.1:8791
+Content-Type: application/json
+
+{
+  "server": "local"
+}
+```
+
+`server` may be `local`, `all`, or a remote server ID. When omitted it defaults
+to `local`.
+
+### Response
+
+```json
+{
+  "ok": true,
+  "count": 2,
+  "ts": 1796310200.12,
+  "servers": {
+    "local": {
+      "ok": true,
+      "count": 2,
+      "items": [
+        {
+          "address": "C8:47:80:3F:7B:25",
+          "name": "12100BNNA70-B01607",
+          "rssi": -61,
+          "known": true,
+          "label": "B01607",
+          "connected": true,
+          "in_air": true,
+          "bms": true,
+          "protocol": "pq",
+          "protocol_label": "PQ",
+          "bms_version": "1.4.0",
+          "bms_hardware": "T12100-V1.2T12100-V1.4",
+          "server": "local",
+          "server_name": "Local",
+          "uid": "C8:47:80:3F:7B:25"
+        }
+      ]
+    }
+  },
+  "errors": []
+}
+```
+
+### Response — partially failed
+
+```json
+{
+  "ok": false,
+  "count": 0,
+  "ts": 1796310200.12,
+  "servers": {
+    "b187bf55": {
+      "ok": false,
+      "error": "offline"
+    }
+  },
+  "errors": ["MOTO: offline"],
+  "reason": "offline",
+  "error": "offline"
+}
+```
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | at least one target scanned |
+| `401` | token missing or invalid |
+| `403` | remote scanning disabled or target denied |
+| `404` | unknown target server |
+| `502` | every target failed |
+| `503` | BLE loop is not ready |
+
+Remote scanning requires `server.allowRemoteScan` on the target. A target with
+Bluetooth off returns `reason: "no_bluetooth"`.
+
+---
+
+## `POST /api/scan/clear`
+
+Clears persisted air history. The local store is always cleared for `all`; remote
+servers are asked to clear their own stores.
+
+### Request — clear everything
+
+```http
+POST /api/scan/clear HTTP/1.1
+Host: 127.0.0.1:8791
+Content-Type: application/json
+
+{
+  "server": "all"
+}
+```
+
+`server` may be `local`, `all`, or a remote server ID. When omitted it defaults
+to `all`.
+
+### Response
+
+```json
+{
+  "ok": true,
+  "servers": {
+    "local": {"ok": true},
+    "b187bf55": {"ok": true}
+  },
+  "errors": []
+}
+```
+
+### Response — remote clear failed
+
+```json
+{
+  "ok": false,
+  "servers": {
+    "local": {"ok": true},
+    "b187bf55": {"ok": false, "error": "timed out"}
+  },
+  "errors": ["MOTO: timed out"]
+}
+```
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | all targets cleared |
+| `401` | token missing or invalid |
+| `403` | remote scanning disabled |
+| `404` | unknown target server |
+| `502` | one or more remote targets failed |
+
+---
+
+## `GET /api/scan/history`
+
+Pages the persisted discovery history.
+
+Query parameters:
+
+| Name | Default | Meaning |
+|---|---|---|
+| `server` | `local` | `local`, `all`, or a remote server ID |
+| `offset` | `0` | zero-based offset |
+| `limit` | `50` | page size, clamped to `1..5000` |
+| `sort` | `last` | `name`, `addr`, `last`, `count` or `rssi` |
+| `dir` | `desc` | `asc` or `desc` |
+| `only` | `0` | `1`/`true`/`yes` keeps only BMS/known rows |
+
+### Request
+
+```http
+GET /api/scan/history?server=local&offset=0&limit=50&sort=last&dir=desc&only=0 HTTP/1.1
+Host: 127.0.0.1:8791
+```
+
+### Response
+
+```json
+{
+  "ok": true,
+  "total": 1459,
+  "offset": 0,
+  "limit": 50,
+  "items": [
+    {
+      "address": "C8:47:80:3F:7B:25",
+      "name": "12100BNNA70-B01607",
+      "display_name": "12100BNNA70-B01607",
+      "first_seen": 1795700000.5,
+      "last_seen": 1796310118.8,
+      "count": 3421,
+      "last_rssi": -61,
+      "best_rssi": -55,
+      "known": true,
+      "label": "B01607",
+      "connected": true,
+      "in_air": true,
+      "bms": true,
+      "protocol": "pq",
+      "protocol_label": "PQ",
+      "bms_version": "1.4.0",
+      "bms_hardware": "T12100-V1.2T12100-V1.4",
+      "paused": false,
+      "ignored": false,
+      "server": "local",
+      "server_name": "Local",
+      "uid": "C8:47:80:3F:7B:25"
+    }
+  ]
+}
+```
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | page returned |
+| `400` | invalid query |
+| `401` | token missing or invalid |
+| `403` | a non-local caller requested a non-local server page |
+| `404` | unknown server |
+
+Notes:
+
+- `server=all` merges local and cached remote histories;
+- remote rows are tagged with `server`, `server_name`, `uid`;
+- `known` means the row is a battery added on the viewer’s dashboard for that
+  server;
+- Android 0.1.15+ implements `/api/scan`, `/api/scan/clear` and
+  `/api/scan/history`.

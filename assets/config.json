@@ -36,7 +36,12 @@
       "metric": "cells",
       "chartStyle": "line",
       "windowSec": 600,
-      "selected": ""
+      "selected": "",
+      "charts": {}
+    },
+    "tray": {
+      "showSoc": false,
+      "showState": false
     },
     "hiddenDevices": [],
     "scan": {
@@ -59,8 +64,22 @@
     "rawLogDays": 7,
     "rawMode": "archive"
   },
+  "storage": {
+    "backend": "csv",
+    "sqlitePath": "power-peasant.db",
+    "raw": {
+      "backend": "files",
+      "sqlitePath": "raw_frames.db"
+    },
+    "remote": {
+      "sqlitePath": "power-peasant.db"
+    }
+  },
   "servers": {
     "pollIntervalSec": 2.0,
+    "autoSyncHistory": true,
+    "backfillDays": 30,
+    "autoScanHistory": false,
     "items": [
       {
         "id": "local",

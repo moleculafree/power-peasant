@@ -65,6 +65,13 @@
 <div class="chips" id="chips"></div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="synctoast" id="synctoast" role="status" aria-live="polite">
+  <div class="synctoasthead">
+    <span id="synctoasttext"></span>
+    <button class="iconbtn mini" id="synctoastclose" type="button" data-i18n-title="close" data-i18n-aria="close" title="Закрити" aria-label="Закрити">✕</button>
+  </div>
+  <div class="bar"><i id="synctoastbar"></i></div>
+</div>
 
 <header>
   <h1><span id="dot" class="dot"></span><span id="name">Power Peasant</span></h1>
@@ -114,6 +121,7 @@
         <select class="stylesel" id="winmore" aria-label="More windows"></select>
         <select class="stylesel winall" id="winall" aria-label="Time window"></select>
       </div>
+      <button class="iconbtn mini" id="exportcsv" data-i18n-title="downloadCsv" data-i18n-aria="downloadCsv" aria-label="Download CSV">⭳</button>
       <button class="iconbtn mini" id="zoomreset" hidden data-i18n-title="zoomReset" data-i18n-aria="zoomReset" aria-label="Reset zoom">↺</button>
     </div>
   </div>
@@ -159,7 +167,7 @@
 </div>
 
 <div class="modal" id="smodal">
-  <div class="box wide">
+  <div class="box wide adapt">
     <div class="modalhead">
       <h3 data-i18n="scanTitle">Пристрої поблизу</h3>
       <button class="iconbtn" id="sclose" data-i18n-title="close" data-i18n-aria="close" title="Закрити" aria-label="Закрити">✕</button>
@@ -180,13 +188,78 @@
       <span class="switch" aria-hidden="true"></span>
       <span data-i18n="onlyBatCheck">Показувати лише батареї</span></label>
     <div class="hint" data-i18n="onlyBatHint">Приховує телевізори, LED-стрічки, телефони та інші пристрої у списку «В етері».</div>
+    <div class="clientblock" id="clientblock" hidden>
+      <div class="fieldhead">
+        <label data-i18n="localConnections">Локальні підключення</label>
+        <span class="mut" id="clientcount"></span>
+      </div>
+      <div class="tbl" id="clientlist"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="syncmodal">
+  <div class="box adapt">
+    <div class="modalhead">
+      <h3 id="synctitle" data-i18n="syncTitle">Синхронізація</h3>
+      <button class="iconbtn" id="syncclose" data-i18n-title="close" data-i18n-aria="close" title="Закрити" aria-label="Закрити">✕</button>
+    </div>
+    <div class="field"><label data-i18n="syncPeriod">Період</label>
+      <div class="seg" id="syncperiod">
+        <button type="button" data-p="last" class="on">Останні N діб</button>
+        <button type="button" data-p="all" data-i18n="syncPeriodAll">Уся історія</button>
+        <button type="button" data-p="custom" data-i18n="syncPeriodCustom">Довільний</button>
+      </div>
+    </div>
+    <div class="field" id="synccustom" style="display:none">
+      <label data-i18n="syncFrom">Від</label><input type="datetime-local" id="syncfrom">
+      <label data-i18n="syncTo">До</label><input type="datetime-local" id="syncto">
+    </div>
+    <label class="switchrow" style="margin:8px 0"><input type="checkbox" id="syncscan">
+      <span class="switch" aria-hidden="true"></span>
+      <span data-i18n="syncAlsoScan">Також оновити історію етеру</span></label>
+    <div class="actions">
+      <button class="primary" id="syncstart" data-i18n="syncStart">Почати</button>
+      <button id="synccancel" data-i18n="syncStop">Зупинити</button>
+      <button id="syncclosebtn" data-i18n="close">Закрити</button>
+    </div>
+    <div id="syncprogress" hidden>
+      <div class="hint" id="syncstate"></div>
+      <div class="bar" style="margin:8px 0"><i id="syncbar" style="width:0%"></i></div>
+      <div class="hint" id="synccurrent"></div>
+      <div class="hint" id="syncerrors"></div>
+      <div class="oplogtitle" data-i18n="progressLog">Журнал етапів</div>
+      <div class="oplog" id="syncoplog" role="log" aria-live="polite"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="purgemodal">
+  <div class="box">
+    <div class="modalhead">
+      <h3 data-i18n="purgeTitle">Очистити історію</h3>
+      <button class="iconbtn" id="purgeclose" type="button" data-i18n-title="close" data-i18n-aria="close" title="Закрити" aria-label="Закрити">✕</button>
+    </div>
+    <div class="field"><label data-i18n="syncFrom">Від</label><input type="datetime-local" id="purgefrom"></div>
+    <div class="field"><label data-i18n="syncTo">До</label><input type="datetime-local" id="purgeto"></div>
+    <label class="switchrow"><input type="checkbox" id="purgelocal" checked><span class="switch" aria-hidden="true"></span><span data-i18n="purgeLocal">Локальні вимірювання</span></label>
+    <label class="switchrow"><input type="checkbox" id="purgeremote" checked><span class="switch" aria-hidden="true"></span><span data-i18n="purgeRemote">Віддалені вимірювання</span></label>
+    <label class="switchrow"><input type="checkbox" id="purgescan"><span class="switch" aria-hidden="true"></span><span data-i18n="purgeScan">Історія етеру</span></label>
+    <label class="switchrow"><input type="checkbox" id="purgeraw"><span class="switch" aria-hidden="true"></span><span data-i18n="purgeRaw">Raw-пакети</span></label>
+    <label class="switchrow"><input type="checkbox" id="purgeresync" checked><span class="switch" aria-hidden="true"></span><span data-i18n="purgeResync">Дозволити повторне завантаження</span></label>
+    <div class="actions">
+      <button class="primary" id="purgeapply" data-i18n="purgeApply">Очистити</button>
+    </div>
   </div>
 </div>
 
 <div class="modal" id="modal">
-  <div class="box">
+  <div class="box adapt">
     <div class="modalhead">
       <h3 id="mtitle">Нова група</h3>
+      <button class="iconbtn" id="mclose" type="button"
+              data-i18n-title="close" data-i18n-aria="close"
+              title="Закрити" aria-label="Закрити">✕</button>
     </div>
     <div class="hint" id="gremotehint" style="display:none" data-i18n="groupLocalHint">Зміни збережуться як локальна копія; віддалений сервер не змінюється.</div>
     <div class="field"><label data-i18n="name">Назва</label><input id="gname" data-i18n-ph="namePh"></div>
@@ -196,7 +269,7 @@
     <div class="field"><label data-i18n="connection">З'єднання</label>
       <select id="gmode"><option value="parallel" data-i18n="optParallel"></option>
       <option value="series" data-i18n="optSeries"></option></select></div>
-    <div class="field"><label data-i18n="batteries">Батареї</label><div class="mlist" id="gmembers"></div></div>
+    <div class="field grow"><label data-i18n="batteries">Батареї</label><div class="mlist" id="gmembers"></div></div>
     <div class="field" id="ghiddenwrap" style="display:none">
       <div class="fieldhead"><label data-i18n="hiddenGroupsTitle">Видалені групи</label></div>
       <div class="mlist" id="ghidden"></div>
@@ -217,6 +290,9 @@
       <div class="devtitlewrap">
         <h3 id="devtitle" data-i18n="editBattery">Редагувати батарею</h3>
       </div>
+      <button class="iconbtn" id="devclose" type="button"
+              data-i18n-title="close" data-i18n-aria="close"
+              title="Закрити" aria-label="Закрити">✕</button>
     </div>
     <div class="devsection">
       <div class="field"><label data-i18n="publicName">Публічна назва</label><input id="devname"></div>
@@ -268,44 +344,58 @@
 </div>
 
 <div class="modal" id="bmodal">
-  <div class="box">
-    <h3 data-i18n="addBatteryTitle">Додати батарею</h3>
+  <div class="box adapt">
+    <div class="modalhead">
+      <h3 data-i18n="addBatteryTitle">Додати батарею</h3>
+      <button class="iconbtn" id="bclose" type="button"
+              data-i18n-title="close" data-i18n-aria="close"
+              title="Закрити" aria-label="Закрити">✕</button>
+    </div>
     <div class="field"><label data-i18n="serverLabel">Сервер</label><select id="bserver"></select></div>
     <div class="field"><label data-i18n="search">Пошук</label><input id="bfilter" data-i18n-ph="searchPh"></div>
-    <div class="field">
+    <div class="field grow">
       <div class="fieldhead">
         <label data-i18n="available">Доступні</label>
         <button class="iconbtn mini" id="bscan" data-i18n="scanNow">Сканувати</button>
       </div>
       <div class="mlist" id="blist"></div>
     </div>
-    <div class="actions"><button id="bcancel" data-i18n="close">Закрити</button></div>
   </div>
 </div>
 
 <div class="modal" id="srvmodal">
-  <div class="box wide" style="max-width:720px">
-    <h3 data-i18n="serversTitle">Сервери</h3>
-    <div class="hint" id="srvnobt" style="display:none" data-i18n="noBluetoothHint">Локального Bluetooth не знайдено — додайте віддалений сервер.</div>
-    <div class="hint" data-i18n="serversHint">Локальний сервер запускається разом із програмою. Додайте віддалений екземпляр за адресою — його батареї з'являться поруч із локальними.</div>
-    <div id="srvlist"></div>
-    <div class="hint" data-i18n="srvLocalHint">Локальний host/порт задаються в data/config.json; аргументи --host/--port мають пріоритет.</div>
-    <div class="srvadd">
-      <input id="srvNewName" data-i18n-ph="srvNamePh" placeholder="Назва">
-      <input id="srvNewUrl" data-i18n-ph="srvUrlPh" placeholder="http://192.168.1.50:8791">
-      <input id="srvNewToken" type="password" data-i18n-ph="tokenPh" placeholder="Токен доступу" autocomplete="new-password">
-      <button class="iconbtn mini" id="srvAdd" type="button" data-i18n="srvAdd">＋ Додати</button>
+  <div class="box wide adapt" style="max-width:820px">
+    <div class="modalhead">
+      <h3 data-i18n="serversTitle">Сервери</h3>
+      <button class="iconbtn" id="srvClose" type="button"
+              data-i18n-title="srvCloseSave" data-i18n-aria="srvCloseSave"
+              title="Закрити та зберегти" aria-label="Закрити та зберегти">✕</button>
     </div>
-    <div class="hint" data-i18n="srvAddHint">Кнопка «Додати» одразу перевіряє та зберігає сервер; «Зберегти» застосовує зміни назв/адрес і видалення.</div>
-    <div class="actions">
-      <button class="primary" id="srvSave" data-i18n="srvApply">Застосувати</button>
-      <button id="srvClose" data-i18n="close">Закрити</button>
+    <div class="hint" id="srvnobt" style="display:none" data-i18n="noBluetoothHint">Локального Bluetooth не знайдено — додайте віддалений сервер.</div>
+    <div class="srvhead">
+      <div data-i18n="srvColName">Сервер</div>
+      <div data-i18n="srvColAddress">Адреса</div>
+      <div data-i18n="srvColStatus">Стан</div>
+      <div data-i18n="srvColActions">Дії</div>
+    </div>
+    <div id="srvlist"></div>
+    <div class="srvaddblock">
+      <div class="srvaddtitle" data-i18n="srvAddTitle">Додати сервер</div>
+      <div class="srvadd">
+        <label><span data-i18n="srvNamePh">Назва</span>
+          <input id="srvNewName" data-i18n-ph="srvNamePh" placeholder="Назва"></label>
+        <label><span data-i18n="srvColAddress">Адреса</span>
+          <input id="srvNewUrl" data-i18n-ph="srvUrlPh" placeholder="http://192.168.1.50:8791"></label>
+        <label><span data-i18n="tokenLabel">Токен</span>
+          <input id="srvNewToken" type="password" data-i18n-ph="tokenPh" placeholder="Токен доступу" autocomplete="new-password"></label>
+        <button class="iconbtn mini" id="srvAdd" type="button" data-i18n="srvAdd">＋ Додати</button>
+      </div>
     </div>
   </div>
 </div>
 
 <div class="modal" id="vismodal">
-  <div class="box wide" style="max-width:680px">
+  <div class="box wide adapt" style="max-width:680px">
     <h3 data-i18n="visTitle">Батареї та групи на хабі</h3>
     <div class="mut" id="visserver"></div>
     <div class="hint" data-i18n="visSharedHint">Показано лише батареї та групи, дозволені на віддаленому сервері.</div>
@@ -313,17 +403,17 @@
       <button class="iconbtn mini" id="visall" data-i18n="visAll">Позначити все</button>
       <button class="iconbtn mini" id="visnone" data-i18n="visNone">Зняти все</button>
     </div>
-    <div class="field" style="margin-top:12px">
+    <div class="field grow" style="margin-top:12px">
       <div class="fieldhead"><label data-i18n="visDevices">Батареї</label>
         <span class="mut" id="visdevcount"></span></div>
       <div class="mlist" id="visdevices"></div>
     </div>
-    <div class="field">
+    <div class="field grow">
       <div class="fieldhead"><label data-i18n="visGroups">Групи</label>
         <span class="mut" id="visgrpcount"></span></div>
       <div class="mlist" id="visgroups"></div>
-      <div class="hint" data-i18n="visGroupHint">Групи та батареї вибираються незалежно: прихована батарея далі враховується у своїй групі.</div>
     </div>
+    <div class="hint" data-i18n="visGroupHint">Групи та батареї вибираються незалежно: прихована батарея далі враховується у своїй групі.</div>
     <div class="actions">
       <button class="primary" id="vissave" data-i18n="save">Зберегти</button>
       <button id="visclose" data-i18n="close">Закрити</button>
@@ -354,7 +444,7 @@
 </div>
 
 <div class="modal" id="cfgmodal">
-  <div class="box wide cfgbox">
+  <div class="box wide cfgbox adapt">
     <div class="modalhead">
       <h3 data-i18n="settings">Налаштування</h3>
       <button class="iconbtn" id="cfgClose" data-i18n-title="close" data-i18n-aria="close" title="Закрити" aria-label="Закрити">✕</button>
@@ -362,6 +452,7 @@
     <div class="cfgwrap">
       <nav class="cfgnav" id="cfgnav">
         <button type="button" class="cfg-tab on" data-tab="server" data-i18n="secServer">Сервер</button>
+        <button type="button" class="cfg-tab" data-tab="storage" data-i18n="secStorage">Сховище</button>
         <button type="button" class="cfg-tab" data-tab="cells" data-i18n="tabData">Дані</button>
         <button type="button" class="cfg-tab" data-tab="colors" data-i18n="secColors">Кольори</button>
       </nav>
@@ -372,10 +463,9 @@
           <div class="field"><label data-i18n="colNormal">Звичайна комірка</label><input type="color" id="cfgNormColor"></div>
           <div class="field"><label data-i18n="colCritical">Критична комірка</label><input type="color" id="cfgCritColor"></div>
           <div class="field"><label data-i18n="colNegative">Від'ємні значення</label><input type="color" id="cfgNegColor"></div>
-          <div class="field full"><label data-i18n="palette">Палітра графіка</label>
+          <div class="field full"><label data-i18n="palette" data-i18n-title="paletteHint" title="Кольори ліній комірок за порядком; якщо кольорів менше — список повторюється.">Палітра графіка</label>
             <div id="cfgPaletteList"></div>
-            <button class="iconbtn mini" id="cfgPalAdd" type="button" data-i18n="palAdd">＋ Додати колір</button>
-            <div class="hint" data-i18n="paletteHint">Кольори ліній комірок за порядком: комірка 1, 2, … Додавайте й видаляйте кнопками. Якщо кольорів менше, ніж комірок — список повторюється.</div></div>
+            <button class="iconbtn mini" id="cfgPalAdd" type="button" data-i18n="palAdd">＋ Додати колір</button></div>
         </section>
 
         <section class="cfggrid cfgpanel" data-panel="cells">
@@ -402,16 +492,53 @@
             <span class="switch" aria-hidden="true"></span>
             <span data-i18n="allowRemoteRebuild">Дозволити запити на перерахунок історії з інших пристроїв</span></label>
 
+          <div class="sec" data-i18n="secTray">Трей</div>
+          <label class="switchrow full"><input type="checkbox" id="cfgTraySoc">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="trayShowSoc">Показувати SOC групи/батареї</span></label>
+          <label class="switchrow full"><input type="checkbox" id="cfgTrayState">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="trayShowState">Показувати стан групи/батареї</span></label>
+
           <div class="sec" data-i18n="secRemoteServers">Віддалені сервери</div>
           <div class="field"><label data-i18n="srvRemotePoll">Опитування віддалених серверів, с</label><input type="number" step="0.5" min="1" max="30" id="cfgRemotePoll"></div>
+          <label class="switchrow full" data-i18n-title="autoSyncHint" title="Після відновлення зв'язку хаб довантажує пропущений період. Старіші дані завантажуються на вимогу."><input type="checkbox" id="cfgAutoSync">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="autoSyncHistory">Автоматично довантажувати історію вимірювань</span></label>
+          <div class="field"><label data-i18n="backfillDays">За останні, діб</label><input type="number" step="1" min="1" max="3650" id="cfgBackfillDays"></div>
+          <label class="switchrow full" data-i18n-title="autoScanHint" title="Історія етеру — це всі пристрої, які бачив радіомодуль, а не лише спільні батареї."><input type="checkbox" id="cfgAutoScan">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="autoScanHistory">Автоматично завантажувати історію етеру</span></label>
 
           <div class="sec" data-i18n="secMerge">Дані пристроїв</div>
-          <label class="switchrow full"><input type="checkbox" id="cfgMerge">
+          <label class="switchrow full" data-i18n-title="mergeSameDeviceHint" title="Дані локального й віддалених джерел читаються як один потік; групи рахують одну адресу один раз."><input type="checkbox" id="cfgMerge">
             <span class="switch" aria-hidden="true"></span>
             <span data-i18n="mergeSameDevice">Об'єднувати ту саму батарею з кількох серверів</span></label>
-          <div class="hint full" data-i18n="mergeSameDeviceHint">Дані локального й віддалених джерел читаються як один потік: локальне має пріоритет, віддалене заповнює прогалини. CSV-файли лишаються окремими; спільний доступ — за джерелами. Групи завжди рахують одну адресу один раз; перемикач керує об'єднанням live-даних і графіків.</div>
+        </section>
 
-          <div class="sec" data-i18n="secRaw">Діагностика: raw-пакети</div>
+        <section class="cfggrid cfgpanel" data-panel="storage">
+          <div class="sec" data-i18n="secStorage">Сховище</div>
+          <div class="full cfgrow">
+            <div class="field"><label data-i18n="storageBackend" data-i18n-title="storageHint" title="Зміна застосується після перезапуску. Перед перемиканням створюється бекап.">Тип сховища</label>
+              <select id="cfgStorage">
+                <option value="csv" data-i18n="storageCsv">CSV + JSON</option>
+                <option value="sqlite" data-i18n="storageSqlite">SQLite</option>
+              </select></div>
+            <div class="cfgactions">
+              <button class="iconbtn" id="cfgStorageApply" type="button" data-i18n="storageSwitch">Перемкнути сховище</button>
+              <button class="iconbtn" id="cfgVacuum" type="button" data-i18n="vacuumDb">Стиснути бази</button>
+            </div>
+          </div>
+
+          <div class="sec" data-i18n="secRaw" data-i18n-title="rawLogHint" title="Нерозібрані пакети BMS для перевірки даних і перерахунку історії.">RAW-пакети</div>
+          <div class="full cfgrow">
+            <div class="field"><label data-i18n="rawStorage" data-i18n-title="rawLogHint" title="Файли data/raw або окрема SQLite BLOB-база raw_frames.db.">Raw-сховище</label>
+              <select id="cfgRawStorage">
+                <option value="files" data-i18n="rawFiles">Файли</option>
+                <option value="sqlite" data-i18n="rawSqlite">SQLite BLOB</option>
+              </select></div>
+            <button class="iconbtn" id="cfgRawTransfer" type="button" data-i18n="rawTransfer">Перенести raw-кадри</button>
+          </div>
           <label class="switchrow full"><input type="checkbox" id="cfgRawLog">
             <span class="switch" aria-hidden="true"></span>
             <span data-i18n="rawLogSave">Зберігати raw-пакети BLE</span></label>
@@ -419,9 +546,7 @@
           <label class="switchrow full" id="cfgRawArchiveRow"><input type="checkbox" id="cfgRawArchive">
             <span class="switch" aria-hidden="true"></span>
             <span data-i18n="rawArchive">Архівувати старі пакети</span></label>
-          <div class="hint full" data-i18n="rawLogHint">Нерозібрані пакети від BMS для перевірки даних і перерахунку історії. Старіші за вказаний термін пакети архівуються (data/raw/archive) або видаляються. Термін і режим застосовуються після перезапуску.</div>
-
-          <div class="field full mut" style="font-size:12px" data-i18n="srvNote">Після перезапуску застосовуються: інтервали, історія при старті, термін і режим raw-пакетів. Дозволи й збір пакетів діють одразу. CLI має пріоритет.</div>
+          <button class="iconbtn full" id="cfgPurge" type="button" data-i18n="purgeOpen">Очистити історію…</button>
         </section>
       </div>
     </div>
@@ -433,7 +558,12 @@
 
 <div class="modal" id="qmodal">
   <div class="box">
-    <h3 id="qtitle"></h3>
+    <div class="modalhead">
+      <h3 id="qtitle"></h3>
+      <button class="iconbtn" id="qclose" type="button"
+              data-i18n-title="close" data-i18n-aria="close"
+              title="Закрити" aria-label="Закрити">✕</button>
+    </div>
     <div class="qtext" id="qtext"></div>
     <label class="switchrow" id="qextrarow" style="display:none;margin-top:10px">
       <input type="checkbox" id="qextra"><span class="switch" aria-hidden="true"></span>
@@ -450,7 +580,12 @@
 
 <div class="modal" id="offlinemodal">
   <div class="box">
-    <h3 data-i18n="connTitle">Немає зв'язку</h3>
+    <div class="modalhead">
+      <h3 data-i18n="connTitle">Немає зв'язку</h3>
+      <button class="iconbtn" id="offlineclose" type="button"
+              data-i18n-title="close" data-i18n-aria="close"
+              title="Закрити" aria-label="Закрити">✕</button>
+    </div>
     <p class="mut" data-i18n="connBody">Монітор не відповідає. Перевірте, чи запущений сервер, і спробуйте ще.</p>
     <div class="actions">
       <button id="offlinecancel" data-i18n="cancel">Скасувати</button>
@@ -461,7 +596,12 @@
 
 <div class="modal" id="infomodal">
   <div class="box">
-    <h3 data-i18n="warnTitle">Попередження</h3>
+    <div class="modalhead">
+      <h3 data-i18n="warnTitle">Попередження</h3>
+      <button class="iconbtn" id="infoclosex" type="button"
+              data-i18n-title="close" data-i18n-aria="close"
+              title="Закрити" aria-label="Закрити">✕</button>
+    </div>
     <div class="qtext" id="infotext"></div>
     <div class="actions">
       <button class="primary" id="infoclose" data-i18n="close">Закрити</button>
@@ -472,6 +612,9 @@
 
 <div class="modal" id="amodal">
   <div class="box aboutbox">
+    <button class="iconbtn about-close" id="aclose" type="button"
+            data-i18n-title="close" data-i18n-aria="close"
+            title="Закрити" aria-label="Закрити">✕</button>
     <div class="about-top">
       <img class="about-logo" src="logo.png" alt="Power Peasant logo">
       <div class="about-info">
@@ -480,8 +623,9 @@
         <div class="about-rows">
           <div><span data-i18n="aboutVersion">Версія</span><b id="aboutVersion">--</b></div>
         </div>
-        <div class="about-links">
-          <a id="aboutRepo" href="#" target="_blank" rel="noopener" data-i18n="aboutRepo">GitHub</a>
+        <div class="about-links" id="aboutRepoRow">
+          <div class="about-repo-label" data-i18n="aboutRepo">Project page on github.com</div>
+          <a id="aboutRepo" href="#" target="_blank" rel="noopener">https://github.com/moleculafree/power-peasant</a>
         </div>
         <div class="about-update">
           <a id="aboutCheck" href="#" data-i18n="checkUpdates">Перевірити оновлення</a>
@@ -494,7 +638,33 @@
       <div class="about-sub" data-i18n="aboutSupport">Підтримати проєкт</div>
       <div class="fundlinks" id="aboutDonors"></div>
     </div>
-    <div class="actions"><button id="aclose" data-i18n="close">Закрити</button></div>
+    <div class="about-copy">(c) 2026 moleculafree</div>
+  </div>
+</div>
+
+<div class="modal" id="storageop">
+  <div class="box adapt">
+    <div class="modalhead">
+      <h3 id="storageoptitle" data-i18n="storageOpTitle">Операція зі сховищем</h3>
+      <button class="iconbtn" id="storageopclose" type="button"
+              data-i18n-title="close" data-i18n-aria="close"
+              title="Закрити" aria-label="Закрити">✕</button>
+    </div>
+    <div class="hint" id="storageopstage"></div>
+    <div class="progressrow">
+      <div class="bar"><i id="storageopbar" style="width:0%"></i></div>
+      <button class="primary" id="storageopstart" type="button"
+              data-i18n="storageOpStart">Почати</button>
+    </div>
+    <div class="hint" id="storageopdetail"></div>
+    <div class="oplogtitle" data-i18n="progressLog">Журнал етапів</div>
+    <div class="oplog" id="storageoplog" role="log" aria-live="polite"></div>
+    <div class="qtext" id="storageoperror"></div>
+    <div class="actions">
+      <button class="primary" id="storageoprestart" type="button"
+              data-i18n="restartApp" hidden>Перезавантажити</button>
+      <button id="storageopok" data-i18n="close" disabled>Закрити</button>
+    </div>
   </div>
 </div>
 
@@ -508,7 +678,7 @@ let cfg = null;
 let uiMeta = null;   // /api/meta: the offered windows, styles and metrics
 const VIEW_METRICS = ['cells','pack','current','soc'];
 const VIEW_STYLES = ['line','area','step','bars','dots'];
-let viewSelected = '', viewTimer = null, viewSaving = false, viewDirty = false;
+let viewSelected = '', viewCharts = {}, viewTimer = null, viewSaving = false, viewDirty = false;
 const T = {critMv:3050, scaleMin:3.00, scaleMax:3.45, dOk:10, dWarn:30, pOk:60, pBad:200};
 // protocol drivers report a generic "bms" flag; ffe0 is kept for old saved rows
 const isBms = x => !!(x && (x.bms || x.ffe0));
@@ -553,6 +723,7 @@ function applyConfig(){
   syncWindowControls();
   syncStyleControls();
   viewSelected = typeof view.selected === 'string' ? view.selected : '';
+  if(!viewDirty && !viewSaving) loadViewCharts(view);
 }
 
 // ---- chart controls (built from /api/meta, one source of truth) ----
@@ -637,6 +808,7 @@ function setWindow(w){
   clearZoom();
   winSec = Number(w) || 0;
   hover = null; hoverY = null; histError = false;
+  rememberChartView(sel);
   syncWindowControls();
   if(sel) loadHistory(sel);
   drawChart();
@@ -661,6 +833,24 @@ function t(k, vars){
   if(vars) for(const key in vars) s = s.split('{'+key+'}').join(vars[key]);
   return s;
 }
+function logReset(el){
+  if(!el) return;
+  el.innerHTML = '';
+  el.scrollTop = 0;
+}
+
+function logAdd(el, text){
+  if(!el || !text) return;
+  const last = el.lastElementChild;
+  if(last && last.textContent === text) return;
+  const line = document.createElement('div');
+  line.className = 'line';
+  line.textContent = text;
+  el.appendChild(line);
+  while(el.childElementCount > 200) el.firstElementChild.remove();
+  el.scrollTop = el.scrollHeight;
+}
+
 function applyStatic(){
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
   document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
@@ -703,6 +893,7 @@ let chartStyle = 'line';
 let hist = {}, histMeta = {}, hover = null, hoverY = null, geom = null, editing = null;
 let histError = false;
 let histLoading = {};          // id -> number of in-flight history requests
+let histPending = {};          // id -> a history request is still running
 let zoom = null, zoomBase = null, dragSel = null, panning = null, zoomTimer = null;
 const histReq = {}, histAbort = {};   // id -> request generation / AbortController
 
@@ -714,6 +905,27 @@ function clearZoom(){
   zoom = null; zoomBase = null; dragSel = null; panning = null;
   if($('chart')) $('chart').style.cursor = '';
   syncZoomButton();
+}
+
+function exportHistoryCsv(){
+  if(!sel){ showToast(t('noData'), true); return; }
+  const meta = histMeta[sel] || {};
+  let from, to;
+  if(zoom){ from = zoom.from; to = zoom.to; }
+  else if(meta.from && meta.to){ from = meta.from; to = meta.to; }
+  else if(meta.bounds){ from = meta.bounds.from; to = meta.bounds.to; }
+  if(!Number.isFinite(from) || !Number.isFinite(to) || to <= from){
+    showToast(t('noData'), true);
+    return;
+  }
+  const url = `/api/history/export?id=${encodeURIComponent(sel)}`
+    + `&from=${Math.round(from)}&to=${Math.round(to)}`;
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 function resetZoom(){
@@ -804,10 +1016,12 @@ function toggleBlock(id){
 }
 let scanLive = [], scanLiveTs = {};
 let histItems = [], histTotal = 0, histKey = '', histScanTs = -1, histBusy = false, histSeq = 0;
+let clientsItems = [], clientsTs = 0, clientsBusy = false, clientsAllowed = true;
 let scanSort = { air: {key:'rssi', dir:-1}, hist: {key:'last', dir:-1} };
 let scanPage = { air: 0, hist: 0 };
 const SCAN_PAGE = 50;
 let battTs = -1;
+let btCheckOnPoll = false;
 
 function items(){ return groups.concat(devices); }
 function cur(){ return items().find(x => x.id === sel); }
@@ -875,10 +1089,11 @@ function updateBusy(){
   else if(loading) msg = t('histLoading');
   else if(histError) msg = t('histError');
   else if(st === 'connecting') msg = (archived && has) ? t('lastHistory', {to: lastStamp()}) : t('connecting');
-  else if(!has) msg = t('waitingData');
+  else if(!has) msg = zoom ? t('noData') : t('waitingData');
   const show = !!msg;
+  const waiting = !has && !zoom && !histError;
   const spinning = st !== 'offline' && st !== 'paused' && !archived
-    && (loading || st === 'connecting');
+    && (loading || st === 'connecting' || waiting);
   busy.classList.toggle('show', show);
   // the spinner only runs while something is actually being fetched
   busy.classList.toggle('static', !spinning);
@@ -899,9 +1114,14 @@ function applyData(s){
   syncServerSelects();
   if(!sel || !items().some(x => x.id === sel)){
     const all = items();
-    sel = (viewSelected && all.some(x => x.id === viewSelected)) ? viewSelected
+    const next = (viewSelected && all.some(x => x.id === viewSelected)) ? viewSelected
         : (groups.length ? groups[0].id : (devices[0] && devices[0].id));
+    if(next !== sel){
+      sel = next;
+      restoreChartView(sel);
+    }
   }
+  pruneChartViews();
   render();
   if(sel && sel !== prev){ clearZoom(); loadHistory(sel); }
   if($('bmodal').classList.contains('show') && scan.ts !== battTs){
@@ -909,6 +1129,8 @@ function applyData(s){
   }
   if($('smodal').classList.contains('show')) renderScan();
   if($('bmodal').classList.contains('show')) renderBatteryList();
+  if($('bmodal').classList.contains('show') || $('smodal').classList.contains('show'))
+    syncScanButtons();
   if($('srvmodal').classList.contains('show')) refreshServerBadges();
   bootGate(s);
   maybePromptEmpty();
@@ -921,7 +1143,12 @@ async function poll(){
   try{
     const scanWanted = $('smodal').classList.contains('show')
     || $('bmodal').classList.contains('show');
-  const r = await fetch('/api/data' + (scanWanted ? '?scan=1' : ''),
+    const btWanted = btCheckOnPoll;
+    btCheckOnPoll = false;
+    const query = [];
+    if(scanWanted) query.push('scan=1');
+    if(btWanted) query.push('bt=1');
+  const r = await fetch('/api/data' + (query.length ? '?' + query.join('&') : ''),
                         {cache:'no-store', signal: ctl.signal});
     if(!r.ok) throw new Error('HTTP ' + r.status);
     const s = await r.json();
@@ -1058,6 +1285,10 @@ function bootCancel(){
 
 async function loadHistory(id, silent){
   if(!id) return;
+  // Periodic refresh must not abort and restart itself: a full group chart
+  // can take longer than the 2 s tick, so every new tick would otherwise send
+  // another full window and discard the previous answer (an endless loop).
+  if(silent && histPending[id]) return;
   const gen = histReq[id] = (histReq[id] || 0) + 1;
   if(histAbort[id]) histAbort[id].abort();
   const ctl = histAbort[id] = new AbortController();
@@ -1089,6 +1320,7 @@ async function loadHistory(id, silent){
     histLoading[id] = (histLoading[id] || 0) + 1;
     if(id === sel) updateBusy();
   }
+  histPending[id] = true;
   try{
     const r = await fetch(`/api/history?id=${encodeURIComponent(id)}&${range}`,
                           {cache:'no-store', signal: ctl.signal});
@@ -1122,7 +1354,10 @@ async function loadHistory(id, silent){
     if(!silent && id === sel && gen === histReq[id]){ histError = true; renderRange(); }
   }finally{
     clearTimeout(timer);
-    if(histAbort[id] === ctl) histAbort[id] = null;
+    if(gen === histReq[id]){
+      if(histAbort[id] === ctl) histAbort[id] = null;
+      histPending[id] = false;
+    }
     if(!silent){
       histLoading[id] = Math.max(0, (histLoading[id] || 1) - 1);
       if(id === sel) updateBusy();
@@ -1327,6 +1562,11 @@ function serverCanScan(s){
   return s.id === 'local' ? s.scan_allowed !== false : !!s.scan_allowed;
 }
 
+function canScanTarget(target){
+  const srv = (servers || []).find(s => s.id === target);
+  return target === 'all' ? (servers || []).some(serverCanScan) : serverCanScan(srv);
+}
+
 function fillServerSelect(el, value, withAll, scanOnly){
   if(!el) return;
   const sig = lang + '|' + servers.map(s =>
@@ -1347,7 +1587,8 @@ function fillServerSelect(el, value, withAll, scanOnly){
 }
 
 function syncServerSelects(){
-  fillServerSelect($('sserver'), $('sserver') ? $('sserver').value : 'all', true, true);
+  // History is read-only and needs no radio; only the Scan button is gated.
+  fillServerSelect($('sserver'), $('sserver') ? $('sserver').value : 'all', true, false);
   fillServerSelect($('bserver'), $('bserver') ? $('bserver').value : 'all', true, false);
   syncScanButtons();
 }
@@ -1366,11 +1607,11 @@ function syncScanButtons(){
   };
   const b = pick($('bserver')), s = pick($('sserver'));
   if($('bscan')){
-    $('bscan').disabled = !b.ok;
+    $('bscan').disabled = $('bscan').classList.contains('busy') || !b.ok;
     $('bscan').title = b.ok ? '' : scanReasonText(b.reason || 'no_permission');
   }
   if($('sscan')){
-    $('sscan').disabled = !s.ok;
+    $('sscan').disabled = $('sscan').classList.contains('busy') || !s.ok;
     $('sscan').title = s.ok ? '' : scanReasonText(s.reason || 'no_permission');
   }
 }
@@ -1382,10 +1623,16 @@ function scanStale(target){
   return list.some(s => !s.scan_ts || now - Number(s.scan_ts) > 20);
 }
 
+function serverSyncBadge(s){
+  const job = s && s.archive && s.archive.job;
+  if(!job || (job.state !== 'running' && job.state !== 'queued')) return '';
+  return `<span class="badge" data-srvsyncbadge="${esc(s.id || '')}">${esc(t('syncRunning', {done: job.devices_done || 0, total: job.devices_total || 0}))}</span>`;
+}
+
 function serverStatusBadge(s){
   const st = s && s.status;
   const cls = (st === 'online' || st === 'local') ? 'ok' : (st === 'offline' ? 'bad' : '');
-  const label = st === 'local' ? t('srvLocal') : st === 'online' ? t('online')
+  const label = (st === 'local' || st === 'online') ? t('online')
               : st === 'offline' ? t('offline') : t('connecting');
   const extra = [s && s.version ? `${t('srvVersion')} ${s.version}` : '',
                  s && s.error ? s.error : ''].filter(Boolean).join(' · ');
@@ -1409,12 +1656,15 @@ function renderServerRows(){
       <input class="srvname" data-srvname="${i}" value="${esc(s.name || '')}" placeholder="${esc(t('srvNamePh'))}">
       <input class="srvurl" data-srvurl="${i}" value="${esc(serverUrl(s))}" placeholder="${s.builtin ? '' : esc(t('srvUrlPh'))}" ${s.builtin ? 'disabled' : ''} title="${s.builtin ? esc(t('srvLocalHint')) : ''}">
       <div class="srvbadges">${s.id
-        ? `${serverStatusBadge(s)}${serverBtBadge(s)}`
+        ? `${serverStatusBadge(s)}${serverBtBadge(s)}${serverSyncBadge(s)}`
         : `<span class="badge">${esc(t('srvUnsaved'))}</span>`}</div>
-      ${s.builtin || !s.id ? '' : `<button class="iconbtn mini" type="button" data-srvvis="${i}" title="${esc(t('srvChoose'))} ${s.devices ?? 0}/${s.devices_total ?? 0}">${esc(t('srvChoose'))}</button>`}
-      <button class="iconbtn mini${s.has_token === false ? ' tokempty' : ''}" type="button" data-srvtoken="${i}"
-              title="${esc(s.has_token === false ? t('tokMissing') : t('tokenTitle'))}" ${s.id ? '' : 'disabled'}>🔑</button>
-      ${s.builtin ? '' : `<button class="iconbtn mini danger" type="button" data-srvdel="${i}" title="${esc(t('del'))}">−</button>`}
+      <div class="srvacts">
+        ${s.builtin || !s.id ? '' : `<button class="iconbtn mini" type="button" data-srvvis="${i}" title="${esc(t('srvChoose'))} ${s.devices ?? 0}/${s.devices_total ?? 0}">${esc(t('srvChoose'))}</button>`}
+        ${s.builtin || !s.id ? '' : `<button class="iconbtn mini" type="button" data-srvsync="${i}" title="${esc(t('syncNow'))}" ${s.status === 'online' ? '' : 'disabled'}>⟳</button>`}
+        <button class="iconbtn mini${s.has_token === false ? ' tokempty' : ''}" type="button" data-srvtoken="${i}"
+                title="${esc(s.has_token === false ? t('tokMissing') : t('tokenTitle'))}" ${s.id ? '' : 'disabled'}>🔑</button>
+        ${s.builtin ? '' : `<button class="iconbtn mini danger" type="button" data-srvdel="${i}" title="${esc(t('del'))}">−</button>`}
+      </div>
     </div>`).join('');
   list.querySelectorAll('[data-srvname]').forEach(inp =>
     inp.oninput = () => { srvDraft[+inp.dataset.srvname].name = inp.value; });
@@ -1428,6 +1678,8 @@ function renderServerRows(){
       const srv = srvDraft[+btn.dataset.srvvis];
       if(srv && srv.id) openVisibility(srv.id);
     });
+  list.querySelectorAll('[data-srvsync]').forEach(btn =>
+    btn.onclick = () => { syncServerDraft(); openSyncDialog(+btn.dataset.srvsync); });
   list.querySelectorAll('[data-srvtoken]').forEach(btn =>
     btn.onclick = () => { syncServerDraft(); openToken(+btn.dataset.srvtoken); });
 }
@@ -1445,7 +1697,7 @@ function refreshServerBadges(){
       const st = live.status;
       badge.className = 'badge ' + ((st === 'online' || st === 'local') ? 'ok'
                                     : (st === 'offline' ? 'bad' : ''));
-      badge.textContent = st === 'local' ? t('srvLocal') : st === 'online' ? t('online')
+      badge.textContent = (st === 'local' || st === 'online') ? t('online')
                         : st === 'offline' ? t('offline') : t('connecting');
       badge.title = [live.version ? `${t('srvVersion')} ${live.version}` : '',
                      live.error || ''].filter(Boolean).join(' · ');
@@ -1457,7 +1709,224 @@ function refreshServerBadges(){
     } else if(btHtml){
       box.insertAdjacentHTML('beforeend', btHtml);
     }
+    const sync = box.querySelector('[data-srvsyncbadge]');
+    const syncHtml = serverSyncBadge(live);
+    if(sync){
+      if(syncHtml) sync.outerHTML = syncHtml; else sync.remove();
+    } else if(syncHtml){
+      box.insertAdjacentHTML('beforeend', syncHtml);
+    }
+    const syncBtn = row.querySelector('[data-srvsync]');
+    if(syncBtn) syncBtn.disabled = live.status !== 'online';
   });
+}
+
+let syncServerId = null, syncTimer = null, syncPollBusy = false;
+let syncLogState = '', syncLogCurrent = '', syncLogErrors = 0;
+
+function resetSyncLog(){
+  syncLogState = '';
+  syncLogCurrent = '';
+  syncLogErrors = 0;
+  logReset($('syncoplog'));
+}
+
+function syncDays(){
+  return Number((cfg && cfg.servers && cfg.servers.backfillDays) || 30);
+}
+
+function syncPeriod(){
+  const on = document.querySelector('#syncperiod button.on');
+  return on ? on.dataset.p : 'last';
+}
+
+function toLocalInput(ts){
+  const d = new Date(ts * 1000);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    + `T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fromLocalInput(value){
+  const ms = Date.parse(value || '');
+  return Number.isFinite(ms) ? ms / 1000 : null;
+}
+
+function syncJobText(job){
+  if(!job) return t('syncNoJob');
+  const done = Number(job.devices_done || 0);
+  const total = Number(job.devices_total || 0);
+  if(job.state === 'done') return t('syncDone');
+  if(job.state === 'error') return t('syncFailed');
+  return t('syncRunning', {done, total});
+}
+
+function renderSyncJob(job){
+  $('syncprogress').hidden = !job;
+  if(!job) return;
+  $('syncstate').textContent = syncJobText(job);
+  const log = $('syncoplog');
+  if(job.state !== syncLogState){
+    syncLogState = job.state;
+    syncLogCurrent = '';
+    logAdd(log, syncJobText(job));
+  }
+  if(job.current && job.current !== syncLogCurrent){
+    syncLogCurrent = job.current;
+    logAdd(log, t('syncCurrent', {name: job.current}));
+  }
+  const errors = job.errors || [];
+  for(const error of errors.slice(syncLogErrors))
+    logAdd(log, t('logError', {text: error}));
+  syncLogErrors = errors.length;
+  const done = Number(job.devices_done || 0);
+  const total = Number(job.devices_total || 0);
+  $('syncbar').style.width = total
+    ? Math.round(Math.min(100, done / total * 100)) + '%' : '35%';
+  const bits = [];
+  if(job.current) bits.push(t('syncCurrent', {name: job.current}));
+  if(job.rows) bits.push(t('syncRows', {n: job.rows}));
+  $('synccurrent').textContent = bits.join(' · ');
+  $('syncerrors').textContent = (job.errors || []).join(' · ');
+  const running = job.state === 'running' || job.state === 'queued';
+  $('syncstart').disabled = running;
+  $('synccancel').disabled = !running;
+}
+
+function stopSyncPolling(){
+  if(syncTimer){ clearInterval(syncTimer); syncTimer = null; }
+}
+
+function startSyncPolling(){
+  stopSyncPolling();
+  syncTimer = setInterval(() => pollSyncStatus(false), 1000);
+}
+
+async function pollSyncStatus(initial){
+  if(!syncServerId || syncPollBusy) return;
+  syncPollBusy = true;
+  try{
+    const r = await fetch('/api/servers/sync/status?server='
+                          + encodeURIComponent(syncServerId), {cache:'no-store'});
+    const d = await r.json().catch(() => ({}));
+    const job = d && d.archive && d.archive.job;
+    if(job){
+      renderSyncJob(job);
+      if(job.state === 'running' || job.state === 'queued'){
+        if(!syncTimer) startSyncPolling();
+      } else {
+        stopSyncPolling();
+      }
+    } else if(initial && d && d.ok){
+      renderSyncJob(null);
+    }
+  }catch(e){}
+  syncPollBusy = false;
+}
+
+let syncToastJob = null, syncToastDismissed = false;
+
+async function pollSyncToast(){
+  if(document.visibilityState === 'hidden') return;
+  const box = $('synctoast');
+  if(!box) return;
+  if($('syncmodal').classList.contains('show')){
+    box.classList.remove('show');
+    return;
+  }
+  try{
+    const r = await fetch('/api/servers/sync/status', {cache:'no-store'});
+    const d = await r.json();
+    const job = d && d.job;
+    if(!job || (job.state !== 'running' && job.state !== 'queued')){
+      box.classList.remove('show');
+      syncToastJob = null;
+      return;
+    }
+    const key = String(job.started || '') + '|' + job.server;
+    if(syncToastJob !== key){
+      syncToastJob = key;
+      syncToastDismissed = false;
+    }
+    if(syncToastDismissed) return;
+    const srv = (servers || []).find(s => s.id === job.server);
+    const name = srv ? serverDisplayName(srv) : job.server;
+    const done = Number(job.devices_done || 0);
+    const total = Number(job.devices_total || 0);
+    $('synctoasttext').textContent = `${t('syncTitle')} · ${name} · `
+      + t('syncRunning', {done, total});
+    $('synctoastbar').style.width = total
+      ? Math.round(Math.min(100, done / total * 100)) + '%' : '35%';
+    box.classList.add('show');
+  }catch(e){}
+}
+
+function openSyncDialog(index){
+  const srv = (srvDraft || [])[index];
+  if(!srv || !srv.id) return;
+  syncServerId = srv.id;
+  $('synctitle').textContent = `${t('syncTitle')}: ${serverDisplayName(srv)}`;
+  document.querySelectorAll('#syncperiod button').forEach(btn =>
+    btn.classList.toggle('on', btn.dataset.p === 'last'));
+  const last = document.querySelector('#syncperiod [data-p="last"]');
+  if(last) last.textContent = t('syncPeriodLast', {n: syncDays()});
+  $('synccustom').style.display = 'none';
+  $('syncscan').checked = !!(cfg && cfg.servers && cfg.servers.autoScanHistory);
+  $('syncstart').disabled = false;
+  $('synccancel').disabled = true;
+  $('syncprogress').hidden = true;
+  $('syncerrors').textContent = '';
+  $('synccurrent').textContent = '';
+  $('syncbar').style.width = '0%';
+  resetSyncLog();
+  $('syncmodal').classList.add('show');
+  syncPollBusy = false;
+  pollSyncStatus(true);
+}
+
+async function startSync(){
+  if(!syncServerId) return;
+  const period = syncPeriod();
+  const body = {server: syncServerId, scan: $('syncscan').checked};
+  if(period === 'all') body.all = true;
+  if(period === 'custom'){
+    const from = fromLocalInput($('syncfrom').value);
+    const to = fromLocalInput($('syncto').value);
+    if(from === null || to === null || to <= from){
+      showToast(t('syncPeriodCustom') + ': ' + t('syncFrom') + ' / ' + t('syncTo'), true);
+      return;
+    }
+    body.from = from;
+    body.to = to;
+  }
+  $('syncstart').disabled = true;
+  $('synccancel').disabled = false;
+  $('syncprogress').hidden = false;
+  $('syncstate').textContent = t('syncRunning', {done: 0, total: 0});
+  resetSyncLog();
+  const res = await postJson('/api/servers/sync', body);
+  const data = res.data || {};
+  if(!res.ok || !data.ok){
+    showToast(data.error === 'busy' ? t('syncBusy')
+                                    : (data.error || t('syncFailed')), true);
+    $('syncstart').disabled = false;
+    $('synccancel').disabled = true;
+    return;
+  }
+  startSyncPolling();
+  pollSyncStatus(false);
+}
+
+async function cancelSync(){
+  if(!syncServerId) return;
+  $('synccancel').disabled = true;
+  await postJson('/api/servers/sync/cancel', {server: syncServerId});
+  pollSyncStatus(false);
+}
+
+function closeSyncDialog(){
+  stopSyncPolling();
+  $('syncmodal').classList.remove('show');
 }
 
 async function openServers(reason){
@@ -1509,10 +1978,8 @@ async function addServerNow(){
   }
   addServerBusy = true;
   const btn = $('srvAdd');
-  const saveBtn = $('srvSave');
   const label = btn ? btn.textContent : '';
   if(btn){ btn.disabled = true; btn.textContent = t('srvChecking'); }
-  if(saveBtn) saveBtn.disabled = true;
   try{
     const res = await postJson('/api/servers/add', {name, url, token});
     const data = res.data || {};
@@ -1540,12 +2007,23 @@ async function addServerNow(){
   } finally {
     addServerBusy = false;
     if(btn){ btn.disabled = false; btn.textContent = label; }
-    if(saveBtn) saveBtn.disabled = false;
   }
 }
 
+let saveServersBusy = false;
+
 async function saveServers(){
   if(addServerBusy){ showToast(t('srvChecking'), true); return; }
+  if(saveServersBusy) return;
+  saveServersBusy = true;
+  try{
+    await saveServersOnce();
+  } finally {
+    saveServersBusy = false;
+  }
+}
+
+async function saveServersOnce(){
   syncServerDraft();
   const blank = s => !(s.url || '').trim() && !(s.name || '').trim()
                       && !(s.token || '').trim();
@@ -2164,6 +2642,64 @@ function wireScanTable(){
     b.onclick = () => setScanPage(+b.dataset.page));
 }
 
+function clientTypeLabel(type){
+  if(type === 'hub') return t('clientTypeHub');
+  if(type === 'web') return t('clientTypeWeb');
+  if(type === 'api') return t('clientTypeApi');
+  return t('clientTypeUnknown');
+}
+
+async function loadClients(force){
+  if(clientsBusy) return;
+  const now = Date.now() / 1000;
+  if(!force && now - clientsTs < 5) return;
+  clientsBusy = true;
+  try{
+    const r = await fetch('/api/clients', {cache:'no-store'});
+    const d = await r.json();
+    if(r.ok && d && d.ok){
+      clientsItems = Array.isArray(d.clients) ? d.clients : [];
+      clientsAllowed = true;
+    } else if(r.status === 403){
+      clientsAllowed = false;
+      clientsItems = [];
+    }
+  }catch(e){}
+  clientsBusy = false;
+  clientsTs = Date.now() / 1000;
+  renderClients();
+}
+
+function renderClients(){
+  const block = $('clientblock'); if(!block) return;
+  if(scanMode !== 'air' || !clientsAllowed){ block.hidden = true; return; }
+  block.hidden = false;
+  const count = $('clientcount');
+  if(count) count.textContent = clientsItems.length ? `(${clientsItems.length})` : '';
+  const list = $('clientlist'); if(!list) return;
+  const head = `<div class="row client head">`
+    + `<div>${esc(t('clientAddress'))}</div>`
+    + `<div>${esc(t('clientType'))}</div>`
+    + `<div>${esc(t('clientName'))}</div>`
+    + `<div>${esc(t('clientVersion'))}</div>`
+    + `<div class="num">${esc(t('clientSession'))}</div>`
+    + `<div class="num">${esc(t('clientLastSeen'))}</div></div>`;
+  const body = clientsItems.length ? clientsItems.map(c => {
+    const label = c.active ? t('clientActive') : t('clientIdle');
+    const badge = `<span class="badge ${c.active ? 'ok' : ''}">${esc(label)}</span>`;
+    const name = c.name || clientTypeLabel(c.type);
+    return `<div class="row client">
+      <div class="mut">${esc(c.address || '')}</div>
+      <div>${esc(clientTypeLabel(c.type))} ${badge}</div>
+      <div>${esc(name)}</div>
+      <div>${c.version ? esc(c.version) : '—'}</div>
+      <div class="num">${fmtDuration(c.duration)}</div>
+      <div class="num">${c.last_seen ? ago(c.last_seen) : '—'}</div>
+    </div>`;
+  }).join('') : `<div class="row client"><div class="mut">${esc(t('noClients'))}</div></div>`;
+  list.innerHTML = head + body;
+}
+
 function renderHistory(){
   const head = `<div class="row seen head">` +
     scanHead('hist', 'name', t('thDevice')) +
@@ -2252,6 +2788,14 @@ function renderScan(){
   $('clearhist').style.display = (scanMode === 'hist') ? '' : 'none';
   if(!$('smodal').classList.contains('show')) return;
 
+  if(scanMode === 'air'){
+    if(Date.now() / 1000 - clientsTs >= 5) loadClients();
+    renderClients();
+  } else {
+    const block = $('clientblock');
+    if(block) block.hidden = true;
+  }
+
   if(scanMode === 'hist'){
     const key = historyKey();
     if(key !== histKey && !histBusy){ histItems = []; }
@@ -2302,12 +2846,16 @@ function renderScan(){
 }
 
 function select(id){
+  rememberChartView(sel);
   clearZoom();
   sel = id; hover = null; hoverY = null; viewSelected = id; histError = false;
   const x = cur();
-  // groups have no per-cell series; switching back restores the battery tab
-  if(isGroup(x) && metric === 'cells') setMetric('pack');
-  else if(!isGroup(x) && lastDeviceMetric && metric !== lastDeviceMetric) setMetric(lastDeviceMetric);
+  if(!restoreChartView(id)){
+    // groups have no per-cell series; switching back restores the battery tab
+    if(isGroup(x) && metric === 'cells') setMetric('pack');
+    else if(!isGroup(x) && lastDeviceMetric && metric !== lastDeviceMetric) setMetric(lastDeviceMetric);
+  }
+  rememberChartView(id);
   scheduleViewSave();
   render();
   loadHistory(sel);
@@ -2351,9 +2899,48 @@ function renderGroupAlerts(d){
         name: a.name || a.member, cur: fmt(a.current_a, 2),
         pack: fmt(a.pack_v, 3), other: fmt(a.other_v, 3)});
       return `<div class="alertrow"><span class="alerticon">⚠</span><span>${esc(text)}</span></div>`;
-    }).join('');
+    }).join('')
+    + (list.some(a => a && a.code === 'series_current_mismatch')
+       ? `<div class="alertrow"><span class="alerticon">⚠</span><span>${esc(t('groupSeriesCurrents'))}</span></div>`
+       : '');
   box.innerHTML = html;
   box.hidden = !html;
+}
+
+async function focusGroupMember(member){
+  const id = String(member && member.id || '');
+  if(!id){
+    showToast(t('addFailed', {err: t('noDevices')}), true);
+    return;
+  }
+  if((devices || []).some(d => String(d.id) === id)){
+    select(id);
+    return;
+  }
+  let sid = String(member.server || 'local');
+  let raw = sid !== 'local' && id.startsWith(sid + '/')
+    ? id.slice(sid.length + 1) : id;
+  if(sid === 'local' && id.includes('/')){
+    const prefix = id.split('/', 1)[0];
+    if((servers || []).some(s => s.id === prefix)){
+      sid = prefix;
+      raw = id.slice(prefix.length + 1);
+    }
+  }
+  const res = sid === 'local'
+    ? await postJson('/api/devices/update', {address: raw, hidden: false})
+    : await postJson('/api/servers/show',
+                     {server: sid, kind: 'device', id: raw});
+  if(!(res.ok && res.data && res.data.ok)){
+    showToast(t('addFailed', {err: apiError(res)}), true);
+    return;
+  }
+  await poll();
+  if(!(devices || []).some(d => String(d.id) === id)){
+    showToast(t('addFailed', {err: t('srvUnreachableShort')}), true);
+    return;
+  }
+  select(id);
 }
 
 function memberRow(m){
@@ -2367,9 +2954,11 @@ function memberRow(m){
   const merge = mergeTitle(m);
   const mergeBadge = (m.sources && m.sources.length > 1)
     ? `<span class="badge grp" title="${esc(merge)}">⧉ ${m.sources.length}</span>` : '';
-  return `<div class="row mem ${has && !on ? 'stale' : ''}" data-dev="${known ? m.id : ''}"
+  return `<div class="row mem ${has && !on ? 'stale' : ''}" data-dev="${esc(m.id || '')}"
+       data-known="${known ? 1 : 0}" data-server="${esc(m.server || 'local')}"
+       data-name="${esc(m.name || '')}"
        title="${has && !on ? esc(archiveTitle(m)) : ''}">
-    <div><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}"></span> ${m.name || ''}${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}${mergeBadge}</div>
+    <div class="memcell"><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}"></span><span class="memname" title="${esc(m.name || '')}">${esc(m.name || '')}</span>${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}${mergeBadge}</div>
     <div class="num">${has ? fmt(m.pack_v,3)+' V' : '--'}</div>
     <div class="num">${has ? (m.current_a>0?'+':'')+fmt(m.current_a,2)+' A' : '--'}</div>
     <div class="num">${has ? m.soc+' %' : '--'}</div>
@@ -2382,8 +2971,12 @@ async function openAbout(){
   let a = {};
   try { a = await (await fetch('/api/about', {cache:'no-store'})).json(); } catch(e){}
   $('aboutVersion').textContent = a.version || 'dev';
-  const repo = $('aboutRepo');
-  if(a.repo){ repo.href = a.repo; repo.style.display = ''; } else repo.style.display = 'none';
+  const repo = $('aboutRepo'), repoRow = $('aboutRepoRow');
+  if(a.repo){
+    repo.href = a.repo;
+    repo.textContent = a.repo;
+    repoRow.style.display = '';
+  } else repoRow.style.display = 'none';
   const links = Array.isArray(a.funding) ? a.funding
               : (a.donate ? [{label: t('aboutDonate'), url: a.donate}] : []);
   const box = $('aboutFunding'), list = $('aboutDonors');
@@ -2443,6 +3036,8 @@ function render(){
   $('time').title = te
     ? t(te.mode === 'charge' ? 'timeToFull' : 'timeToEmpty')
       + (g ? ` · ${t(d.mode === 'series' ? 'series' : 'parallel')}` : '')
+      + (g && Number(d.time_excluded) > 0
+         ? ` · ${t('timeExcluded', {n: d.time_excluded})}` : '')
     : '';
   $('rem').textContent = avail ? fmt(saneRemaining(d),2) : '--';
   $('rem').title = avail && remOverCapacity(d)
@@ -2475,6 +3070,7 @@ function render(){
     $('delta').className = 'badge ' + (!avail?'':(d.delta_mv<=T.dOk?'ok':(d.delta_mv<=T.dWarn?'warn':'bad')));
     $('bal').textContent = t(x.data.mode === 'parallel' ? 'parallel' : 'series');
     $('bal').className = 'badge grp';
+    $('bal').style.display = '';
     $('celllegend').style.display = 'none';
     const packs = (x.data.members || [])
       .filter(m => m.pack_v !== undefined && m.pack_v !== null)
@@ -2495,7 +3091,14 @@ function render(){
         + (x.data.members||[]).map(memberRow).join('')
       : '';
     document.querySelectorAll('.row.mem[data-dev]').forEach(el => {
-      if(el.dataset.dev) el.onclick = () => select(el.dataset.dev);
+      if(el.dataset.known === '1' && el.dataset.dev){
+        el.onclick = () => select(el.dataset.dev);
+      }
+      el.ondblclick = (event) => {
+        event.preventDefault();
+        focusGroupMember({id: el.dataset.dev, server: el.dataset.server,
+                          name: el.dataset.name});
+      };
     });
   } else {
     $('sectitle').textContent = t('cells');
@@ -2505,6 +3108,7 @@ function render(){
     if(!avail || !cells.length){
       $('cells').innerHTML=''; $('delta').textContent='--'; $('bal').textContent='--';
       $('delta').className='badge'; $('bal').className='badge';
+      $('bal').style.display='';
     } else {
       const max = Math.max(...cells), min = Math.min(...cells);
       $('cells').innerHTML = `<div class="row head"><div>#</div><div>${t('level')}</div>
@@ -2513,8 +3117,11 @@ function render(){
       const dmv = d.delta_mv;
       $('delta').textContent = t('deltaVal', {v:dmv});
       $('delta').className = 'badge ' + (dmv<=T.dOk?'ok':(dmv<=T.dWarn?'warn':'bad'));
+      // an idle balancer says nothing useful; show the badge only when cells
+      // are actually being balanced
       const bal = d.balance_cells || [];
-      $('bal').textContent = bal.length ? t('balancing', {list:bal.join(', ')}) : t('notBalancing');
+      $('bal').style.display = bal.length ? '' : 'none';
+      $('bal').textContent = bal.length ? t('balancing', {list:bal.join(', ')}) : '';
       $('bal').className = 'badge ' + (bal.length?'warn':'');
     }
   }
@@ -2548,16 +3155,6 @@ function drawChart(){
   // the server already returns exactly the requested window (anchored to the
   // newest measurement), so never trim or extend it on the client
   const pts = hist[sel] || [];
-  if(pts.length < 2){
-    geom = null;
-    empty.style.display='flex';
-    empty.textContent = pts.length ? t('collecting') : t('noData');
-    $('legend').innerHTML='';
-    const c0 = cv.getContext('2d'); c0.clearRect(0,0,cv.width,cv.height);
-    return;
-  }
-  empty.style.display='none';
-
   const dpr = window.devicePixelRatio || 1;
   const W = cv.clientWidth, H = cv.clientHeight;
   if(!W || !H) return;
@@ -2567,15 +3164,44 @@ function drawChart(){
   const ctx = cv.getContext('2d');
   ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.clearRect(0,0,W,H);
-
   const P = {l:52, r:14, t:14, b:26};
+
+  // Even an empty range needs a time geometry: panning and zoom-out must work
+  // after a zoom into a gap.
+  const emptyGeometry = () => {
+    const meta = histMeta[sel] || {};
+    let t0 = zoom ? zoom.from : null;
+    let t1 = zoom ? zoom.to : null;
+    if(!(t1 > t0)){
+      t0 = Number.isFinite(meta.from) ? meta.from : null;
+      t1 = Number.isFinite(meta.to) ? meta.to : null;
+    }
+    if(!(t1 > t0) && meta.bounds && meta.bounds.to > meta.bounds.from){
+      t0 = meta.bounds.from; t1 = meta.bounds.to;
+    }
+    if(!(t1 > t0)){
+      t1 = Date.now() / 1000; t0 = t1 - 600;
+    }
+    geom = {P, W, H, t0, t1, pts: [], series: []};
+  };
+
+  if(pts.length < 2){
+    emptyGeometry();
+    empty.style.display='flex';
+    empty.textContent = pts.length ? t('collecting') : t('noData');
+    $('legend').innerHTML='';
+    ctx.clearRect(0,0,W,H);
+    return;
+  }
+  empty.style.display='none';
+
   const series = seriesFor(pts, metric);
   if(!series.length){
-    geom = null;
+    emptyGeometry();
     empty.style.display='flex';
     empty.textContent = t('noCellData');
     $('legend').innerHTML='';
-    const c0 = cv.getContext('2d'); c0.clearRect(0,0,cv.width,cv.height);
+    ctx.clearRect(0,0,W,H);
     return;
   }
   let lo = Infinity, hi = -Infinity;
@@ -3028,11 +3654,28 @@ function openBatteryModal(){
   $('bmodal').classList.add('show');
   setTimeout(() => $('bfilter').focus(), 50);
   loadBatteryCatalog();
-  poll();
   const target = $('bserver') ? $('bserver').value : 'all';
-  const srv = (servers || []).find(s => s.id === target);
-  const canScan = target === 'all' ? (servers || []).some(serverCanScan) : serverCanScan(srv);
-  if(canScan && scanStale(target)) manualScan(null, target);
+  syncScanButtons();
+  if(canScanTarget(target)){
+    poll();
+    if(scanStale(target)) manualScan(null, target);
+    return;
+  }
+  if(!(servers || []).some(s => s.id === 'local')){
+    poll();
+    return;
+  }
+  // The cached failure may predate Bluetooth being switched on. Re-check in the
+  // background: the modal opens immediately and the scan starts when the radio
+  // is actually available.
+  postJson('/api/bluetooth/check').then(async res => {
+    if(!(res.ok && res.data && res.data.ok)) return;
+    await poll();
+    if(!$('bmodal').classList.contains('show')) return;
+    const current = $('bserver') ? $('bserver').value : 'all';
+    syncScanButtons();
+    if(canScanTarget(current) && scanStale(current)) manualScan(null, current);
+  });
 }
 
 // ---- groups modal ----
@@ -3185,6 +3828,7 @@ async function deleteGroup(){
         server: 'local', id: groupRawId(editing)
       });
   if(res.ok && res.data && res.data.ok){
+    forgetChartView(editing.id);
     closeModal();
     sel = null;
     await poll();
@@ -3368,6 +4012,7 @@ async function deleteDevice(){
         server: sid, kind: 'device', id: addr, hidden: true
       });
   if(res.ok && res.data && res.data.ok){
+    forgetChartView(x.id);
     closeDevice();
     sel = null;
     await poll();
@@ -3466,9 +4111,16 @@ function syncRawControls(){
 }
 $('cfgRawLog').onchange = syncRawControls;
 
+function syncArchiveControls(){
+  const on = $('cfgAutoSync') ? $('cfgAutoSync').checked : true;
+  if($('cfgBackfillDays')) $('cfgBackfillDays').disabled = !on;
+}
+$('cfgAutoSync').onchange = syncArchiveControls;
+
 function openSettings(){
   const u = (cfg && cfg.ui) || {}, c = u.colors || {}, cells = u.cells || {},
-        th = u.thresholds || {}, ch = u.chart || {}, srv = (cfg && cfg.server) || {};
+        th = u.thresholds || {}, ch = u.chart || {}, srv = (cfg && cfg.server) || {},
+        tray = u.tray || {};
   $('cfgMaxColor').value = c.cellMax || '#35d07f';
   $('cfgMinColor').value = c.cellMin || '#f2a33c';
   $('cfgNormColor').value = c.cellNormal || '#58a6ff';
@@ -3488,11 +4140,21 @@ function openSettings(){
   $('cfgLog').value = srv.logIntervalSec ?? 10;
   $('cfgHist').value = srv.historyHours ?? 2;
   $('cfgRemotePoll').value = (cfg && cfg.servers && cfg.servers.pollIntervalSec) ?? 2;
+  const net = (cfg && cfg.servers) || {};
+  $('cfgAutoSync').checked = net.autoSyncHistory !== false;
+  $('cfgBackfillDays').value = net.backfillDays ?? 30;
+  $('cfgAutoScan').checked = !!net.autoScanHistory;
+  syncArchiveControls();
   $('cfgAllowScan').checked = !!srv.allowRemoteScan;
   $('cfgAllowRebuild').checked = !!srv.allowRemoteRebuild;
+  $('cfgTraySoc').checked = !!tray.showSoc;
+  $('cfgTrayState').checked = !!tray.showState;
   $('cfgRawLog').checked = !!srv.rawLog;
   $('cfgRawDays').value = srv.rawLogDays ?? 7;
   $('cfgRawArchive').checked = srv.rawMode !== 'delete';
+  $('cfgStorage').value = (cfg && cfg.storage && cfg.storage.backend) || 'csv';
+  $('cfgRawStorage').value = (cfg && cfg.storage && cfg.storage.raw
+                              && cfg.storage.raw.backend) || 'files';
   $('cfgMerge').checked = !!(cfg && cfg.data && cfg.data.mergeSameDevice);
   syncRawControls();
   setCfgTab(cfgTab);
@@ -3522,7 +4184,9 @@ function settingsBody(){
                     cellDeltaWarnMv: numv('cfgDWarn', 30),
                     packSpreadOkMv: numv('cfgPOk', 60),
                     packSpreadBadMv: numv('cfgPBad', 200) },
-      chart: { defaultWindowSec: parseInt($('cfgWindow').value, 10) || 0 }
+      chart: { defaultWindowSec: parseInt($('cfgWindow').value, 10) || 0 },
+      tray: { showSoc: $('cfgTraySoc').checked,
+              showState: $('cfgTrayState').checked }
     },
     server: { pollIntervalSec: numv('cfgPoll', 2),
               logIntervalSec: numv('cfgLog', 10),
@@ -3532,7 +4196,11 @@ function settingsBody(){
               rawLog: $('cfgRawLog').checked,
               rawLogDays: numv('cfgRawDays', 7),
               rawMode: $('cfgRawArchive').checked ? 'archive' : 'delete' },
-    servers: { pollIntervalSec: numv('cfgRemotePoll', 2) },
+    servers: { pollIntervalSec: numv('cfgRemotePoll', 2),
+               autoSyncHistory: $('cfgAutoSync').checked,
+               backfillDays: numv('cfgBackfillDays', 30),
+               autoScanHistory: $('cfgAutoScan').checked },
+    storage: { raw: { backend: $('cfgRawStorage').value } },
     data: { mergeSameDevice: $('cfgMerge').checked }
   };
 }
@@ -3565,6 +4233,256 @@ async function applySettings(){
   if(!ok) showToast(t('viewSaveFailed'), true);
 }
 
+let storageOpTimer = null, storageOpBusy = false, storageOpStarted = 0;
+let storageOpLogStage = '', storageOpLogCurrent = '';
+let storageOpRequest = null;
+
+function storageOpBits(source){
+  const bits = [];
+  if(source.total) bits.push(`${Number(source.done || 0)} / ${Number(source.total)}`);
+  if(source.current) bits.push(String(source.current));
+  if(source.frames) bits.push(t('storageFrames', {n: source.frames}));
+  if(source.skipped) bits.push(t('storageSkipped', {n: source.skipped}));
+  if(source.rows) bits.push(t('storageRows', {n: source.rows}));
+  if(source.imported) bits.push(t('storageRows', {n: source.imported}));
+  return bits;
+}
+
+function storageOpResultLines(source){
+  const lines = [];
+  const bits = storageOpBits(source);
+  if(bits.length) lines.push(bits.join(' · '));
+  if(source.backup) lines.push(String(source.backup));
+  return lines;
+}
+
+function renderStorageOp(job){
+  if(!job) return;
+  const stageText = t('storageStage_' + job.stage) || t('storageOpWorking');
+  $('storageopstage').textContent = stageText;
+  const done = Number(job.done || 0), total = Number(job.total || 0);
+  $('storageopbar').style.width = total
+    ? Math.round(Math.min(100, done / total * 100)) + '%' : '35%';
+  $('storageopdetail').textContent = storageOpBits(job).join(' · ');
+  $('storageoperror').textContent = job.error || '';
+  const log = $('storageoplog');
+  if(job.stage && job.stage !== 'done' && job.stage !== 'error'
+     && job.stage !== storageOpLogStage){
+    storageOpLogStage = job.stage;
+    storageOpLogCurrent = '';
+    logAdd(log, stageText);
+  }
+  if(job.current && job.current !== storageOpLogCurrent){
+    storageOpLogCurrent = job.current;
+    logAdd(log, `${stageText} · ${job.current}`
+                + (job.total ? ` (${done}/${total})` : ''));
+  }
+}
+
+function openStorageOp(titleKey, request){
+  storageOpRequest = request;
+  storageOpBusy = false;
+  storageOpLogStage = '';
+  storageOpLogCurrent = '';
+  logReset($('storageoplog'));
+  logAdd($('storageoplog'), t('storageOpReady'));
+  $('storageoptitle').textContent = t(titleKey);
+  $('storageopstage').textContent = t('storageOpReady');
+  $('storageopbar').style.width = '0%';
+  $('storageopdetail').textContent = '';
+  $('storageoperror').textContent = '';
+  $('storageopstart').hidden = false;
+  $('storageopstart').disabled = false;
+  $('storageoprestart').hidden = true;
+  $('storageopclose').disabled = false;
+  $('storageopok').disabled = false;
+  $('storageop').classList.add('show');
+}
+
+function closeStorageOp(){
+  if(storageOpBusy) return;
+  storageOpRequest = null;
+  $('storageop').classList.remove('show');
+}
+
+function stopStorageOpPolling(){
+  if(storageOpTimer){ clearInterval(storageOpTimer); storageOpTimer = null; }
+}
+
+async function pollStorageOp(){
+  try{
+    const r = await fetch('/api/storage/progress', {cache:'no-store'});
+    const d = await r.json().catch(() => ({}));
+    const job = d && d.job;
+    if(job && (job.state === 'running'
+               || Number(job.finished || 0) >= storageOpStarted)){
+      renderStorageOp(job);
+    }
+  }catch(e){}
+}
+
+function startStorageOpPolling(){
+  stopStorageOpPolling();
+  storageOpTimer = setInterval(pollStorageOp, 400);
+}
+
+async function startStorageAction(){
+  if(storageOpBusy || !storageOpRequest) return;
+  const request = storageOpRequest;
+  storageOpRequest = null;
+  storageOpBusy = true;
+  storageOpStarted = Date.now() / 1000 - 1;
+  $('storageopstart').hidden = true;
+  $('storageopclose').disabled = true;
+  $('storageopok').disabled = true;
+  $('storageopstage').textContent = t('storageOpWorking');
+  logAdd($('storageoplog'), t('storageOpWorking'));
+  startStorageOpPolling();
+  let res;
+  try{
+    res = await request();
+  }catch(e){
+    res = {ok:false, status:0, data:{error:String(e || '')}};
+  }
+  stopStorageOpPolling();
+  await pollStorageOp();
+  const data = (res && res.data) || {};
+  const ok = !!(res && res.ok && data.ok !== false);
+  if(ok){
+    const lines = storageOpResultLines(data);
+    const head = lines.shift() || '';
+    $('storageopbar').style.width = '100%';
+    $('storageopstage').textContent = t('storageOpDone');
+    $('storageopdetail').textContent = [head, ...lines]
+      .filter(Boolean).join('\n');
+    $('storageoperror').textContent = '';
+    logAdd($('storageoplog'), t('storageOpDone')
+           + (head ? ': ' + head : ''));
+    lines.forEach(line => logAdd($('storageoplog'), line));
+    if(data.restart) $('storageoprestart').hidden = false;
+  } else {
+    const error = data.error || t('storageOpFailed');
+    $('storageopbar').style.width = '0%';
+    $('storageopstage').textContent = t('storageOpFailed');
+    $('storageoperror').textContent = error;
+    logAdd($('storageoplog'), t('storageOpFailed') + ': ' + error);
+  }
+  $('storageopclose').disabled = false;
+  $('storageopok').disabled = false;
+  storageOpBusy = false;
+}
+
+function runStorageAction(titleKey, request){
+  if(storageOpBusy){
+    showToast(t('storageOpBusy'), true);
+    return false;
+  }
+  openStorageOp(titleKey, request);
+  return true;
+}
+
+function switchStorage(){
+  const backend = $('cfgStorage').value;
+  runStorageAction('storageSwitch', async () => {
+    const res = await postJson('/api/storage/switch', {backend});
+    const data = res.data || {};
+    if(res.ok && data.ok){
+      if(cfg && cfg.storage) cfg.storage.backend = data.backend;
+      showToast(data.restart ? t('storageRestart') : t('storageSwitched'));
+    } else {
+      showToast(data.error || t('storageSwitchFailed'), true);
+    }
+    return res;
+  });
+}
+
+function transferRawStorage(){
+  const backend = $('cfgRawStorage').value;
+  runStorageAction('rawTransfer', async () => {
+    const res = await postJson('/api/storage/raw-transfer', {backend});
+    const data = res.data || {};
+    if(res.ok && data.ok){
+      let message = t('rawTransferDone', {n: data.frames || 0});
+      if(data.skipped)
+        message += ' · ' + t('rawTransferSkipped', {n: data.skipped});
+      showToast(message);
+    } else {
+      showToast(data.error || t('rawTransferFailed'), true);
+    }
+    return res;
+  });
+}
+
+function vacuumStorage(){
+  runStorageAction('vacuumDb', async () => {
+    const res = await postJson('/api/storage/vacuum');
+    const data = res.data || {};
+    showToast(res.ok && data.ok ? t('vacuumDone')
+                                : (data.error || t('vacuumFailed')),
+              !(res.ok && data.ok));
+    return res;
+  });
+}
+
+async function restartApplication(){
+  const btn = $('storageoprestart');
+  if(btn) btn.disabled = true;
+  $('storageopstage').textContent = t('restarting');
+  logAdd($('storageoplog'), t('restarting'));
+  const res = await postJson('/api/app/restart');
+  const data = res.data || {};
+  if(!(res.ok && data.ok)){
+    if(btn) btn.disabled = false;
+    showToast(data.error || t('restartFailed'), true);
+    return;
+  }
+  for(let attempt = 0; attempt < 20; attempt++){
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    try{
+      const r = await fetch('/api/about', {cache:'no-store'});
+      if(r.ok){ location.reload(); return; }
+    }catch(e){}
+  }
+}
+
+function openPurge(){
+  const now = Date.now() / 1000;
+  $('purgefrom').value = toLocalInput(now - 86400);
+  $('purgeto').value = toLocalInput(now);
+  $('purgemodal').classList.add('show');
+}
+
+async function applyPurge(){
+  const from = fromLocalInput($('purgefrom').value);
+  const to = fromLocalInput($('purgeto').value);
+  if(from === null || to === null || to <= from){
+    showToast(t('purgeBadRange'), true);
+    return;
+  }
+  const ok = await askConfirm(t('purgeTitle'),
+    t('purgeConfirm', {rows: ''}), t('purgeApply'));
+  if(!ok) return;
+  runStorageAction('purgeTitle', async () => {
+    const res = await postJson('/api/storage/purge', {
+      from, to,
+      local: $('purgelocal').checked,
+      remote: $('purgeremote').checked,
+      scan: $('purgescan').checked,
+      raw: $('purgeraw').checked,
+      allow_resync: $('purgeresync').checked
+    });
+    const data = res.data || {};
+    if(res.ok && data.ok){
+      showToast(t('purgeDone'));
+      $('purgemodal').classList.remove('show');
+      if(sel) loadHistory(sel);
+    } else {
+      showToast(data.error || t('purgeFailed'), true);
+    }
+    return res;
+  });
+}
+
 function closeSettings(){
   if(!$('cfgmodal').classList.contains('show')) return;
   $('cfgmodal').classList.remove('show');
@@ -3572,16 +4490,87 @@ function closeSettings(){
 }
 
 // ---- chart / filter state ----
+function cleanChartView(entry){
+  if(!entry || typeof entry !== 'object') return null;
+  const saved = {};
+  if(VIEW_METRICS.includes(entry.metric)) saved.metric = entry.metric;
+  if(VIEW_STYLES.includes(entry.chartStyle)) saved.chartStyle = entry.chartStyle;
+  if(Number.isFinite(Number(entry.windowSec))) saved.windowSec = Number(entry.windowSec);
+  return Object.keys(saved).length ? saved : null;
+}
+
+function loadViewCharts(view){
+  const out = {};
+  const source = view && view.charts;
+  if(source && typeof source === 'object'){
+    Object.entries(source).forEach(([id, entry]) => {
+      const saved = cleanChartView(entry);
+      if(id && saved) out[String(id)] = saved;
+    });
+  }
+  viewCharts = out;
+}
+
+function rememberChartView(id = sel){
+  if(!id) return;
+  viewCharts[String(id)] = {metric, chartStyle, windowSec: winSec};
+}
+
+function forgetChartView(id){
+  if(!id) return;
+  if(viewCharts[String(id)]){
+    delete viewCharts[String(id)];
+    scheduleViewSave();
+  }
+}
+
+function restoreChartView(id){
+  const saved = viewCharts[String(id || '')];
+  if(!saved) return false;
+  const group = isGroup(cur());
+  if(saved.metric && VIEW_METRICS.includes(saved.metric)
+     && !(group && saved.metric === 'cells')){
+    metric = saved.metric;
+    if(!group) lastDeviceMetric = metric;
+  }
+  if(saved.chartStyle && VIEW_STYLES.includes(saved.chartStyle))
+    chartStyle = saved.chartStyle;
+  if(group && metric === 'cells') metric = 'pack';
+  if(Number.isFinite(Number(saved.windowSec))
+     && uiWindows().some(w => Number(w) === Number(saved.windowSec))){
+    winSec = Number(saved.windowSec);
+  }
+  syncMetricButtons();
+  syncWindowControls();
+  syncStyleControls();
+  return true;
+}
+
+function pruneChartViews(){
+  const hidden = new Set((cfg && cfg.ui && cfg.ui.hiddenDevices || []).map(String));
+  (hiddenGroups || []).forEach(g => hidden.add(String(g.id)));
+  let changed = false;
+  Object.keys(viewCharts).forEach(id => {
+    if(hidden.has(id)){ delete viewCharts[id]; changed = true; }
+  });
+  if(changed) scheduleViewSave();
+}
+
 function currentView(){
   // never persist the auto-switched group tab; keep what the batteries use
   return {metric: isGroup(cur()) ? (lastDeviceMetric || metric) : metric,
-          chartStyle, windowSec: winSec, selected: sel || ''};
+          chartStyle, windowSec: winSec, selected: sel || '',
+          charts: Object.fromEntries(Object.entries(viewCharts)
+            .map(([id, entry]) => [id, {...entry}]))};
 }
 
 function sameView(a, b){
+  const chartKey = view => JSON.stringify(
+    Object.keys(view && view.charts || {}).sort().map(id => [id, view.charts[id]]));
   return !!a && a.metric === b.metric && a.chartStyle === b.chartStyle
     && Number(a.windowSec) === Number(b.windowSec)
-    && String(a.selected || '') === String(b.selected || '');
+    && String(a.selected || '') === String(b.selected || '')
+    && chartKey(a) === chartKey(b);
 }
 
 let toastTimer = null;
@@ -3645,6 +4634,7 @@ async function saveView(){
 function setMetric(m){
   metric = m;
   if(!isGroup(cur())) lastDeviceMetric = m;
+  rememberChartView(sel);
   syncMetricButtons();
   hover = null; hoverY = null; drawChart();
   scheduleViewSave();
@@ -3698,8 +4688,6 @@ document.addEventListener('keydown', e => {
   if(e.key === 'Escape'){
     setMenu(false);
     closeAddMenu();
-    closeSettings();
-    if($('offlinemodal').classList.contains('show')) bootCancel();
   }
 });
 window.addEventListener('resize', () => { if(window.innerWidth > 640) setMenu(false); });
@@ -3711,6 +4699,7 @@ function openScan(){
   syncServerSelects();
   scanRenderedTs = -1;
   renderScan();
+  btCheckOnPoll = true;
   poll();
   const target = $('sserver') ? $('sserver').value : 'all';
   const srv = (servers || []).find(s => s.id === target);
@@ -3725,10 +4714,26 @@ function openScan(){
   if(canScan && (scanStale(target) || needLive)) manualScan(null, target);
 }
 
+function scanButtonBusy(btn, busy){
+  if(!btn || !btn.isConnected) return;
+  if(busy){
+    btn.disabled = true;
+    btn.classList.add('busy');
+    const spinner = document.createElement('span');
+    spinner.className = 'spinner tiny';
+    spinner.setAttribute('aria-hidden', 'true');
+    btn.replaceChildren(spinner, document.createTextNode(' ' + t('scanning')));
+  } else {
+    btn.disabled = false;
+    btn.classList.remove('busy');
+    btn.textContent = t('scanNow');
+  }
+}
+
 async function manualScan(btn, target){
   if(btn && btn.disabled) return;
   target = target || 'all';
-  if(btn){ btn.disabled = true; btn.textContent = t('scanning'); }
+  scanButtonBusy(btn, true);
   const res = await postJson('/api/scan', {server: target});
   const data = res.data || {};
   if(res.ok && data.ok){
@@ -3767,7 +4772,7 @@ async function manualScan(btn, target){
   histKey = ''; histScanTs = -1;
   renderBatteryList(); renderScan();
   if($('bmodal').classList.contains('show')) loadBatteryCatalog();
-  if(btn && btn.isConnected){ btn.disabled = false; btn.textContent = t('scanNow'); }
+  scanButtonBusy(btn, false);
 }
 $('sscan').onclick = () => manualScan($('sscan'), $('sserver').value || 'all');
 $('bscan').onclick = () => manualScan($('bscan'), $('bserver').value || 'all');
@@ -3776,19 +4781,17 @@ $('menusettings').onclick = () => { setMenu(false); openSettings(); };
 $('menuservers').onclick = () => openServers();
 $('menuair').onclick = () => openScan();
 $('srvAdd').onclick = addServerNow;
-$('srvSave').onclick = saveServers;
-$('srvClose').onclick = () => $('srvmodal').classList.remove('show');
-$('srvmodal').addEventListener('click', e => { if(e.target === $('srvmodal')) $('srvmodal').classList.remove('show'); });
+$('srvClose').onclick = saveServers;
 $('visall').onclick = () => visCheckAll(true);
 $('visnone').onclick = () => visCheckAll(false);
 $('vissave').onclick = saveVisibility;
 $('visclose').onclick = () => $('vismodal').classList.remove('show');
-$('vismodal').addEventListener('click', e => { if(e.target === $('vismodal')) $('vismodal').classList.remove('show'); });
+
 $('tokengen').onclick = generateToken;
 $('tokencopy').onclick = copyToken;
 $('tokensave').onclick = saveToken;
 $('tokenclose').onclick = () => $('tokenmodal').classList.remove('show');
-$('tokenmodal').addEventListener('click', e => { if(e.target === $('tokenmodal')) $('tokenmodal').classList.remove('show'); });
+
 $('bserver').onchange = () => { syncScanButtons(); renderBatteryList(); };
 $('devsave').onclick = saveDevice;
 $('devdel').onclick = deleteDevice;
@@ -3817,7 +4820,8 @@ $('devrebuild').onclick = async () => {
   }
 };
 $('devcancel').onclick = closeDevice;
-$('devmodal').addEventListener('click', e => { if(e.target === $('devmodal')) closeDevice(); });
+$('devclose').onclick = closeDevice;
+
 $('chkOnlyBat').onchange = async e => {
   if(!cfg) return;
   const want = e.target.checked;
@@ -3846,7 +4850,24 @@ $('chkOnlyBat').onchange = async e => {
   renderScan();
 };
 $('sclose').onclick = () => $('smodal').classList.remove('show');
-$('smodal').addEventListener('click', e => { if(e.target === $('smodal')) $('smodal').classList.remove('show'); });
+$('exportcsv').onclick = exportHistoryCsv;
+document.querySelectorAll('#syncperiod button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#syncperiod button').forEach(x =>
+      x.classList.toggle('on', x === btn));
+    $('synccustom').style.display = btn.dataset.p === 'custom' ? '' : 'none';
+  };
+});
+$('synctoastclose').onclick = () => {
+  syncToastDismissed = true;
+  $('synctoast').classList.remove('show');
+};
+setInterval(pollSyncToast, 3000);
+$('syncclose').onclick = closeSyncDialog;
+$('syncclosebtn').onclick = closeSyncDialog;
+$('syncstart').onclick = startSync;
+$('synccancel').onclick = cancelSync;
+
 document.querySelectorAll('#scantabs button').forEach(b => b.onclick = () => {
   scanMode = b.dataset.t;
   scanPage[scanMode] = 0;
@@ -3879,24 +4900,31 @@ $('scanlist').addEventListener('click', ev => {
   $('smodal').classList.remove('show');
 });
 $('gcancel').onclick = closeModal;
+$('mclose').onclick = closeModal;
 $('gsave').onclick = saveModal;
 $('gdel').onclick = deleteGroup;
-$('bcancel').onclick = () => $('bmodal').classList.remove('show');
+$('bclose').onclick = () => $('bmodal').classList.remove('show');
 $('bfilter').oninput = renderBatteryList;
-$('bmodal').addEventListener('click', e => { if(e.target === $('bmodal')) $('bmodal').classList.remove('show'); });
-$('modal').addEventListener('click', e => { if(e.target === $('modal')) closeModal(); });
 $('qok').onclick = () => closeAsk(true);
 $('qcancel').onclick = () => closeAsk(false);
-$('qmodal').addEventListener('click', e => { if(e.target === $('qmodal')) closeAsk(false); });
+$('qclose').onclick = () => closeAsk(false);
 $('cfgAbout').onclick = openAbout;
 function setThemePref(v){
   themePref = v;
   localStorage.setItem('pq_theme', v);
   onThemeChange();
 }
+function saveLanguage(v){
+  // The tray lives in the desktop process and reads ui.language from config:
+  // keep it in sync with the dashboard's per-browser language preference.
+  if(cfg && cfg.ui) cfg.ui.language = v;
+  fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+                        body: JSON.stringify({ui: {language: v}})}).catch(() => {});
+}
 function setLangPref(v){
   lang = v;
   localStorage.setItem('pq_lang', lang);
+  saveLanguage(lang);
   const keepWin = $('cfgWindow') ? $('cfgWindow').value : null;
   buildChartControls();
   if(keepWin !== null && $('cfgWindow')) $('cfgWindow').value = keepWin;
@@ -3914,8 +4942,10 @@ document.querySelectorAll('input[name=lang]').forEach(r => r.onchange = () => se
 $('aboutbtn').onclick = () => { setMenu(false); openAbout(); };
 $('offlineretry').onclick = bootRetry;
 $('offlinecancel').onclick = bootCancel;
+$('offlineclose').onclick = bootCancel;
 $('infoclose').onclick = () => closeInfo(true);
-$('infomodal').addEventListener('click', e => { if(e.target === $('infomodal')) closeInfo(true); });
+$('infoclosex').onclick = () => closeInfo(true);
+
 $('aboutCheck').onclick = e => { e.preventDefault(); checkUpdates(true); };
 $('updclose').onclick = () => {
   if(updateInfo && updateInfo.latest){
@@ -3924,7 +4954,6 @@ $('updclose').onclick = () => {
   $('updbanner').style.display = 'none';
 };
 $('aclose').onclick = () => $('amodal').classList.remove('show');
-$('amodal').addEventListener('click', e => { if(e.target === $('amodal')) $('amodal').classList.remove('show'); });
 $('cfgPalAdd').onclick = () => {
   if (paletteDraft.length >= 16) return;
   paletteDraft.push(PALETTE_DEF[paletteDraft.length % PALETTE_DEF.length]);
@@ -3934,12 +4963,22 @@ $('chartstyle').addEventListener('click', e => {
   const b = e.target.closest('button[data-style]');
   if(!b) return;
   chartStyle = VIEW_STYLES.includes(b.dataset.style) ? b.dataset.style : 'line';
+  rememberChartView(sel);
   syncStyleControls();
   drawChart();
   scheduleViewSave();
 });
 $('cfgClose').onclick = closeSettings;
-$('cfgmodal').addEventListener('click', e => { if(e.target === $('cfgmodal')) closeSettings(); });
+$('storageopclose').onclick = closeStorageOp;
+$('storageopok').onclick = closeStorageOp;
+$('storageopstart').onclick = startStorageAction;
+$('storageoprestart').onclick = restartApplication;
+$('cfgStorageApply').onclick = switchStorage;
+$('cfgPurge').onclick = openPurge;
+$('cfgVacuum').onclick = vacuumStorage;
+$('cfgRawTransfer').onclick = transferRawStorage;
+$('purgeapply').onclick = applyPurge;
+$('purgeclose').onclick = () => $('purgemodal').classList.remove('show');
 
 const chartEl = $('chart');
 chartEl.addEventListener('mousemove', ev => {
@@ -4030,6 +5069,9 @@ async function boot(){
                                        get('/api/data'), loadTranslations(get)]);
   cfg = c; uiMeta = m;
   lang = localStorage.getItem('pq_lang') || (cfg && cfg.ui && cfg.ui.language) || 'en';
+  // A browser may have saved its language before this preference was mirrored
+  // into the config; align the tray language on the next boot.
+  if(cfg && cfg.ui && cfg.ui.language !== lang) saveLanguage(lang);
   buildChartControls();
   applyConfig();
   applyStatic();
@@ -4043,8 +5085,21 @@ async function boot(){
   setInterval(() => {
     if(document.visibilityState !== 'hidden' && sel) loadHistory(sel, true);
   }, 2000);
-  document.addEventListener('visibilitychange', () => {
+  document.addEventListener('visibilitychange', async () => {
     if(document.visibilityState !== 'visible') return;
+    if(!viewDirty && !viewSaving){
+      try{
+        const r = await fetch('/api/config', {cache:'no-store'});
+        const fresh = r.ok ? await r.json() : null;
+        if(fresh && fresh.ui){
+          cfg = fresh;
+          applyConfig();
+          restoreChartView(sel);
+          render();
+          drawChart();
+        }
+      }catch(e){}
+    }
     poll();
     if(sel) loadHistory(sel);
   });

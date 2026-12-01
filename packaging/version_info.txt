@@ -16,7 +16,7 @@ VSVersionInfo(
         StringStruct('FileDescription', 'Power Peasant - smart BMS battery monitor'),
         StringStruct('FileVersion', '1.0.0'),
         StringStruct('InternalName', 'PowerPeasant'),
-        StringStruct('LegalCopyright', 'GPL-3.0'),
+        StringStruct('LegalCopyright', 'moleculafree'),
         StringStruct('OriginalFilename', 'PowerPeasant.exe'),
         StringStruct('ProductName', 'Power Peasant'),
         StringStruct('ProductVersion', '1.0.0')

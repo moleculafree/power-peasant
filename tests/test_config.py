@@ -116,6 +116,20 @@ class CleanConfigTest(unittest.TestCase):
         cfg = self.clean({"ui": {"chart": {"defaultWindowSec": 63072000}}})
         self.assertEqual(cfg["ui"]["chart"]["defaultWindowSec"], 63072000)
 
+    def test_archive_defaults(self):
+        cfg = pq._clean_config(pq._merge_cfg(pq.DEFAULT_CONFIG, {}))
+        self.assertTrue(cfg["servers"]["autoSyncHistory"])
+        self.assertEqual(cfg["servers"]["backfillDays"], 30)
+        self.assertFalse(cfg["servers"]["autoScanHistory"])
+
+    def test_archive_window_is_clamped(self):
+        cfg = pq._clean_config(pq._merge_cfg(pq.DEFAULT_CONFIG, {
+            "servers": {"autoSyncHistory": False, "backfillDays": 99999,
+                        "autoScanHistory": True}}))
+        self.assertFalse(cfg["servers"]["autoSyncHistory"])
+        self.assertEqual(cfg["servers"]["backfillDays"], 3650)
+        self.assertTrue(cfg["servers"]["autoScanHistory"])
+
     def test_unknown_language_defaults(self):
         cfg = self.clean({"ui": {"language": "xx"}})
         self.assertEqual(cfg["ui"]["language"], "en")
@@ -129,7 +143,7 @@ class ViewConfigTest(unittest.TestCase):
         cfg = self.clean({})
         self.assertEqual(cfg["ui"]["view"],
                          {"metric": "cells", "chartStyle": "line",
-                          "windowSec": 600, "selected": ""})
+                          "windowSec": 600, "selected": "", "charts": {}})
 
     def test_invalid_view_values_fall_back(self):
         cfg = self.clean({"ui": {"view": {"metric": "bogus", "chartStyle": "sparkle",
@@ -196,7 +210,8 @@ class SaveConfigTest(unittest.TestCase):
         view = pq.set_view({"metric": "soc", "chartStyle": "bars",
                             "windowSec": 1800, "selected": "B01607"})
         self.assertEqual(view, {"metric": "soc", "chartStyle": "bars",
-                                "windowSec": 1800, "selected": "B01607"})
+                                "windowSec": 1800, "selected": "B01607",
+                                "charts": {}})
         stored = pq.get_config()["ui"]["view"]
         self.assertEqual(stored, view)
         # unrelated sections keep their values
@@ -232,6 +247,19 @@ class SaveConfigTest(unittest.TestCase):
         self.assertTrue(saved["server"]["allowRemoteScan"])
         self.assertEqual([s["id"] for s in saved["servers"]["items"]],
                          ["local", "pi"])
+
+    def test_view_charts_are_sanitized_and_stored_per_selection(self):
+        view = pq.set_view({"charts": {
+            "B01607": {"metric": "current", "chartStyle": "bars",
+                       "windowSec": 1800, "junk": "ignored"},
+            "": {"metric": "soc"},
+            "BAD": {"metric": "nope", "chartStyle": "nope"},
+        }})
+        self.assertEqual(view["charts"],
+                         {"B01607": {"metric": "current", "chartStyle": "bars",
+                                     "windowSec": 1800}})
+        self.assertEqual(pq.get_config()["ui"]["view"]["charts"],
+                         view["charts"])
 
     def test_set_view_keeps_the_registry(self):
         self._write_config(

@@ -3,6 +3,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -72,6 +73,30 @@ class RawJournalTest(unittest.TestCase):
         self.assertEqual(result["deleted"], 1)
         self.assertEqual(len(self.journal.files("BAT")), 1)
         self.assertEqual(self.journal.archived_files("BAT"), [])
+
+    def test_purge_removes_only_the_range(self):
+        for ts in (100, 200, 300):
+            self.journal.append("BAT", ts, 1, make_frame())
+        removed = self.journal.purge("BAT", 150, 250)
+        self.assertEqual(removed, 1)
+        records = [record for path in self.journal.files("BAT")
+                   for record in self.journal.records(path)]
+        self.assertEqual([round(record[0]) for record in records], [100, 300])
+
+    def test_purge_reads_archived_month_files(self):
+        old_ts = time.time() - 10 * 86400
+        self.journal.append("BAT", old_ts, 1, make_frame())
+        self.journal.maintain(7)
+        self.assertEqual(len(self.journal.archived_files("BAT")), 1)
+        removed = self.journal.purge("BAT", old_ts - 1, old_ts + 1)
+        self.assertEqual(removed, 1)
+        self.assertEqual(self.journal.archived_files("BAT"), [])
+
+    def test_purge_can_target_one_base(self):
+        self.journal.append("BAT-A", 200, 1, make_frame())
+        self.journal.append("BAT-B", 200, 1, make_frame())
+        self.assertEqual(self.journal.purge("BAT-A", 150, 250), 1)
+        self.assertEqual(self.journal.bases(), ["BAT-B"])
 
     def test_maintain_archives_by_default(self):
         now = time.time()
@@ -147,7 +172,7 @@ class RebuildCsvTest(unittest.TestCase):
             ts += 3 * 86400
         frame = make_frame(remaining_ah=15.0, fcc_ah=20.0)
         self.journal.append(base, ts, registry.index_of("pq"), frame)
-        logger = pq.CsvLog(self.dir / f"{base}.csv")
+        logger = pq.make_logger(base)
         logger.append({
             "pack_mv": 13000, "current_a": 1.0, "power_w": 13.0, "soc": 50,
             "soh": 99, "remaining_ah": 10.0, "fcc_ah": 20.0,
@@ -177,11 +202,11 @@ class RebuildCsvTest(unittest.TestCase):
         base = "BAT"
         ts = time.time() - 600
         self.journal.append(base, ts, registry.index_of("pq"), make_frame())
-        logger = pq.CsvLog(self.dir / f"{base}.csv")
+        logger = pq.make_logger(base)
         self._seed_old_row(logger, ts - 3600)
         result = pq.rebuild_csv_from_raw(base)
         self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "no csv rows matched raw frames")
+        self.assertEqual(result["error"], "no stored rows matched raw frames")
 
     def test_rebuild_reads_archived_frames(self):
         base = "BAT"
@@ -190,7 +215,7 @@ class RebuildCsvTest(unittest.TestCase):
         self.journal.append(base, ts, registry.index_of("pq"), frame)
         self.journal.maintain(7)                     # moves the file to archive
         self.assertEqual(self.journal.files(base), [])
-        logger = pq.CsvLog(self.dir / f"{base}.csv")
+        logger = pq.make_logger(base)
         logger.append({
             "pack_mv": 13000, "current_a": 1.0, "power_w": 13.0, "soc": 50,
             "soh": 99, "remaining_ah": 10.0, "fcc_ah": 20.0,
@@ -206,6 +231,52 @@ class RebuildCsvTest(unittest.TestCase):
         result = pq.rebuild_csv_from_raw("MISSING")
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "no raw frames")
+
+
+class RebuildSqliteTest(unittest.TestCase):
+    """The rebuild path must not depend on the CSV backend."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.journal = raw_log.RawJournal(self.dir / "raw")
+        self._journal = pq.RAW_JOURNAL
+        self._data_dir = pq.DATA_DIR
+        pq.RAW_JOURNAL = self.journal
+        pq.DATA_DIR = self.dir
+        self.cfg = {"storage": {"backend": "sqlite",
+                                "sqlitePath": "app.db"}}
+        self.patcher = mock.patch.object(pq, "get_config",
+                                         return_value=self.cfg)
+        self.patcher.start()
+        pq.reset_remote_archive()
+
+    def tearDown(self):
+        pq.reset_remote_archive()
+        self.patcher.stop()
+        pq.RAW_JOURNAL = self._journal
+        pq.DATA_DIR = self._data_dir
+        self.tmp.cleanup()
+
+    def test_rebuild_updates_sqlite_history_without_csv(self):
+        base = "BAT"
+        ts = time.time() - 600
+        self.journal.append(base, ts, registry.index_of("pq"),
+                            make_frame(remaining_ah=15.0, fcc_ah=20.0))
+        logger = pq.make_logger(base)
+        logger.append({
+            "pack_mv": 13000, "current_a": 1.0, "power_w": 13.0, "soc": 50,
+            "soh": 99, "remaining_ah": 10.0, "fcc_ah": 20.0,
+            "cells_mv": [3250, 3250, 3250, 3250], "cell_temp_c": 20,
+            "mos_temp_c": 21, "cycles": 1, "discharged_ah": 2,
+        }, ts)
+
+        result = pq.rebuild_history_from_raw(base)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["rows"], 1)
+        self.assertAlmostEqual(logger.last_record()["rem_ah"], 15.0)
+        self.assertEqual(list(self.dir.glob("*.csv")), [])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,10 @@
 power, SOC, temperature, charge/discharge time, groups and charts. The BMS is read
 directly over Bluetooth. Several Power Peasant servers (a local one plus remote
 instances on other hosts or ports) can be aggregated into one dashboard. Remote
-access uses an access token; batteries and groups are shared explicitly.
+access uses an access token; batteries and groups are shared explicitly. Remote
+history is cached in a local SQLite archive, so charts survive reconnects and can
+be exported as raw CSV; **In air** also lists the clients connected to this
+server.
 
 **No cloud, No phone, No account. Free.**
 
@@ -66,6 +69,7 @@ Open **http://127.0.0.1:8791/**
 
 - [English manual](docs/en-README.md)
 - [Українська інструкція](docs/uk-README.md)
+- [HTTP API specifications](docs/specs/README.md)
 - [Adding a BMS protocol driver](docs/protocols.md)
 - [Documentation index](docs/README.md)
 

@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Power Peasant</title>
+  <meta name="description" content="Privacy Policy for the Power Peasant Android app: a Bluetooth LE battery monitor with no account, no cloud, no ads and no analytics.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://moleculafree.github.io/power-peasant/policy/en.html">
+  <link rel="alternate" hreflang="en" href="https://moleculafree.github.io/power-peasant/policy/en.html">
+  <link rel="alternate" hreflang="uk" href="https://moleculafree.github.io/power-peasant/policy/uk.html">
+  <link rel="alternate" hreflang="de" href="https://moleculafree.github.io/power-peasant/policy/de.html">
+  <link rel="alternate" hreflang="x-default" href="https://moleculafree.github.io/power-peasant/policy/en.html">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-mark" aria-hidden="true">PP</span>
+        <span>Power Peasant</span>
+      </a>
+      <nav class="lang" aria-label="Language">
+        <a href="en.html" hreflang="en" lang="en" aria-current="page">English</a>
+        <a href="uk.html" hreflang="uk" lang="uk">Українська</a>
+        <a href="de.html" hreflang="de" lang="de">Deutsch</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="eyebrow">Privacy Policy</p>
+    <h1>Privacy Policy</h1>
+    <p class="meta">
+      <strong>Power Peasant</strong> — Android app for monitoring LiFePO4 batteries over Bluetooth Low Energy (BLE).<br>
+      Effective date: <time datetime="2026-12-02">2 December 2026</time> · Last updated: <time datetime="2026-12-02">2 December 2026</time> · Version 1.0
+    </p>
+
+    <section class="callout" id="summary" aria-labelledby="summary-title">
+      <h2 id="summary-title">Summary</h2>
+      <ul>
+        <li><strong>No account.</strong> You do not need to register, sign in or provide your name, email address or phone number.</li>
+        <li><strong>No cloud.</strong> We do not operate a server that receives your battery data.</li>
+        <li><strong>No ads, analytics or tracking.</strong> The app contains no advertising SDKs, analytics SDKs, crash-reporting SDKs or cross-app tracking.</li>
+        <li><strong>Your data stays on your device.</strong> Battery readings, Bluetooth scan results, settings, history and logs are stored locally in the app's private storage.</li>
+        <li><strong>We do not sell or share your data.</strong></li>
+        <li><strong>You can delete the data at any time</strong> by clearing the app's storage or uninstalling the app.</li>
+      </ul>
+    </section>
+
+    <nav class="toc" aria-label="Contents">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#summary">Summary</a></li>
+        <li><a href="#who-we-are">Who we are</a></li>
+        <li><a href="#data">Information the app accesses and stores</a></li>
+        <li><a href="#permissions">Permissions and why they are needed</a></li>
+        <li><a href="#use">How the app uses information</a></li>
+        <li><a href="#sharing">Sharing and disclosure</a></li>
+        <li><a href="#network">Network access</a></li>
+        <li><a href="#security">Security</a></li>
+        <li><a href="#retention">Data retention</a></li>
+        <li><a href="#deletion">Data deletion</a></li>
+        <li><a href="#children">Children's privacy</a></li>
+        <li><a href="#rights">Your privacy rights</a></li>
+        <li><a href="#transfers">International transfers</a></li>
+        <li><a href="#third-parties">Third-party links and services</a></li>
+        <li><a href="#changes">Changes to this policy</a></li>
+        <li><a href="#contact">Contact us</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="who-we-are">1. Who we are</h2>
+    <p>
+      Power Peasant is developed and published by <strong>Molecula Free</strong>, an independent
+      open-source developer (“we”, “us”, “our”).
+    </p>
+    <p>Privacy contact:</p>
+    <ul>
+      <li>Email: <a href="mailto:support@umdgroup.com.ua">support@umdgroup.com.ua</a></li>
+      <li>GitHub: <a href="https://github.com/moleculafree/power-peasant/issues">github.com/moleculafree/power-peasant/issues</a></li>
+    </ul>
+    <p>
+      This Privacy Policy explains how the Power Peasant Android application (“the App”) accesses,
+      uses, stores and shares information. It applies only to the App. It does not apply to
+      third-party websites, apps or services you may open from the App.
+    </p>
+
+    <h2 id="data">2. Information the app accesses and stores</h2>
+    <p>
+      The App works with the following categories of data. None of it is sent to us.
+    </p>
+
+    <h3>2.1 Bluetooth scan information</h3>
+    <p>
+      To find compatible batteries, the App scans for Bluetooth Low Energy devices. Depending on
+      your settings and Android version, the scan may return:
+    </p>
+    <ul>
+      <li>the Bluetooth device name;</li>
+      <li>the Bluetooth MAC address;</li>
+      <li>signal strength (RSSI);</li>
+      <li>the time the device was first and last seen;</li>
+      <li>technical advertisement data used to recognise supported battery models.</li>
+    </ul>
+    <p>
+      If scan history is enabled, the App may keep this information for nearby devices, including
+      devices that are not batteries, so that you can identify and filter them later. Nearby devices
+      may belong to other people, so this history can include their device names and addresses. It is
+      stored only on your device and is not sent to us. You can clear the scan history at any time.
+    </p>
+
+    <h3>2.2 Battery telemetry</h3>
+    <p>
+      When connected to a compatible battery management system (BMS), the App reads:
+    </p>
+    <ul>
+      <li>battery model, name, Bluetooth address and, if reported by the BMS, firmware, hardware and manufacture information;</li>
+      <li>pack voltage, current and power;</li>
+      <li>state of charge (SOC) and state of health (SOH);</li>
+      <li>individual cell voltages, cell balance state and voltage spread;</li>
+      <li>temperatures;</li>
+      <li>cycle count and remaining capacity;</li>
+      <li>estimated charge and discharge time;</li>
+      <li>alarms, warnings and other status flags reported by the BMS.</li>
+    </ul>
+    <p>
+      The App only reads data. It does not send control commands that change battery settings,
+      switches or protection limits.
+    </p>
+
+    <h3>2.3 Settings and preferences</h3>
+    <p>The App stores your settings locally, for example:</p>
+    <ul>
+      <li>language, theme and display options;</li>
+      <li>voltage thresholds and chart preferences;</li>
+      <li>the list of batteries you added, their names and groups;</li>
+      <li>hidden devices and scan filters;</li>
+      <li>history retention and logging options.</li>
+    </ul>
+
+    <h3>2.4 History and diagnostic logs</h3>
+    <p>
+      The App may store battery history (for example CSV records used for charts) and diagnostic
+      logs on your device. These records can contain battery names, Bluetooth addresses and
+      telemetry. They remain on your device until you delete them or clear the App's data.
+    </p>
+
+    <h3>2.5 Information the app does not access</h3>
+    <p>The App does not access or collect:</p>
+    <ul>
+      <li>your name, email address, phone number or postal address;</li>
+      <li>your contacts, calendar, SMS or call logs;</li>
+      <li>your photos, videos, microphone or camera;</li>
+      <li>your precise or approximate location;</li>
+      <li>your phone's advertising ID, IMEI, IMSI, SIM serial number or other persistent identifiers of your phone;</li>
+      <li>your list of installed apps;</li>
+      <li>health data or financial information.</li>
+    </ul>
+
+    <h2 id="permissions">3. Permissions and why they are needed</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Permission</th>
+            <th scope="col">Why the app needs it</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Bluetooth / Nearby devices (Android 12+)</td>
+            <td>To scan for, connect to and read data from the battery's BMS.</td>
+          </tr>
+          <tr>
+            <td>Location (Android 11 and lower only)</td>
+            <td>Older Android versions require location permission for Bluetooth scanning. The App does not use GPS, does not determine your location and does not store or share location data.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      The App requests permissions only when you use the related feature. You can deny a permission,
+      but Bluetooth features will not work without it. You can change permissions at any time in
+      Android Settings.
+    </p>
+
+    <h2 id="use">4. How the app uses information</h2>
+    <p>The App uses the information only to provide its features:</p>
+    <ul>
+      <li>discover and connect to compatible batteries;</li>
+      <li>display live battery data, cell voltages, temperatures and status;</li>
+      <li>calculate groups and aggregated values;</li>
+      <li>draw charts and keep the history you choose to keep;</li>
+      <li>remember your settings and preferences;</li>
+      <li>show warnings and help you diagnose connection problems.</li>
+    </ul>
+    <p>
+      We do not use the information for advertising, profiling, marketing, credit decisions or any
+      other purpose.
+    </p>
+
+    <h2 id="sharing">5. Sharing and disclosure</h2>
+    <p>
+      We do not sell, rent or trade your information. We do not share it with advertisers, data
+      brokers, analytics providers or other third parties.
+    </p>
+    <p>The App may share information only in these limited cases:</p>
+    <ul>
+      <li>
+        <strong>You choose to export or share a file.</strong> If you export CSV/JSON data or a
+        screenshot and send it to another app or person, that action is initiated by you. The
+        receiving app or service handles the data under its own privacy policy.
+      </li>
+      <li>
+        <strong>Legal requirements.</strong> We do not hold your data on our servers, so we cannot
+        disclose it. If we ever receive a valid legal request, we can only provide information we
+        actually have, which is normally none.
+      </li>
+      <li>
+        <strong>Operating system and Google Play.</strong> Android, Google Play services and Google
+        Play may process technical information independently of the App (for example, app
+        installation, crashes handled by the operating system, or backups enabled in your device
+        settings). This processing is governed by Google's privacy policy, not this one.
+      </li>
+    </ul>
+
+    <h2 id="network">6. Network access</h2>
+    <p>
+      The App does not send your battery data, scan results, settings or logs to us or to any third
+      party. Its core features work without an Internet connection.
+    </p>
+    <p>
+      If a build of the App includes an optional update check, the App contacts the public GitHub API
+      over HTTPS to find out whether a newer release is available. That request may include your IP
+      address and standard HTTP information (such as the app version and user agent), which is
+      processed by GitHub under its privacy policy. The request does not include your battery data,
+      device list, scan history or settings. If your build does not include the update check or the
+      Internet permission, the App makes no network requests at all.
+    </p>
+
+    <h2 id="security">7. Security</h2>
+    <p>We take reasonable measures to protect information:</p>
+    <ul>
+      <li>App data is stored in the App's private storage, protected by the Android app sandbox.</li>
+      <li>Data at rest is protected by your device's encryption and screen lock, if enabled.</li>
+      <li>Bluetooth LE communication is short-range and handled by Android. The BMS protocol used by some batteries may not provide application-layer encryption; the App only reads data and does not send control commands.</li>
+      <li>The optional update check uses HTTPS.</li>
+      <li>We do not operate a server that stores your data, so there is no central database to breach.</li>
+    </ul>
+    <p>
+      No method of storage or transmission is completely secure. You are responsible for keeping
+      your device unlocked only when you intend to use it, for protecting your device with a screen
+      lock, and for being careful when exporting or sharing files that contain battery identifiers
+      or history.
+    </p>
+
+    <h2 id="retention">8. Data retention</h2>
+    <ul>
+      <li>Settings, device list and groups: kept until you delete them or clear the App's data.</li>
+      <li>Battery history and CSV records: kept according to your settings or until you delete them.</li>
+      <li>Scan history: kept until you clear it.</li>
+      <li>Diagnostic logs: kept until you clear them or they are rotated.</li>
+      <li>Exported files: kept in the location you choose until you delete them.</li>
+    </ul>
+    <p>We do not retain any of this data on our servers.</p>
+    <p>
+      If you enable Android backup, your device may back up app data to your Google account. We do
+      not control that backup. You can disable backups or delete them in your Android or Google
+      account settings.
+    </p>
+
+    <h2 id="deletion">9. Data deletion</h2>
+    <p>
+      The App does not create an account, so there is no account to delete. You can delete your data
+      directly:
+    </p>
+    <p><strong>In the app</strong></p>
+    <ul>
+      <li>remove individual batteries and groups;</li>
+      <li>clear scan history;</li>
+      <li>clear battery history and diagnostic logs;</li>
+      <li>reset settings.</li>
+    </ul>
+    <p><strong>In Android</strong></p>
+    <ul>
+      <li>open Settings → Apps → Power Peasant → Storage &amp; cache → Clear storage; or</li>
+      <li>uninstall the App.</li>
+    </ul>
+    <p><strong>External request</strong></p>
+    <p>
+      You can also contact us at <a href="mailto:support@umdgroup.com.ua">support@umdgroup.com.ua</a>
+      and ask for help deleting data. Because we do not hold your data, we will explain which
+      on-device steps remove it. We will respond within 30 days or within the period required by
+      applicable law.
+    </p>
+    <p>
+      Clearing app data or uninstalling the App does not delete files you exported to other folders
+      or shared with other apps. Delete those files separately. If Android backup is enabled, also
+      delete the backup in your Google account settings.
+    </p>
+
+    <h2 id="children">10. Children's privacy</h2>
+    <p>
+      The App is not directed to children under 13 (or under 16 in the European Economic Area and
+      the United Kingdom). We do not knowingly collect personal information from children. If you
+      believe a child has provided personal information to us, contact us and we will take
+      appropriate steps. Because the App stores data only on the device, you can also delete it using
+      the steps in section 9.
+    </p>
+
+    <h2 id="rights">11. Your privacy rights</h2>
+    <p>
+      Depending on where you live, you may have rights under the EU General Data Protection
+      Regulation (GDPR), the UK GDPR, the Swiss Federal Act on Data Protection (FADP), the
+      California Consumer Privacy Act (CCPA/CPRA) or other laws. These may include the right to:
+    </p>
+    <ul>
+      <li>access the personal data we hold about you;</li>
+      <li>correct inaccurate data;</li>
+      <li>delete data;</li>
+      <li>restrict or object to processing;</li>
+      <li>data portability;</li>
+      <li>withdraw consent;</li>
+      <li>lodge a complaint with a supervisory authority.</li>
+    </ul>
+    <p>
+      Because the App processes data locally and we do not receive it, we normally do not hold
+      personal data about you. You can exercise most rights directly on your device using the
+      deletion steps in section 9. If you have a question or request, contact us at
+      <a href="mailto:support@umdgroup.com.ua">support@umdgroup.com.ua</a>.
+    </p>
+    <p>
+      We do not sell or share personal information for cross-context behavioral advertising, and we
+      do not discriminate against users who exercise their privacy rights.
+    </p>
+    <p>
+      <strong>Legal bases (EEA/UK/Switzerland).</strong> Where GDPR or the Swiss FADP applies, we process data on the basis of:
+    </p>
+    <ul>
+      <li>performance of the service you request (providing the App's battery-monitoring features);</li>
+      <li>our legitimate interest in keeping the App secure and functional;</li>
+      <li>your consent, where the operating system asks for it (for example, Bluetooth or location permission).</li>
+    </ul>
+
+    <h2 id="transfers">12. International transfers</h2>
+    <p>
+      We do not transfer your battery data, scan results, settings or logs to another country. If the
+      optional update check is used, the request goes to GitHub, which may process it in the United
+      States or other countries under its own safeguards. Android backup, if enabled, is handled by
+      Google under your account settings.
+    </p>
+
+    <h2 id="third-parties">13. Third-party links and services</h2>
+    <p>
+      The App may contain links to GitHub, the project's documentation, battery manufacturers or
+      donation pages. Those sites have their own privacy policies. This Privacy Policy does not
+      cover them.
+    </p>
+
+    <h2 id="changes">14. Changes to this Privacy Policy</h2>
+    <p>
+      We may update this Privacy Policy from time to time. The new version will be posted on this
+      page with a new effective date. If a change materially affects how the App handles your data,
+      we will describe it in the app's release notes or in the App before the change takes effect.
+      Continued use of the App after the effective date means you accept the updated policy.
+    </p>
+
+    <h2 id="contact">15. Contact us</h2>
+    <p>
+      If you have questions, requests or complaints about this Privacy Policy or the App's privacy
+      practices, contact:
+    </p>
+    <div class="contact-card">
+      <p><strong>Molecula Free</strong></p>
+      <p>Email: <a href="mailto:support@umdgroup.com.ua">support@umdgroup.com.ua</a></p>
+      <p>GitHub: <a href="https://github.com/moleculafree/power-peasant/issues">github.com/moleculafree/power-peasant/issues</a></p>
+    </div>
+    <p>
+      We will do our best to respond promptly and, where required by law, within 30 days.
+    </p>
+
+    <p class="back-top"><a href="#top">↑ Back to top</a></p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>© 2026 Molecula Free · Power Peasant</p>
+      <p>This page uses no cookies, analytics or external resources.</p>
+      <p><a href="index.html">All languages</a> · <a href="https://github.com/moleculafree/power-peasant">GitHub</a></p>
+    </div>
+  </footer>
+</body>
+</html>

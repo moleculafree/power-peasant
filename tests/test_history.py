@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import pq_monitor as pq
+from storage import SqliteLogger, SqliteStorage
 
 
 def write_csv(path: Path, rows):
@@ -205,6 +206,16 @@ class CsvHistoryTest(unittest.TestCase):
             [r for r in rows if now - 1190 <= r[0] <= now - 910]))
 
 
+class AnchorCacheTest(unittest.TestCase):
+    def test_anchor_cache_is_bounded(self):
+        pq.GROUP_ANCHOR_CACHE.clear()
+        for index in range(1000):
+            pq._anchor_cache_put(("device", str(index), 600), index)
+        self.assertLessEqual(len(pq.GROUP_ANCHOR_CACHE),
+                             pq.GROUP_ANCHOR_CACHE_MAX)
+        pq.GROUP_ANCHOR_CACHE.clear()
+
+
 class GetHistoryTest(unittest.TestCase):
     def setUp(self):
         pq.HISTORY_CACHE.clear()
@@ -250,6 +261,18 @@ class GetHistoryTest(unittest.TestCase):
             payload = pq.get_history("a", 21600)
         self.assertEqual(len(payload["points"][0]), 8)
         self.assertEqual(payload["points"][0][4:], cells)
+
+    def test_isolated_newest_sample_does_not_hide_previous_run(self):
+        now = time.time()
+        rows = [(now - 1000 + i * 10, 13.0, 1.0, 50) for i in range(20)]
+        rows.append((now, 13.1, -1.0, 49))
+        logger = pq.CsvLog(self.path)
+        write_csv(logger.path, rows)
+        entry = {"history": [], "logger": logger}
+        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+            payload = pq.get_history("a", 600)
+        self.assertGreater(len(payload["points"]), 1)
+        self.assertLess(payload["points"][-1][0], now)
 
     def test_old_data_is_still_reachable(self):
         last = time.time() - 10 * 3600
@@ -305,6 +328,36 @@ class GetHistoryTest(unittest.TestCase):
         # no CSV: bounds come from memory
         self.assertAlmostEqual(payload["bounds"]["from"], mem[0][0], delta=1)
         self.assertAlmostEqual(payload["bounds"]["to"], mem[-1][0], delta=1)
+
+
+class GetHistorySqliteTest(unittest.TestCase):
+    def setUp(self):
+        pq.HISTORY_CACHE.clear()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = SqliteStorage(Path(self.tmp.name) / "history.db")
+        self.logger = SqliteLogger(self.store, "battery")
+
+    def tearDown(self):
+        self.store.close_all()
+        self.tmp.cleanup()
+
+    def test_history_merges_unlogged_memory_tail(self):
+        now = time.time()
+        for ts, soc in ((now - 240, 50), (now - 120, 51)):
+            self.logger.append({
+                "pack_mv": 13200, "current_a": 1.0, "soc": soc,
+                "remaining_ah": 50.0, "fcc_ah": 100.0,
+                "cells_mv": [3300, 3301],
+            }, ts)
+        mem = [[now - 5, 13.2, 1.0, 52], [now, 13.2, 1.0, 53]]
+        entry = {"history": mem, "logger": self.logger}
+        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+            payload = pq.get_history("a", 300)
+        self.assertEqual(len(payload["points"]), 4)
+        self.assertAlmostEqual(payload["points"][-1][0], now, delta=1)
+        self.assertAlmostEqual(payload["to"], now, delta=1)
+        self.assertAlmostEqual(payload["bounds"]["from"], now - 240, delta=1)
+        self.assertAlmostEqual(payload["bounds"]["to"], now, delta=1)
 
 
 class StatusColumnsTest(unittest.TestCase):

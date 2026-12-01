@@ -22,6 +22,7 @@ import copy
 import getpass
 import gzip
 import hmac
+import io
 import mimetypes
 import csv
 import json
@@ -30,7 +31,9 @@ import os
 import random
 import re
 import secrets
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -56,8 +59,18 @@ except ImportError:  # older bleak
 
 import bms_ble
 import raw_log
+from raw_store import SqliteRawJournal
+from client_identity import ClientRegistry, client_headers
 from device_merge import DeviceMergeService, DeviceSource
 from http_pool import JsonHttpClient
+from remote_history import (RemoteHistoryStore, RemoteSyncService,
+                            SAMPLE_FIELDS, SCAN_INTERVAL_SEC,
+                            migrate_legacy_archive, open_remote_store)
+from storage import (DEFAULT_LOCAL_BACKEND, DEFAULT_RAW_BACKEND,
+                     DEFAULT_RAW_SQLITE_PATH, DEFAULT_REMOTE_SQLITE_PATH,
+                     DEFAULT_SQLITE_PATH, LEGACY_REMOTE_SQLITE_PATH,
+                     LOCAL_BACKENDS, RAW_BACKENDS, SqliteLogger,
+                     SqliteStorage, backup_sqlite_database, sample_row)
 from protocols import registry
 from protocols.base import Advertisement
 
@@ -100,6 +113,132 @@ def _data_root() -> Path:
 DATA_DIR = _data_root()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+
+def _ensure_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def csv_dir() -> Path:
+    """Monthly CSV history (the CSV storage backend)."""
+    return _ensure_dir(DATA_DIR / "csv")
+
+
+def csv_backup_dir() -> Path:
+    """Backups of CSV history and the JSON metadata moved with it."""
+    return _ensure_dir(csv_dir() / "backup")
+
+
+def sqlite_dir() -> Path:
+    """SQLite databases (local history, remote archive and raw frames)."""
+    return _ensure_dir(DATA_DIR / "sqlite")
+
+
+def sqlite_backup_dir() -> Path:
+    """Backups created by SQLite migrations and backend switches."""
+    return _ensure_dir(sqlite_dir() / "backup")
+
+
+def _csv_roots() -> list[Path]:
+    """New CSV directory plus the pre-refactor root, for upgrades/tests."""
+    roots = [csv_dir()]
+    if DATA_DIR.resolve() != csv_dir().resolve():
+        roots.append(DATA_DIR)
+    return roots
+
+
+def _csv_name_matches(name: str, base: str) -> bool:
+    """Whether ``name`` belongs to one CSV series base."""
+    if name == f"{base}.csv" or name.startswith(f"{base}.csv."):
+        return True
+    return bool(re.fullmatch(
+        rf"{re.escape(base)}-\d{{4}}-\d{{2}}\.csv(?:\.(?:bak|tmp|imported))?",
+        name))
+
+
+def _adopt_csv_base(base: str) -> None:
+    """Lazily move a legacy root-level series into ``data/csv``.
+
+    Startup performs a full layout migration; this keeps direct API/test use
+    (and a device registered before the first start migration) consistent.
+    """
+    dest = csv_dir()
+    for path in list(DATA_DIR.iterdir()):
+        if not path.is_file() or not _csv_name_matches(path.name, base):
+            continue
+        target = dest / path.name
+        if target.exists():
+            continue
+        try:
+            shutil.move(str(path), str(target))
+        except OSError as exc:
+            print(f"[-] csv layout {path.name}: {exc}")
+
+
+def migrate_storage_layout() -> dict:
+    """Move pre-refactor files into ``data/csv`` and ``data/sqlite``.
+
+    Old backups become ``data/csv/backup/<backup-name>``.  A conflicting target
+    is never overwritten: the legacy file moves into a timestamped backup.
+    """
+    report = {"csv": 0, "sqlite": 0, "backups": 0, "errors": []}
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    existing_db = {path.name for path in sqlite_dir().iterdir()
+                   if path.is_file()} if sqlite_dir().is_dir() else set()
+    try:
+        for path in sorted(DATA_DIR.glob("backup-*")):
+            if not path.is_dir():
+                continue
+            target = csv_backup_dir() / path.name
+            if target.exists():
+                target = csv_backup_dir() / f"{path.name}-{stamp}"
+            try:
+                shutil.move(str(path), str(target))
+                report["backups"] += 1
+            except OSError as exc:
+                report["errors"].append(f"{path.name}: {exc}")
+        for path in list(DATA_DIR.iterdir()):
+            if not path.is_file():
+                continue
+            name = path.name
+            if name.endswith(".csv") or ".csv." in name:
+                target = csv_dir() / name
+                if target.exists():
+                    target = csv_backup_dir() / f"legacy-{stamp}" / name
+                try:
+                    _ensure_dir(target.parent)
+                    shutil.move(str(path), str(target))
+                    report["csv"] += 1
+                except OSError as exc:
+                    report["errors"].append(f"{name}: {exc}")
+            elif (name.endswith((".db", ".db-wal", ".db-shm"))
+                  or ".db.migrated" in name):
+                base_name = name
+                for suffix in ("-wal", "-shm"):
+                    if base_name.endswith(suffix):
+                        base_name = base_name[:-len(suffix)]
+                        break
+                # A WAL/SHM pair belongs to its database: move it with the
+                # database if the destination already has a newer file.
+                conflict = base_name in existing_db
+                target_dir = (sqlite_backup_dir() / f"legacy-{stamp}"
+                              if conflict else sqlite_dir())
+                try:
+                    _ensure_dir(target_dir)
+                    shutil.move(str(path), str(target_dir / name))
+                    report["sqlite"] += 1
+                except OSError as exc:
+                    report["errors"].append(f"{name}: {exc}")
+    except OSError as exc:
+        report["errors"].append(str(exc))
+    if report["csv"] or report["sqlite"] or report["backups"]:
+        print(f"[i] storage layout: csv={report['csv']} sqlite={report['sqlite']} "
+              f"backups={report['backups']}")
+    for error in report["errors"]:
+        print(f"[-] storage layout: {error}")
+    return report
+
+
 GROUPS_FILE = DATA_DIR / "groups.json"
 IGNORED_FILE = DATA_DIR / "ignored.json"
 SEEN_FILE = DATA_DIR / "scan_history.json"
@@ -110,6 +249,27 @@ CONFIG_FILE = DATA_DIR / "config.json"
 CONFIG_TEMPLATE = ROOT / "assets" / "config.json"
 
 RAW_JOURNAL = raw_log.RawJournal(DATA_DIR / "raw")
+_RAW_JOURNAL = None
+_RAW_JOURNAL_KEY = None
+
+
+def raw_journal():
+    """Files or SQLite BLOB raw journal, selected in Settings."""
+    global _RAW_JOURNAL, _RAW_JOURNAL_KEY
+    raw = (get_config().get("storage") or {}).get("raw") or {}
+    backend = raw.get("backend") if raw.get("backend") in RAW_BACKENDS else DEFAULT_RAW_BACKEND
+    if backend != "sqlite":
+        return RAW_JOURNAL
+    path = Path(str(raw.get("sqlitePath") or DEFAULT_RAW_SQLITE_PATH))
+    if not path.is_absolute():
+        path = sqlite_dir() / path
+    key = ("sqlite", str(path))
+    if _RAW_JOURNAL is None or _RAW_JOURNAL_KEY != key:
+        if _RAW_JOURNAL is not None and hasattr(_RAW_JOURNAL, "close"):
+            _RAW_JOURNAL.close()
+        _RAW_JOURNAL = SqliteRawJournal(key[1])
+        _RAW_JOURNAL_KEY = key
+    return _RAW_JOURNAL
 RAW_LOG_OVERRIDE = None      # None = follow config; True/False = CLI override
 RAW_DAYS_OVERRIDE = None
 RAW_MODE_OVERRIDE = None     # None = follow config; "archive"/"delete"
@@ -121,7 +281,10 @@ LOG_INTERVAL = 10.0      # seconds between CSV rows
 LOAD_HOURS = 2.0         # how much CSV history to preload
 
 HISTORY_CACHE = {}       # (path, window, span) -> (expires_monotonic, payload)
-HISTORY_CACHE_MAX = 128
+HISTORY_CACHE_MAX = 64
+REMOTE_HISTORY_CACHE = {}  # owner proxy payloads for on-demand old ranges
+REMOTE_HISTORY_CACHE_MAX = 32
+REMOTE_HISTORY_TTL = 5.0
 HISTORY_CACHE_LOCK = threading.Lock()
 
 
@@ -130,12 +293,22 @@ def clear_history_cache():
     with HISTORY_CACHE_LOCK:
         HISTORY_CACHE.clear()
     try:
+        GROUP_ANCHOR_CACHE.clear()
+        GROUP_HISTORY_CACHE.clear()
+        GROUP_HISTORY_KEY_LOCKS.clear()
+    except NameError:  # during early module initialisation
+        pass
+    try:
+        REMOTE_HISTORY_CACHE.clear()
+    except NameError:  # during early module initialisation
+        pass
+    try:
         merge_service().history_cache.clear()
     except NameError:  # during early module initialisation
         pass
 
 DEVICES = {}             # address -> entry
-GROUPS = []              # [{id,name,mode,members,history,logger,last_log,data}]
+GROUPS = []              # [{id,name,mode,members,data}]; history is derived on read
 SCAN = {"ts": 0.0, "items": []}   # everything seen in the last radio scan
 SCAN_LOCK = asyncio.Lock()        # one radio scan at a time (manual + background)
 SCAN_MIN_GAP = 3.0                # reuse a scan younger than this instead of rescanning
@@ -157,15 +330,18 @@ BOUND_HOST = ""
 BOUND_PORT = 0
 
 REMOTE = {}              # server id -> last payload/status of a remote instance
+CLIENTS = ClientRegistry()   # inbound authenticated clients (local-only view)
+_CLIENT_IDENTITY = {"ts": 0.0, "name": "Power Peasant", "version": "dev"}
+_REMOTE_ARCHIVE = None   # RemoteHistoryStore, created by main()/remote_archive()
+_REMOTE_SYNC = None      # RemoteSyncService, created by main()/remote_sync()
+_ARCHIVED_LATEST = {}    # (server, device, kind) -> timestamp already stored
+_REMOTE_ARCHIVE_LOCK = threading.RLock()
 REMOTE_WAKE = threading.Event()
 REMOTE_STARTED = False
-HISTORY_PROXY_CACHE = {} # (server, address, query) -> (expires_monotonic, payload)
-HISTORY_PROXY_TTL = 2.0
 
-CSV_HEADER = (["epoch", "iso", "pack_v", "current_a", "power_w", "soc", "soh",
-               "rem_ah", "fcc_ah", "cell_temp", "mos_temp", "cycles", "discharged_ah"]
-              + [f"cell{i}" for i in range(1, 17)]
-              + ["balance", "bms_state", "full_charge", "status_raw"])
+
+# One column order for the CSV files, the raw history endpoint and SQLite.
+CSV_HEADER = ["epoch", "iso"] + list(SAMPLE_FIELDS[1:])
 
 # A member of a parallel bank that reports no current while the others carry the
 # load and its own voltage sits well above theirs is electrically disconnected
@@ -177,6 +353,43 @@ IDLE_ALERT_ON_SEC = 6.0
 IDLE_ALERT_RESET_SEC = 60.0
 GROUP_IDLE_STATE: dict[str, dict[str, float]] = {}
 GROUP_IDLE_ACTIVE: dict[str, set[str]] = {}
+# Derived group charts are requested every couple of seconds. The fallback
+# anchor is expensive (it scans member history), so remember it briefly.
+GROUP_ANCHOR_CACHE: dict[tuple, tuple[float, float | None]] = {}
+GROUP_ANCHOR_TTL = 30.0
+GROUP_ANCHOR_CACHE_MAX = 128
+GROUP_HISTORY_MAX_FRAMES = 2_000
+GROUP_HISTORY_PAGE_MAX = 5_000
+# Full-window group charts are much more expensive than a battery chart
+# because they derive a frame from every member/source.  Cache the derived
+# payload briefly and let concurrent identical requests wait for one build.
+GROUP_HISTORY_CACHE: dict[tuple, tuple[float, dict]] = {}
+GROUP_HISTORY_CACHE_MAX = 64
+GROUP_HISTORY_TTL = 3.0
+GROUP_HISTORY_CACHE_LOCK = threading.Lock()
+GROUP_HISTORY_KEY_LOCKS: dict[tuple, threading.Lock] = {}
+
+
+def _anchor_cache_get(key):
+    cached = GROUP_ANCHOR_CACHE.get(key)
+    if not cached:
+        return None, False
+    if cached[0] <= time.monotonic():
+        GROUP_ANCHOR_CACHE.pop(key, None)
+        return None, False
+    return cached[1], True
+
+
+def _anchor_cache_put(key, value):
+    now = time.monotonic()
+    if len(GROUP_ANCHOR_CACHE) >= GROUP_ANCHOR_CACHE_MAX:
+        expired = [item for item, entry in GROUP_ANCHOR_CACHE.items()
+                   if entry[0] <= now]
+        for item in expired:
+            GROUP_ANCHOR_CACHE.pop(item, None)
+        while len(GROUP_ANCHOR_CACHE) >= GROUP_ANCHOR_CACHE_MAX:
+            GROUP_ANCHOR_CACHE.pop(next(iter(GROUP_ANCHOR_CACHE)), None)
+    GROUP_ANCHOR_CACHE[key] = (now + GROUP_ANCHOR_TTL, value)
 
 def _load_default_config() -> dict:
     """Load shipped defaults from assets/config.json (single source of truth)."""
@@ -214,7 +427,11 @@ def _merge_cfg(base: dict, over) -> dict:
     out = {}
     for key, default in base.items():
         val = over.get(key, default) if isinstance(over, dict) else default
-        if isinstance(default, dict):
+        if key == "charts" and isinstance(val, dict):
+            # per-selection map: keep user ids, sanitised by _clean_config()
+            out[key] = {str(k): dict(v) for k, v in val.items()
+                        if isinstance(v, dict)}
+        elif isinstance(default, dict):
             out[key] = _merge_cfg(default, val if isinstance(val, dict) else {})
         elif isinstance(default, list):
             if default and all(isinstance(x, dict) for x in default):
@@ -444,14 +661,551 @@ def remote_base(srv: dict) -> str:
     return str(srv.get("url") or "").rstrip("/")
 
 
+def remote_archive():
+    """The remote archive, stored in the same SQLite file as local history."""
+    global _REMOTE_ARCHIVE
+    if _REMOTE_ARCHIVE is None:
+        with _REMOTE_ARCHIVE_LOCK:
+            if _REMOTE_ARCHIVE is None:
+                path = local_database_path()
+                legacy_paths = [
+                    sqlite_dir() / LEGACY_REMOTE_SQLITE_PATH,
+                    sqlite_dir() / (LEGACY_REMOTE_SQLITE_PATH + ".migrated"),
+                    DATA_DIR / LEGACY_REMOTE_SQLITE_PATH,
+                    DATA_DIR / (LEGACY_REMOTE_SQLITE_PATH + ".migrated"),
+                ]
+                for base in (sqlite_dir(), DATA_DIR):
+                    for legacy_file in sorted(base.glob(
+                            LEGACY_REMOTE_SQLITE_PATH + "*")):
+                        if ".migrated" in legacy_file.name:
+                            continue
+                        if legacy_file not in legacy_paths:
+                            legacy_paths.append(legacy_file)
+                remote_cfg = (get_config().get("storage") or {}).get(
+                    "remote") or {}
+                configured = Path(str(remote_cfg.get("sqlitePath") or ""))
+                if str(configured):
+                    if not configured.is_absolute():
+                        for base in (sqlite_dir(), DATA_DIR):
+                            candidate = base / configured
+                            if candidate not in legacy_paths:
+                                legacy_paths.append(candidate)
+                    elif configured not in legacy_paths:
+                        legacy_paths.append(configured)
+                for legacy in legacy_paths:
+                    try:
+                        if migrate_legacy_archive(legacy, path):
+                            print("[i] remote history moved into "
+                                  f"{path.name}")
+                    except Exception as exc:
+                        print(f"[-] remote history migration: {exc}")
+                _REMOTE_ARCHIVE = open_remote_store(path)
+    return _REMOTE_ARCHIVE
+
+
+def remote_sync():
+    """The one sync service for the archive."""
+    global _REMOTE_SYNC
+    if _REMOTE_SYNC is None:
+        with _REMOTE_ARCHIVE_LOCK:
+            if _REMOTE_SYNC is None:
+                _REMOTE_SYNC = RemoteSyncService(
+                    remote_archive(), configured_servers, lambda: REMOTE,
+                    http_json, remote_base, get_config)
+    return _REMOTE_SYNC
+
+
+_LOCAL_STORAGE = None
+
+
+def storage_backend() -> str:
+    backend = (get_config().get("storage") or {}).get("backend")
+    return str(backend if backend in LOCAL_BACKENDS else DEFAULT_LOCAL_BACKEND)
+
+
+def local_database_path() -> Path:
+    """One SQLite file shared by local history and the remote archive."""
+    raw = str((get_config().get("storage") or {}).get("sqlitePath")
+              or DEFAULT_SQLITE_PATH)
+    path = Path(raw)
+    if not path.is_absolute():
+        path = sqlite_dir() / path
+    return path
+
+
+def local_storage():
+    """SQLite storage for local history when Settings select it."""
+    global _LOCAL_STORAGE
+    if storage_backend() != "sqlite":
+        return None
+    if _LOCAL_STORAGE is None:
+        with _REMOTE_ARCHIVE_LOCK:
+            if _LOCAL_STORAGE is None:
+                _LOCAL_STORAGE = SqliteStorage(local_database_path())
+    return _LOCAL_STORAGE
+
+
+# Logger constructors selected by ``storage.backend``. A new backend only has
+# to register a factory; no caller needs a CSV/SQLite branch.
+LOGGER_BACKENDS = {}
+
+
+def register_logger_backend(backend: str, factory) -> None:
+    LOGGER_BACKENDS[backend] = factory
+
+
+def make_logger(base: str, kind: str = "device"):
+    factory = LOGGER_BACKENDS.get(storage_backend())
+    if factory is None:
+        raise ValueError(f"unknown storage backend: {storage_backend()}")
+    return factory(base, kind)
+
+
+def rebind_local_loggers() -> None:
+    """Recreate device loggers after the active storage object was replaced.
+
+    ``reset_remote_archive()`` closes the shared SQLite connection pool, but
+    the live device entries keep the old logger objects.  Rebuilding them keeps
+    history reads and appends working until the requested restart.
+    """
+    with LOCK:
+        for entry in DEVICES.values():
+            logger = entry.get("logger")
+            base = getattr(logger, "base", None)
+            if not base:
+                continue
+            kind = getattr(logger, "kind", "device") or "device"
+            entry["logger"] = make_logger(base, kind)
+
+
+def storage_meta_get(key: str, default=None):
+    store = local_storage()
+    return store.meta_get(key, default) if store is not None else default
+
+
+def storage_meta_set(key: str, value) -> bool:
+    store = local_storage()
+    if store is None:
+        return False
+    store.meta_set(key, value)
+    return True
+
+
+class StorageJobTracker:
+    """Thread-safe progress of one local storage maintenance operation.
+
+    The HTTP actions stay synchronous, so the dashboard polls this snapshot
+    while its ``fetch`` is still waiting for the final JSON response.
+    """
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._job = self._idle(0)
+
+    @staticmethod
+    def _idle(job_id: int) -> dict:
+        return {"id": job_id, "action": None, "state": "idle", "stage": "",
+                "done": 0, "total": 0, "unit": "", "current": "",
+                "frames": 0, "skipped": 0, "result": None, "error": None,
+                "started": 0.0, "finished": 0.0}
+
+    def begin(self, action: str) -> bool:
+        """Start a job unless another one is still running."""
+        with self._lock:
+            if self._job["state"] == "running":
+                return False
+            self._job = self._idle(int(self._job["id"]) + 1)
+            self._job.update(action=action, state="running", stage="prepare",
+                             started=time.time())
+            return True
+
+    def update(self, stage: str | None = None, done: int | None = None,
+               total: int | None = None, current: str | None = None,
+               unit: str | None = None, frames: int | None = None,
+               skipped: int | None = None) -> None:
+        with self._lock:
+            if self._job["state"] != "running":
+                return
+            values = {"stage": stage, "done": done, "total": total,
+                      "current": current, "unit": unit,
+                      "frames": frames, "skipped": skipped}
+            for key, value in values.items():
+                if value is not None:
+                    self._job[key] = value
+
+    def finish(self, result=None) -> None:
+        with self._lock:
+            self._job.update(state="done", stage="done", result=result,
+                             finished=time.time())
+            if self._job["total"]:
+                self._job["done"] = self._job["total"]
+
+    def fail(self, error: str) -> None:
+        with self._lock:
+            self._job.update(state="error", stage="error", error=str(error),
+                             finished=time.time())
+
+    def reset(self) -> None:
+        with self._lock:
+            self._job = self._idle(int(self._job["id"]) + 1)
+
+    def payload(self) -> dict:
+        with self._lock:
+            return copy.deepcopy(self._job)
+
+
+STORAGE_JOB = StorageJobTracker()
+
+
+def _report_progress(progress, **fields) -> None:
+    if progress is not None:
+        progress(**fields)
+
+
+def run_storage_job(action: str, worker):
+    """Run one storage action behind the shared progress tracker."""
+    if not STORAGE_JOB.begin(action):
+        return 409, {"ok": False, "error": "busy"}
+    try:
+        result = worker(STORAGE_JOB.update)
+        STORAGE_JOB.finish(result)
+        return 200, result
+    except Exception as exc:
+        STORAGE_JOB.fail(str(exc))
+        return 400, {"ok": False, "error": str(exc)}
+
+
+def prepare_csv_history():
+    """Legacy CSV housekeeping for CSV mode and the one-time SQLite import."""
+    store = local_storage()
+    if store is not None and store.meta_get("local_migration"):
+        return          # SQLite is self-contained; leave old files untouched
+    for root in _csv_roots():
+        migrate_legacy_csvs(root)
+        upgrade_monthly_csvs(root)
+
+
+def migrate_local_storage(force: bool = False, progress=None):
+    """Import CSV/JSON into SQLite (one-time, or on an explicit backend switch)."""
+    store = local_storage()
+    if store is None or (not force and store.meta_get("local_migration")):
+        return
+    backup = csv_backup_dir() / time.strftime("%Y%m%d-%H%M%S")
+    pattern = "*-[0-9][0-9][0-9][0-9]-[0-9][0-9].csv"
+    paths = [path for root in _csv_roots()
+             for path in sorted(root.glob(pattern))]
+    total = len(paths)
+    _report_progress(progress, stage="switch_backup", done=0, total=total,
+                     unit="files")
+    try:
+        backup.mkdir(parents=True, exist_ok=True)
+        for index, path in enumerate(paths, 1):
+            shutil.copy2(path, backup / path.name)
+            _report_progress(progress, stage="switch_backup", done=index,
+                             total=total, current=path.name, unit="files")
+    except OSError as exc:
+        print(f"[-] storage backup: {exc}")
+        return
+    imported = 0
+    for index, path in enumerate(paths, 1):
+        stem = re.sub(r"-\d{4}-\d{2}$", "", path.stem)
+        kind = "group" if stem.startswith("group-") else "device"
+        _header, body = CsvLog.read_rows(path)
+        records = []
+        for row in body:
+            if len(row) < 2:
+                continue
+            values = [row[0]] + row[2:]
+            if len(values) < len(SAMPLE_FIELDS):
+                values += [""] * (len(SAMPLE_FIELDS) - len(values))
+            records.append(dict(zip(SAMPLE_FIELDS, values[:len(SAMPLE_FIELDS)])))
+        if records:
+            sid = store.series(stem, kind)
+            imported += store.append_rows(sid, records)
+        _report_progress(progress, stage="switch_import", done=index,
+                         total=total, current=path.name, unit="files")
+    meta = (("devices.json", "devices"),
+            ("groups.json", "groups"),
+            ("ignored.json", "ignored"),
+            ("scan_history.json", "seen"),
+            ("last_values.json", "last_values"))
+    for index, (name, key) in enumerate(meta, 1):
+        source = DATA_DIR / name
+        try:
+            value = json.loads(source.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        store.meta_set(key, value)
+        try:
+            shutil.copy2(source, backup / source.name)
+        except OSError:
+            pass
+        _report_progress(progress, stage="switch_import", done=index,
+                         total=len(meta), current=name, unit="files")
+    store.meta_set("local_migration", {
+        "completed": time.time(), "rows": imported,
+        "backup": str(backup),
+    })
+    print(f"[i] storage: imported {imported} local rows -> SQLite "
+          f"(backup: {backup.name})")
+    return imported
+
+
+def export_local_storage_to_csv(progress=None):
+    """Export SQLite history/metadata back to the CSV+JSON backend."""
+    store = local_storage()
+    if store is None:
+        return {"ok": False, "error": "sqlite storage is not active"}
+    backup = csv_backup_dir() / time.strftime("%Y%m%d-%H%M%S")
+    _report_progress(progress, stage="switch_backup", done=0, unit="files")
+    try:
+        backup.mkdir(parents=True, exist_ok=True)
+        for path in DATA_DIR.glob("*.json"):
+            shutil.copy2(path, backup / path.name)
+        for root in _csv_roots():
+            for path in root.glob("*-[0-9][0-9][0-9][0-9]-[0-9][0-9].csv"):
+                shutil.copy2(path, backup / path.name)
+    except OSError as exc:
+        return {"ok": False, "error": f"backup failed: {exc}"}
+    written = 0
+    series = store.series_list()
+    total = len(series)
+    _report_progress(progress, stage="switch_export", done=0, total=total,
+                     unit="series")
+    for index, meta in enumerate(series, 1):
+        base = meta["base"]
+        rows = store.rows(meta["id"], 0, 9e12)
+        months = {}
+        for row in rows:
+            month = datetime.fromtimestamp(row["ts"]).strftime("%Y-%m")
+            months.setdefault(month, []).append(
+                CsvLog.row_for(data_from_sample_row(row), row["ts"]))
+        for month, csv_rows in months.items():
+            CsvLog.write_rows(csv_dir() / f"{base}-{month}.csv", csv_rows)
+            written += len(csv_rows)
+        _report_progress(progress, stage="switch_export", done=index,
+                         total=total, current=base, unit="series")
+    for key, name in (("devices", "devices.json"),
+                      ("groups", "groups.json"),
+                      ("ignored", "ignored.json"),
+                      ("seen", "scan_history.json"),
+                      ("last_values", "last_values.json")):
+        value = store.meta_get(key)
+        if value is None:
+            continue
+        try:
+            (DATA_DIR / name).write_text(
+                json.dumps(value, ensure_ascii=False, indent=1),
+                encoding="utf-8")
+        except OSError as exc:
+            return {"ok": False, "error": f"{name}: {exc}"}
+    return {"ok": True, "rows": written, "backup": str(backup)}
+
+
+def _raw_record_key(ts: float, protocol_index: int, frame: bytes):
+    return (round(float(ts), 3), int(protocol_index), bytes(frame))
+
+
+def _raw_source_records(journal, base: str):
+    if hasattr(journal, "records_for"):
+        return journal.records_for(base)
+    return (record for path in journal.all_files(base)
+            for record in raw_log.RawJournal.records(path))
+
+
+def _raw_existing_keys(journal, base: str) -> set:
+    return {_raw_record_key(*record)
+            for record in _raw_source_records(journal, base)}
+
+
+def transfer_raw_storage(target_backend: str, target_path: str | None = None,
+                         progress=None):
+    """Copy raw frames into the selected backend, skipping identical records.
+
+    The target is read first, so repeating the action (or selecting the
+    already active backend) cannot duplicate frames.
+    """
+    source = raw_journal()
+    if target_backend not in RAW_BACKENDS:
+        raise ValueError("unsupported raw backend")
+    if target_backend == "sqlite":
+        path = Path(target_path or DEFAULT_RAW_SQLITE_PATH)
+        if not path.is_absolute():
+            path = sqlite_dir() / path
+        target = SqliteRawJournal(path)
+    else:
+        target = raw_log.RawJournal(DATA_DIR / "raw")
+    bases = source.bases()
+    total = len(bases)
+    copied = skipped = 0
+    _report_progress(progress, stage="raw_scan", done=0, total=total,
+                     unit="bases", frames=0, skipped=0)
+    for index, base in enumerate(bases, 1):
+        _report_progress(progress, stage="raw_transfer", done=index - 1,
+                         total=total, current=base, unit="bases",
+                         frames=copied, skipped=skipped)
+        existing = _raw_existing_keys(target, base)
+        for ts, protocol_index, frame in _raw_source_records(source, base):
+            key = _raw_record_key(ts, protocol_index, frame)
+            if key in existing:
+                skipped += 1
+                continue
+            if target.append(base, ts, protocol_index, frame):
+                copied += 1
+                existing.add(key)
+        _report_progress(progress, stage="raw_transfer", done=index,
+                         total=total, current=base, unit="bases",
+                         frames=copied, skipped=skipped)
+    if hasattr(target, "close"):
+        target.close()
+    return {"ok": True, "frames": copied, "skipped": skipped,
+            "backend": target_backend}
+
+
+def purge_history(body: dict, progress=None) -> dict:
+    """Delete measurement history for a period; latest cards stay untouched."""
+    now = time.time()
+    start = float(body.get("from") or 0)
+    end = float(body.get("to") or now)
+    if end <= start:
+        raise ValueError("invalid period")
+    include_local = body.get("local", True) is not False
+    include_remote = body.get("remote", True) is not False
+    include_scan = bool(body.get("scan"))
+    include_raw = bool(body.get("raw"))
+    allow_resync = body.get("allow_resync", True) is not False
+    servers = [str(x) for x in body.get("servers") or [] if str(x)]
+    removed = {"local": 0, "remote": 0, "scan": 0, "raw": 0}
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = None
+    store = local_storage()
+    raw_path = getattr(raw_journal(), "path", None) if include_raw else None
+    local_path = local_database_path()
+    if include_local and store is not None:
+        backup = sqlite_backup_dir() / stamp
+        _report_progress(progress, stage="purge_backup", done=0,
+                         unit="series")
+        backup_sqlite_database(local_path, backup)
+        if (raw_path is not None
+                and Path(raw_path).resolve() != local_path.resolve()):
+            backup_sqlite_database(raw_path, backup)
+        series = store.series_list()
+        _report_progress(progress, stage="purge_local", done=0,
+                         total=len(series), unit="series")
+        for index, meta in enumerate(series, 1):
+            removed["local"] += store.purge([meta["id"]], start, end)
+            _report_progress(progress, stage="purge_local", done=index,
+                             total=len(series), current=meta.get("base", ""),
+                             unit="series")
+    elif include_local:
+        backup = csv_backup_dir() / stamp
+        pattern = "*-[0-9][0-9][0-9][0-9]-[0-9][0-9].csv"
+        paths = [path for root in _csv_roots()
+                 for path in root.glob(pattern)]
+        try:
+            backup.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        total = len(paths)
+        for index, path in enumerate(paths, 1):
+            try:
+                shutil.copy2(path, backup / path.name)
+            except OSError:
+                pass
+            _report_progress(progress, stage="purge_backup", done=index,
+                             total=total, current=path.name, unit="files")
+        if raw_path is not None:
+            backup_sqlite_database(raw_path, sqlite_backup_dir() / stamp)
+        for index, path in enumerate(paths, 1):
+            _header, body_rows = CsvLog.read_rows(path)
+            kept = []
+            for row in body_rows:
+                try:
+                    ts = float(row[0])
+                except (TypeError, ValueError):
+                    kept.append(row)
+                    continue
+                if start <= ts <= end:
+                    removed["local"] += 1
+                else:
+                    kept.append(row)
+            CsvLog.write_rows(path, kept)
+            _report_progress(progress, stage="purge_local", done=index,
+                             total=total, current=path.name, unit="files")
+    elif include_raw and raw_path is not None:
+        backup = sqlite_backup_dir() / stamp
+        _report_progress(progress, stage="purge_backup", done=0,
+                         unit="series")
+        backup_sqlite_database(raw_path, backup)
+    if include_remote and _REMOTE_ARCHIVE is not None:
+        ids = servers or [s["id"] for s in configured_servers()
+                          if s["id"] != "local"]
+        _report_progress(progress, stage="purge_remote", done=0,
+                         unit="servers")
+        removed["remote"] = _REMOTE_ARCHIVE.purge(
+            ids, start, end, allow_resync=allow_resync)
+        if include_scan:
+            removed["scan"] += _REMOTE_ARCHIVE.purge_scan(ids, start, end)
+    if include_scan and include_local:
+        _report_progress(progress, stage="purge_scan")
+        with LOCK:
+            stale = [addr for addr, rec in SEEN.items()
+                     if start <= float(rec.get("last_seen") or 0) <= end]
+            for addr in stale:
+                SEEN.pop(addr, None)
+            removed["scan"] += len(stale)
+        save_seen(force=True)
+    if include_raw:
+        journal = raw_journal()
+        if hasattr(journal, "purge"):
+            _report_progress(progress, stage="purge_raw")
+            removed["raw"] = journal.purge(None, start, end)
+    clear_history_cache()
+    return {"ok": True, "removed": removed,
+            "backup": str(backup) if backup and backup.exists() else None}
+
+
+def reset_remote_archive():
+    """Close and forget the archive (tests and explicit reconfiguration)."""
+    global _REMOTE_ARCHIVE, _REMOTE_SYNC, _LOCAL_STORAGE
+    with _REMOTE_ARCHIVE_LOCK:
+        if _REMOTE_ARCHIVE is not None:
+            _REMOTE_ARCHIVE.close()
+        if _LOCAL_STORAGE is not None:
+            _LOCAL_STORAGE.close_all()
+        _REMOTE_ARCHIVE = None
+        _REMOTE_SYNC = None
+        _LOCAL_STORAGE = None
+        _ARCHIVED_LATEST.clear()
+
+
 _HTTP_CLIENT = JsonHttpClient()
+
+
+def _client_identity() -> tuple[str, str]:
+    """This instance's name and version, cached briefly for every poll."""
+    now = time.monotonic()
+    if now - float(_CLIENT_IDENTITY.get("ts") or 0) > 60:
+        try:
+            name = server_label("local")
+        except Exception:
+            name = "Power Peasant"
+        try:
+            version = str(about_info().get("version") or "dev")
+        except Exception:
+            version = "dev"
+        _CLIENT_IDENTITY.update(ts=now, name=name, version=version)
+    return str(_CLIENT_IDENTITY.get("name") or ""), \
+        str(_CLIENT_IDENTITY.get("version") or "")
 
 
 def http_json(url: str, payload=None, timeout: float = REMOTE_TIMEOUT,
               token: str | None = None) -> dict:
     """Small JSON client used for remote servers and their proxied actions."""
+    name, version = _client_identity()
     return _HTTP_CLIENT.request(url, payload=payload, timeout=timeout,
-                                token=token)
+                                token=token,
+                                headers=client_headers(name, version, "hub"))
 
 
 def _clean_config(cfg: dict) -> dict:
@@ -493,6 +1247,28 @@ def _clean_config(cfg: dict) -> dict:
     view["windowSec"] = _nearest_window(view.get("windowSec"), ch["defaultWindowSec"])
     selected = view.get("selected")
     view["selected"] = selected.strip()[:128] if isinstance(selected, str) else ""
+    charts = view.get("charts")
+    clean_charts = {}
+    if isinstance(charts, dict):
+        for ident, entry in list(charts.items())[:200]:
+            if not isinstance(ident, str) or not ident or len(ident) > 128:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            saved = {}
+            if entry.get("metric") in VIEW_METRICS:
+                saved["metric"] = entry["metric"]
+            if entry.get("chartStyle") in VIEW_STYLES:
+                saved["chartStyle"] = entry["chartStyle"]
+            if "windowSec" in entry:
+                saved["windowSec"] = _nearest_window(
+                    entry.get("windowSec"), ch["defaultWindowSec"])
+            if saved:
+                clean_charts[ident[:128]] = saved
+    view["charts"] = clean_charts
+    tray = ui.setdefault("tray", {})
+    tray["showSoc"] = bool(tray.get("showSoc", False))
+    tray["showState"] = bool(tray.get("showState", False))
     srv["pollIntervalSec"] = num(srv, "pollIntervalSec", 0.5, 60, 2.0)
     srv["logIntervalSec"] = num(srv, "logIntervalSec", 0, 3600, 10.0)
     srv["historyHours"] = num(srv, "historyHours", 0.1, 48, 2.0)
@@ -508,8 +1284,29 @@ def _clean_config(cfg: dict) -> dict:
     srv["rawLogDays"] = int(num(srv, "rawLogDays", 1, 30, 7))
     srv["rawMode"] = (srv.get("rawMode")
                       if srv.get("rawMode") in ("archive", "delete") else "archive")
+    storage = cfg.setdefault("storage", {})
+    storage["backend"] = (storage.get("backend")
+                          if storage.get("backend") in LOCAL_BACKENDS
+                          else DEFAULT_LOCAL_BACKEND)
+    storage["sqlitePath"] = (str(storage.get("sqlitePath")
+                                 or DEFAULT_SQLITE_PATH).strip()[:255]
+                             or DEFAULT_SQLITE_PATH)
+    raw = storage.setdefault("raw", {})
+    raw["backend"] = (raw.get("backend")
+                      if raw.get("backend") in RAW_BACKENDS
+                      else DEFAULT_RAW_BACKEND)
+    raw["sqlitePath"] = (str(raw.get("sqlitePath")
+                             or DEFAULT_RAW_SQLITE_PATH).strip()[:255]
+                         or DEFAULT_RAW_SQLITE_PATH)
+    remote = storage.setdefault("remote", {})
+    remote["sqlitePath"] = (str(remote.get("sqlitePath")
+                                or DEFAULT_REMOTE_SQLITE_PATH).strip()[:255]
+                            or DEFAULT_REMOTE_SQLITE_PATH)
     net = cfg["servers"]
     net["pollIntervalSec"] = num(net, "pollIntervalSec", 1.0, 30.0, 2.0)
+    net["autoSyncHistory"] = bool(net.get("autoSyncHistory", True))
+    net["backfillDays"] = int(num(net, "backfillDays", 1, 3650, 30))
+    net["autoScanHistory"] = bool(net.get("autoScanHistory", False))
     net["items"] = _clean_servers(net.get("items"))
     data = cfg.get("data")
     if isinstance(data, dict):
@@ -627,7 +1424,7 @@ def capture_raw(base: str, protocol_id: str | None, frame: bytes) -> None:
         return
     index = registry.index_of(protocol_id)
     if index:
-        RAW_JOURNAL.append(base, time.time(), index, frame)
+        raw_journal().append(base, time.time(), index, frame)
 
 
 def ensure_config() -> None:
@@ -675,7 +1472,7 @@ def set_view(patch: dict) -> dict:
     with CONFIG_LOCK:
         cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
         view = cfg["ui"]["view"]
-        for key in ("metric", "chartStyle", "windowSec", "selected"):
+        for key in ("metric", "chartStyle", "windowSec", "selected", "charts"):
             if key in patch:
                 view[key] = patch[key]
         cfg = _clean_config(cfg)
@@ -841,6 +1638,9 @@ class CsvLog:
         self.dir = path.parent
         self.base = path.stem
         self.dir.mkdir(parents=True, exist_ok=True)
+        # (size, mtime_ns) -> (first, last); avoids re-reading 64 KB tails on
+        # every group chart refresh for every monthly file.
+        self._bounds_cache = {}
 
     def path_for(self, ts: float | None = None) -> Path:
         """Monthly file for the given timestamp (<base>-YYYY-MM.csv)."""
@@ -855,7 +1655,8 @@ class CsvLog:
         """Existing monthly files, oldest first."""
         return sorted(self.dir.glob(f"{self.base}-[0-9][0-9][0-9][0-9]-[0-9][0-9].csv"))
 
-    def row_for(self, data: dict, ts: float) -> list:
+    @staticmethod
+    def row_for(data: dict, ts: float) -> list:
         """One CSV row for a decoded reading (single source of truth)."""
         cells = list(data.get("cells_mv") or [])
         cells = [round(c / 1000, 3) for c in cells][:16]
@@ -898,6 +1699,224 @@ class CsvLog:
         except OSError as exc:
             print(f"[-] csv {path.name}: {exc}")
 
+    # The methods below mirror SqliteLogger. pq_monitor only uses this
+    # contract, so a logger can switch formats without any caller changes.
+    def history(self, window: float = 0, frm: float | None = None,
+                to: float | None = None) -> dict:
+        return history_from_csv(self.files(), window, frm, to)
+
+    def points(self, hours: float) -> list:
+        pts = []
+        for path in self.files()[-2:]:
+            pts.extend(load_points(path, hours))
+        pts.sort(key=lambda point: point[0])
+        return pts[-HISTORY_MAX:]
+
+    def _path_bounds(self, path: Path):
+        try:
+            stat = path.stat()
+        except OSError:
+            return None, None
+        key = (stat.st_size, stat.st_mtime_ns)
+        cached = self._bounds_cache.get(path)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        value = _csv_bounds(path)
+        self._bounds_cache[path] = (key, value)
+        return value
+
+    def bounds(self):
+        first = last = None
+        for path in self.files():
+            one, two = self._path_bounds(path)
+            if one is None or two is None:
+                continue
+            low, high = min(one, two), max(one, two)
+            first = low if first is None else min(first, low)
+            last = high if last is None else max(last, high)
+        return first, last
+
+    def version(self):
+        """Cheap change marker for derived-history caches."""
+        files = []
+        for path in self.files():
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            files.append((path.name, stat.st_size, stat.st_mtime_ns))
+        return (self.base, tuple(files))
+
+    def _range_lines(self, path: Path, start: float):
+        """Lines from ``start`` onward without reading the file from byte 0."""
+        one, _two = self._path_bounds(path)
+        if one is not None and one < start:
+            text = _tail_text(path, start)
+            lines = text.splitlines()
+            if text and not text.endswith("\n") and lines:
+                lines = lines[:-1]  # a writer may be in the middle of a row
+            return lines
+        return _iter_csv_lines(path)
+
+    def rows(self, start: float, end: float, after: float | None = None,
+             limit: int | None = None) -> list[dict]:
+        out = []
+        if end < start:
+            return out
+        # A page cursor starts inside the requested range; seek the tail there
+        # instead of scanning every older row of the month again.
+        begin = start if after is None else max(start, after + 1e-9)
+        for path in self.files():
+            one, two = self._path_bounds(path)
+            if one is not None and two is not None:
+                low, high = min(one, two), max(one, two)
+                if high < begin or low > end:
+                    continue
+            for line in self._range_lines(path, begin):
+                ts = _line_ts(line)
+                if ts is None or ts < begin:
+                    continue
+                if ts > end:
+                    break
+                if after is not None and ts <= after:
+                    continue
+                values = _csv_row_values(line)
+                if values is None:
+                    continue
+                out.append(_sample_record(values))
+                if limit is not None and len(out) >= limit:
+                    return out
+        return out
+
+    def chart_rows(self, start: float, end: float,
+                   max_points: int | None = None) -> list[dict]:
+        """Slim rows for derived group charts (same columns as SQLite).
+
+        ``max_points`` caps the per-source read.  Large ranges are averaged into
+        time buckets while streaming, so "All history" does not materialise
+        hundreds of thousands of dicts just to draw ~1 400 chart points.
+        """
+        raw, buckets = [], None
+        span = max(0.0, end - start)
+        limit = max(2, int(max_points)) if max_points else None
+        step = (span / max(1, limit - 1)) if limit else 0.0
+        if limit and step <= 0:
+            limit = None      # a single instant cannot be bucketed
+
+        def add_bucket(record):
+            index = int((record["ts"] - start) / step)
+            acc = buckets.get(index)
+            if acc is None:
+                buckets[index] = [1, record["pack_v"], record["current_a"],
+                                  record["soc"], record["rem_ah"], record["fcc_ah"]]
+                return
+            acc[0] += 1
+            acc[1] += record["pack_v"]
+            acc[2] += record["current_a"]
+            acc[3] += record["soc"]
+            acc[4] += record["rem_ah"]
+            acc[5] += record["fcc_ah"]
+
+        if end < start:
+            return []
+        for path in self.files():
+            one, two = self._path_bounds(path)
+            if one is not None and two is not None:
+                low, high = min(one, two), max(one, two)
+                if high < start or low > end:
+                    continue
+            for line in self._range_lines(path, start):
+                parts = line.split(",")
+                if len(parts) < 9:
+                    continue
+                try:
+                    ts = float(parts[0])
+                    pack = float(parts[2])
+                    current = float(parts[3])
+                    soc = float(parts[5]) if parts[5] else 0.0
+                    rem = float(parts[7]) if parts[7] else 0.0
+                    fcc = float(parts[8]) if parts[8] else 0.0
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if ts < start:
+                    continue
+                if ts > end:
+                    break
+                item = {"ts": ts, "pack_v": pack, "current_a": current,
+                        "soc": soc, "rem_ah": rem, "fcc_ah": fcc}
+                if limit is None:
+                    raw.append(item)
+                    continue
+                if buckets is None:
+                    raw.append(item)
+                    if len(raw) > limit:
+                        buckets = {}
+                        for old in raw:
+                            add_bucket(old)
+                        raw = None
+                else:
+                    add_bucket(item)
+        if buckets is None:
+            return raw
+        out = []
+        for index in sorted(buckets):
+            count, pack, current, soc, rem, fcc = buckets[index]
+            out.append({"ts": round(start + (index + 0.5) * step, 1),
+                        "pack_v": pack / count,
+                        "current_a": current / count,
+                        "soc": soc / count,
+                        "rem_ah": rem / count,
+                        "fcc_ah": fcc / count})
+        return out
+
+    def last_record(self):
+        for path in reversed(self.files()):
+            line = _last_csv_line(path)
+            if not line:
+                continue
+            data = data_from_csv_line(line)
+            if data is None:
+                continue
+            ts = float(data.get("csv_ts") or 0)
+            return sample_row(data, ts)
+        return None
+
+    def replace_rows(self, records: list[dict]):
+        """Overwrite existing rows by timestamp; unknown timestamps stay put."""
+        grouped = {}
+        for record in records:
+            ts = float(record["ts"])
+            grouped.setdefault(self.path_for(ts), {})[round(ts, 1)] = record
+        written = 0
+        touched = 0
+        with CSV_LOCK:
+            for path, wanted in grouped.items():
+                _header, body = self.read_rows(path)
+                if not body:
+                    continue
+                changed = False
+                for position, row in enumerate(body):
+                    try:
+                        ts = round(float(row[0]), 1)
+                    except (IndexError, TypeError, ValueError):
+                        continue
+                    record = wanted.get(ts)
+                    if record is None:
+                        continue
+                    body[position] = self.row_for(
+                        data_from_sample_row(record), ts)
+                    written += 1
+                    changed = True
+                if changed:
+                    try:
+                        path.with_name(path.name + ".bak").write_bytes(
+                            path.read_bytes())
+                    except OSError:
+                        pass
+                    self.write_rows(path, body)
+                    touched += 1
+        return written, touched
+
     @staticmethod
     def read_rows(path: Path) -> tuple[list[str], list[list[str]]]:
         """Header and data rows of a monthly CSV (empty when missing)."""
@@ -925,6 +1944,22 @@ class CsvLog:
             writer.writerow(CSV_HEADER)
             writer.writerows(rows)
         os.replace(tmp, path)
+
+
+def _csv_logger(base: str, kind: str = "device"):
+    _adopt_csv_base(base)
+    return CsvLog(csv_dir() / f"{base}.csv")
+
+
+def _sqlite_logger(base: str, kind: str = "device"):
+    store = local_storage()
+    if store is None:
+        raise ValueError("sqlite storage is not active")
+    return SqliteLogger(store, base, kind)
+
+
+register_logger_backend("csv", _csv_logger)
+register_logger_backend("sqlite", _sqlite_logger)
 
 
 def load_points(path: Path, hours: float) -> list:
@@ -959,6 +1994,8 @@ def load_points(path: Path, hours: float) -> list:
 
 def load_log_points(logger, hours: float) -> list:
     """Recent points across monthly files (enough for the startup preload)."""
+    if hasattr(logger, "points"):
+        return logger.points(hours)
     pts = []
     for path in logger.files()[-2:]:
         pts.extend(load_points(path, hours))
@@ -1036,8 +2073,51 @@ def data_from_csv_line(line: str) -> dict | None:
     }
 
 
+def data_from_sample_row(row: dict) -> dict:
+    """SQLite sample row -> the decoded payload shape used by the UI/CSV."""
+    cells = [round((row.get(f"cell{i}") or 0) * 1000)
+             for i in range(1, 17) if row.get(f"cell{i}") is not None]
+    balance = [int(value) for value in str(row.get("balance") or "").split()
+               if value.isdigit()]
+    mask = 0
+    for cell in balance:
+        if 1 <= cell <= 32:
+            mask |= 1 << (cell - 1)
+    current = row.get("current_a") or 0
+    return {
+        "pack_mv": round((row.get("pack_v") or 0) * 1000),
+        "cells_mv": cells,
+        "delta_mv": (max(cells) - min(cells)) if cells else None,
+        "current_a": current,
+        "power_w": row.get("power_w"),
+        "soc": row.get("soc") or 0,
+        "soh": row.get("soh"),
+        "remaining_ah": row.get("rem_ah") or 0.0,
+        "fcc_ah": row.get("fcc_ah") or 0.0,
+        "cell_temp_c": row.get("cell_temp"),
+        "mos_temp_c": row.get("mos_temp"),
+        "cycles": row.get("cycles") or 0,
+        "discharged_ah": row.get("discharged_ah") or 0,
+        "balance_mask": mask,
+        "balance_cells": balance,
+        "state": ("charging" if current > 0.05
+                  else ("discharging" if current < -0.05 else "idle")),
+        "bms_state": row.get("bms_state"),
+        "full_charge": (bool(row.get("full_charge"))
+                        if row.get("full_charge") in (0, 1) else None),
+        "status_raw": row.get("status_raw"),
+        "from_storage": True,
+        "csv_ts": row.get("ts"),
+    }
+
+
 def csv_last_record(logger) -> tuple[dict, float] | None:
     """Newest decodable row across the logger's monthly files."""
+    if hasattr(logger, "last_record"):
+        row = logger.last_record()
+        if row:
+            return data_from_sample_row(row), float(row.get("ts") or 0)
+        return None
     for path in reversed(logger.files()):
         line = _last_csv_line(path)
         if not line:
@@ -1060,71 +2140,80 @@ def _nearest_frame(frames: list, times: list, ts: float, tolerance: float):
     return best[1] if best else None
 
 
-def rebuild_csv_from_raw(base: str) -> dict:
-    """Re-decode the raw journal for `base` and refresh the matching CSV rows.
+def rebuild_history_from_raw(base: str) -> dict:
+    """Re-decode the raw journal for `base` and refresh stored history rows.
 
-    CSV rows keep their timestamps and cadence; each row is replaced by the
+    Stored rows keep their timestamps and cadence; each row is replaced by the
     decoding of the nearest raw frame (within half a log interval). Rows without
-    a matching frame are kept untouched. Previous monthly files are copied to
-    `<name>.csv.bak` before being rewritten.
+    a matching frame are kept untouched. The active backend decides where the
+    rewrite happens: monthly CSV files are copied to `<name>.csv.bak` first,
+    while SQLite samples are replaced in place.
     """
-    files = RAW_JOURNAL.files(base) + RAW_JOURNAL.archived_files(base)
-    if not files:
+    journal = raw_journal()
+    files = []
+    if hasattr(journal, "records_for"):
+        records = journal.records_for(base)
+    else:
+        files = journal.files(base) + journal.archived_files(base)
+        records = (record for path in files
+                   for record in raw_log.RawJournal.records(path))
+    if not files and not hasattr(journal, "records_for"):
         return {"ok": False, "error": "no raw frames", "rows": 0, "files": 0}
     frames = []
     skipped = 0
-    for path in files:
-        for ts, index, frame in raw_log.RawJournal.records(path):
-            protocol = registry.by_index(index)
-            data = protocol.parse_data(frame) if protocol else None
-            if not data:
-                skipped += 1
-                continue
-            frames.append((ts, data))
+    for ts, index, frame in records:
+        protocol = registry.by_index(index)
+        data = protocol.parse_data(frame) if protocol else None
+        if not data:
+            skipped += 1
+            continue
+        frames.append((ts, data))
     if not frames:
         return {"ok": False, "error": "no decodable frames", "rows": 0,
                 "files": 0, "skipped": skipped}
     frames.sort(key=lambda item: item[0])
     times = [ts for ts, _ in frames]
     tolerance = max(2.0, min(60.0, float(LOG_INTERVAL) / 2.0 + 1.0))
-    logger = CsvLog(DATA_DIR / f"{base}.csv")
-    written = 0
-    touched = 0
-    for path in logger.files():
-        changed = False
-        with CSV_LOCK:
-            _header, rows = CsvLog.read_rows(path)
-            for position, row in enumerate(rows):
-                try:
-                    ts = float(row[0])
-                except (TypeError, ValueError):
-                    continue
-                if ts < times[0] - tolerance or ts > times[-1] + tolerance:
-                    continue
-                frame = _nearest_frame(frames, times, ts, tolerance)
-                if frame is None:
-                    continue
-                rows[position] = logger.row_for(frame[1], ts)
-                written += 1
-                changed = True
-            if changed:
-                try:
-                    path.with_name(path.name + ".bak").write_bytes(path.read_bytes())
-                except OSError:
-                    pass
-                CsvLog.write_rows(path, rows)
-        if changed:
-            touched += 1
+    logger = make_logger(base)
+    first, last = logger.bounds()
+    if first is None and last is None:
+        stored = []
+    else:
+        low = first if first is not None else last
+        high = last if last is not None else first
+        if low > high:
+            low, high = high, low
+        stored = logger.rows(low, high)
+    if not stored:
+        return {"ok": False, "error": "no stored rows matched raw frames",
+                "rows": 0, "files": 0, "skipped": skipped}
+    updates = []
+    for record in stored:
+        ts = float(record.get("ts") or 0)
+        if ts < times[0] - tolerance or ts > times[-1] + tolerance:
+            continue
+        frame = _nearest_frame(frames, times, ts, tolerance)
+        if frame is None:
+            continue
+        updates.append(sample_row(frame[1], ts))
+    if not updates:
+        return {"ok": False, "error": "no stored rows matched raw frames",
+                "rows": 0, "files": 0, "skipped": skipped}
+    written, touched = logger.replace_rows(updates)
     if not written:
-        return {"ok": False, "error": "no csv rows matched raw frames",
+        return {"ok": False, "error": "no stored rows matched raw frames",
                 "rows": 0, "files": 0, "skipped": skipped}
     clear_history_cache()
     return {"ok": True, "rows": written, "files": touched,
             "skipped": skipped, "from": times[0], "to": times[-1]}
 
 
+# Kept for the API/CLI contract and older callers; it is backend-neutral now.
+rebuild_csv_from_raw = rebuild_history_from_raw
+
+
 def refresh_after_rebuild(addr: str, logger) -> None:
-    """Refresh cached readings (and the offline card) from the rewritten CSV."""
+    """Refresh cached readings (and the offline card) from the rewritten history."""
     found = csv_last_record(logger)
     if not found:
         return
@@ -1213,7 +2302,7 @@ def migrate_legacy_csvs(directory: Path | None = None) -> list:
     Legacy files are renamed to *.imported after a successful import, so the
     migration is safe to re-run after a crash and never runs twice.
     """
-    root = Path(directory) if directory else DATA_DIR
+    root = Path(directory) if directory else csv_dir()
     if not root.is_dir():
         return []
     imported = []
@@ -1268,7 +2357,7 @@ def migrate_legacy_csvs(directory: Path | None = None) -> list:
 
 def upgrade_monthly_csvs(directory: Path | None = None) -> list:
     """Add missing trailing columns (balance, BMS state) to older monthly files."""
-    root = Path(directory) if directory else DATA_DIR
+    root = Path(directory) if directory else csv_dir()
     if not root.is_dir():
         return []
     upgraded = []
@@ -1587,11 +2676,14 @@ def get_history(ident: str, window: int, from_ts: float | None = None,
     """Chart payload for a device/group.
 
     Short windows come from memory while it reaches back far enough; longer
-    windows are read from CSV (which keeps the cell voltages as well). The
-    window is anchored to the newest known sample, never to an empty "now".
-    from_ts/to_ts serve an arbitrary zoom range instead of the window presets.
+    windows are read from the active logger (monthly CSV files or SQLite), which
+    keeps the cell voltages as well. The window is anchored to the newest known
+    sample, never to an empty "now". from_ts/to_ts serve an arbitrary zoom range
+    instead of the window presets.
     """
     ranged = from_ts is not None or to_ts is not None
+    group_copy = None
+    sources = []
     with LOCK:
         if ident in DEVICES:
             entry = DEVICES[ident]
@@ -1599,9 +2691,21 @@ def get_history(ident: str, window: int, from_ts: float | None = None,
             logger = entry.get("logger")
         else:
             group = next((g for g in GROUPS if g["id"] == ident), None)
-            mem = list(group.get("history") or []) if group else []
-            logger = group.get("logger") if group else None
+            if group is not None:
+                group_copy = _group_history_snapshot(group)
+                sources = group_history_sources(group_copy)
+            mem, logger = [], None
         paths = logger.files() if logger else []
+    if group_copy is not None:
+        return group_history_payload(group_copy, sources, window, from_ts, to_ts)
+    has_history = logger is not None and hasattr(logger, "history")
+
+    def stored_payload(win=0, frm=None, to=None):
+        if paths:
+            return history_from_csv(paths, win, frm, to)
+        if has_history:
+            return logger.history(win, frm, to)
+        return None
 
     def memory_payload(points):
         pts = points
@@ -1621,6 +2725,12 @@ def get_history(ident: str, window: int, from_ts: float | None = None,
         seen = [_csv_bounds(p) for p in paths]
         first = min((f for f, _ in seen if f is not None), default=None)
         last = max((l for _, l in seen if l is not None), default=None)
+        if has_history:
+            stored_first, stored_last = logger.bounds()
+            if stored_first is not None:
+                first = stored_first if first is None else min(first, stored_first)
+            if stored_last is not None:
+                last = stored_last if last is None else max(last, stored_last)
         if mem:
             # memory carries the newest samples before logging catches up
             first = mem[0][0] if first is None else min(first, mem[0][0])
@@ -1631,7 +2741,7 @@ def get_history(ident: str, window: int, from_ts: float | None = None,
         return {**payload, "bounds": source_bounds()}
 
     def merge_tail(payload):
-        """Add memory samples newer than the last CSV row (logging lags by ~10s)."""
+        """Add memory samples newer than the last stored row (logging lags)."""
         pts = payload["points"]
         last = pts[-1][0] if pts else None
         extra = [p for p in mem
@@ -1645,11 +2755,42 @@ def get_history(ident: str, window: int, from_ts: float | None = None,
                 "to": merged[-1][0],
                 "step": payload["step"]}
 
+    def fallback_window(payload):
+        """Anchor a short/empty window to the last continuous run."""
+        payload = with_bounds(payload)
+        if window <= 0 or len(payload["points"]) >= 2:
+            return payload
+        bounds = payload.get("bounds") or source_bounds()
+        if not bounds or bounds.get("to") is None:
+            return payload
+        end = float(bounds["to"])
+        key = ("device", ident, window)
+        effective, cached = _anchor_cache_get(key)
+        if not cached:
+            probe = stored_payload(0, max(float(bounds["from"]),
+                                          end - 3 * 86400.0), end)
+            points = probe["points"] if probe else []
+            effective = points[-1][0] if points else None
+            tolerance = max(5.0, min(60.0, max(
+                POLL_INTERVAL * 3.0, LOG_INTERVAL * 1.5)))
+            if len(points) >= 2 and effective - points[-2][0] > tolerance:
+                effective = points[-2][0]
+            _anchor_cache_put(key, effective)
+        if effective is None or effective >= end:
+            return payload
+        start = max(float(bounds["from"]), effective - float(window))
+        alt = stored_payload(0, start, effective)
+        if alt and alt["points"]:
+            alt = merge_tail(alt)
+        else:
+            alt = memory_payload([p for p in mem
+                                  if start <= p[0] <= effective])
+        return with_bounds(alt) if alt and alt["points"] else payload
+
     if ranged:
-        if paths:
-            payload = history_from_csv(paths, 0, from_ts, to_ts)
-            if payload["points"]:
-                return with_bounds(merge_tail(payload))
+        payload = stored_payload(0, from_ts, to_ts)
+        if payload and payload["points"]:
+            return with_bounds(merge_tail(payload))
         return with_bounds(memory_payload([p for p in mem
                                            if (from_ts is None or p[0] >= from_ts)
                                            and (to_ts is None or p[0] <= to_ts)]))
@@ -1658,65 +2799,534 @@ def get_history(ident: str, window: int, from_ts: float | None = None,
     fresh = [p for p in mem if last is None or p[0] >= last - window] if window > 0 else mem
 
     if window <= 0:
-        if paths:
-            return with_bounds(merge_tail(history_from_csv(paths, 0)))
+        payload = stored_payload(0)
+        if payload and payload["points"]:
+            return with_bounds(merge_tail(payload))
         return with_bounds(memory_payload(mem))
 
     if last is not None:
         start = last - window
         # only trust memory when it actually reaches the start of the window
         if fresh and mem[0][0] <= start + max(30.0, LOG_INTERVAL * 2):
-            return with_bounds(memory_payload(fresh))
-    if paths:
-        payload = history_from_csv(paths, window)
-        if payload["points"]:
-            return with_bounds(merge_tail(payload))
-    return with_bounds(memory_payload(fresh))
+            return fallback_window(memory_payload(fresh))
+    payload = stored_payload(window)
+    if payload and payload["points"]:
+        return fallback_window(merge_tail(payload))
+    return fallback_window(memory_payload(fresh))
+
+
+def _history_csv_bounds(logger):
+    """Whole stored range of a local history logger (CSV or SQLite)."""
+    first = last = None
+    if not logger:
+        return first, last
+    if hasattr(logger, "bounds"):
+        return logger.bounds()
+    for path in logger.files():
+        one, two = _csv_bounds(path)
+        if one is not None:
+            first = one if first is None else min(first, one)
+        if two is not None:
+            last = two if last is None else max(last, two)
+    return first, last
+
+
+def _iter_history_csv(logger, from_ts: float, to_ts: float,
+                      after: float | None = None):
+    """Yield (ts, line) for a local CSV range, oldest first."""
+    if not logger:
+        return
+    for path in logger.files():
+        first, last = _csv_bounds(path)
+        if first is None or last < from_ts or first > to_ts:
+            continue
+        for line in _iter_csv_lines(path):
+            ts = _line_ts(line)
+            if ts is None:
+                continue
+            if ts < from_ts:
+                continue
+            if ts > to_ts:
+                break
+            if after is not None and ts <= after:
+                continue
+            yield ts, line
+
+
+def _csv_full_values(line: str) -> list | None:
+    """CSV line -> the full CSV row (same width as CSV_HEADER)."""
+    try:
+        values = next(csv.reader([line]))
+    except (csv.Error, StopIteration):
+        return None
+    if len(values) < 2:
+        return None
+    width = len(CSV_HEADER)
+    if len(values) < width:
+        values += [""] * (width - len(values))
+    return values[:width]
+
+
+def _csv_row_values(line: str) -> list | None:
+    """CSV line -> the canonical raw-history row (epoch + fields, no iso)."""
+    values = _csv_full_values(line)
+    if values is None:
+        return None
+    return [values[0]] + values[2:]
+
+
+_SAMPLE_INT_FIELDS = {"soc", "soh", "cell_temp", "mos_temp", "cycles",
+                      "full_charge"}
+_SAMPLE_FLOAT_FIELDS = {"ts", "pack_v", "current_a", "power_w", "rem_ah",
+                        "fcc_ah", "discharged_ah"} | {
+                            f"cell{i}" for i in range(1, 17)}
+
+
+def _sample_number(value):
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _sample_integer(value):
+    number = _sample_number(value)
+    return None if number is None else int(number)
+
+
+def _sample_text(value):
+    text = "" if value is None else str(value).strip()
+    return text or None
+
+
+def _sample_record(values) -> dict:
+    """One CSV row -> the canonical record shape shared with SQLite."""
+    record = {}
+    for key, value in zip(SAMPLE_FIELDS, values):
+        if key in _SAMPLE_INT_FIELDS:
+            record[key] = _sample_integer(value)
+        elif key in _SAMPLE_FLOAT_FIELDS:
+            record[key] = _sample_number(value)
+        else:
+            record[key] = _sample_text(value)
+    return record
+
+
+def history_entity(ident: str):
+    """(server id, address, kind, local logger) for one history request."""
+    sid, addr = split_device_id(ident)
+    if sid == "local":
+        with LOCK:
+            entry = DEVICES.get(addr)
+            if entry:
+                return sid, addr, "device", entry.get("logger")
+            group = next((g for g in GROUPS if g["id"] == addr), None)
+            if group:
+                return sid, addr, "group", group.get("logger")
+        return sid, addr, "device", None
+    return sid, addr, remote_entity_kind(sid, addr), None
+
+
+def history_rows_payload(ident: str, from_ts: float | None = None,
+                         to_ts: float | None = None,
+                         after: float | None = None,
+                         limit: int | None = 5000) -> dict:
+    """Raw rows for the federation endpoint and the hub export."""
+    sid, addr, kind, logger = history_entity(ident)
+    if limit is not None:
+        limit = max(1, min(20000, int(limit)))
+    if sid == "local" and kind == "group":
+        with LOCK:
+            group = next((g for g in GROUPS if g["id"] == addr), None)
+            group_copy = _group_history_snapshot(group) if group else None
+            sources = group_history_sources(group_copy) if group_copy else []
+        if group_copy is None:
+            return {"id": ident, "kind": "group", "columns": list(SAMPLE_FIELDS),
+                    "rows": [], "from": None, "to": None, "bounds": None,
+                    "next": None, "has_more": False}
+        return group_history_rows_payload(group_copy, sources, from_ts, to_ts,
+                                          after, limit)
+    if sid != "local" and kind == "group":
+        group_copy, sources = remote_group_history_context(sid, addr)
+        if group_copy is not None:
+            return group_history_rows_payload(group_copy, sources, from_ts,
+                                              to_ts, after, limit)
+    if sid == "local":
+        first, last = _history_csv_bounds(logger)
+        columns = ["ts"] + list(CSV_HEADER[2:])
+        start = first if from_ts is None else float(from_ts)
+        end = last if to_ts is None else float(to_ts)
+        if first is not None:
+            start = max(start, first)
+        if last is not None:
+            end = min(end, last)
+        if hasattr(logger, "rows"):
+            columns = list(SAMPLE_FIELDS)
+            records = logger.rows(start, end, after=after,
+                                  limit=None if limit is None else limit + 1)
+            rows = [[record.get(field) for field in SAMPLE_FIELDS]
+                    for record in records]
+        else:
+            rows = []
+            if start is not None and end is not None and end > start:
+                for ts, line in _iter_history_csv(logger, start, end, after):
+                    values = _csv_row_values(line)
+                    if values is not None:
+                        values[0] = round(ts, 1)
+                        rows.append(values)
+                        if limit is not None and len(rows) > limit:
+                            break
+    else:
+        archive = _REMOTE_ARCHIVE
+        if archive is None:
+            return {"id": ident, "kind": kind, "columns": [],
+                    "rows": [], "from": None, "to": None, "bounds": None,
+                    "next": None, "has_more": False,
+                    "error": "archive unavailable"}
+        first, last = archive.bounds(sid, addr, kind)
+        columns = list(SAMPLE_FIELDS)
+        start = first if from_ts is None else float(from_ts)
+        end = last if to_ts is None else float(to_ts)
+        if first is not None:
+            start = max(start, first)
+        if last is not None:
+            end = min(end, last)
+        records = []
+        if start is not None and end is not None and end > start:
+            records = archive.read_rows(
+                sid, addr, kind, start, end, after=after,
+                limit=None if limit is None else limit + 1)
+        rows = [[record.get(field) for field in SAMPLE_FIELDS]
+                for record in records]
+    has_more = limit is not None and len(rows) > limit
+    if has_more:
+        rows = rows[:limit]
+    next_cursor = None
+    if has_more and rows:
+        next_cursor = rows[-1][0]
+    bounds = ({"from": first, "to": last}
+              if first is not None and last is not None else None)
+    return {"id": ident, "kind": kind, "columns": columns, "rows": rows,
+            "from": start if rows else None, "to": end if rows else None,
+            "bounds": bounds, "next": next_cursor, "has_more": has_more}
+
+
+def _db_csv_row(record: dict) -> list:
+    """SQLite sample -> the one CSV row builder (no second column order)."""
+    cells = [record.get(f"cell{i}") for i in range(1, 17)]
+    balance = []
+    for value in str(record.get("balance") or "").split():
+        if value.isdigit():
+            balance.append(int(value))
+    data = {
+        "pack_mv": (record.get("pack_v") or 0) * 1000,
+        "current_a": record.get("current_a") or 0,
+        "power_w": record.get("power_w") or 0,
+        "soc": record.get("soc") or 0,
+        "soh": record.get("soh"),
+        "remaining_ah": record.get("rem_ah") or 0,
+        "fcc_ah": record.get("fcc_ah") or 0,
+        "cell_temp_c": record.get("cell_temp"),
+        "mos_temp_c": record.get("mos_temp"),
+        "cycles": record.get("cycles") or 0,
+        "discharged_ah": record.get("discharged_ah") or 0,
+        "cells_mv": [round(value * 1000) for value in cells
+                     if value is not None],
+        "balance_cells": balance,
+        "bms_state": record.get("bms_state"),
+        "full_charge": record.get("full_charge"),
+        "status_raw": record.get("status_raw"),
+    }
+    return CsvLog.row_for(data, float(record.get("ts") or 0))
+
+
+def history_export_batches(ident: str, from_ts: float, to_ts: float):
+    """Yield CSV batches (header first) without building the whole file."""
+    sid, addr, kind, logger = history_entity(ident)
+    yield [CSV_HEADER]
+    if sid == "local" and kind == "group":
+        with LOCK:
+            group = next((g for g in GROUPS if g["id"] == addr), None)
+            group_copy = _group_history_snapshot(group) if group else None
+            sources = group_history_sources(group_copy) if group_copy else []
+        if group_copy is None:
+            return
+        start, end, _bounds = group_history_range(sources, 0, from_ts, to_ts)
+        if start is None:
+            return
+        batch = []
+        for ts, frame in group_history_frames(group_copy, sources, start, end):
+            batch.append(CsvLog.row_for(group_frame_data(frame), ts))
+            if len(batch) >= 2000:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
+        return
+    if sid != "local" and kind == "group":
+        group_copy, sources = remote_group_history_context(sid, addr)
+        if group_copy is None:
+            return
+        start, end, _bounds = group_history_range(sources, 0, from_ts, to_ts)
+        if start is None:
+            return
+        batch = []
+        for ts, frame in group_history_frames(group_copy, sources, start, end):
+            batch.append(CsvLog.row_for(group_frame_data(frame), ts))
+            if len(batch) >= 2000:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
+        return
+    if sid == "local" and hasattr(logger, "rows"):
+        after = None
+        while True:
+            records = logger.rows(from_ts, to_ts, after=after, limit=5000)
+            if not records:
+                return
+            yield [CsvLog.row_for(data_from_sample_row(record),
+                                  record["ts"]) for record in records]
+            after = records[-1]["ts"]
+    if sid == "local":
+        batch = []
+        for ts, line in _iter_history_csv(logger, from_ts, to_ts):
+            values = _csv_full_values(line)
+            if values is not None:
+                values[0] = round(ts, 1)
+                batch.append(values)
+            if len(batch) >= 2000:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
+        return
+    archive = _REMOTE_ARCHIVE
+    if archive is None:
+        return
+    after = None
+    while True:
+        records = archive.read_rows(sid, addr, kind, from_ts, to_ts,
+                                    after=after, limit=5000)
+        if not records:
+            return
+        yield [_db_csv_row(record) for record in records]
+        after = records[-1]["ts"]
+
+
+def archived_scan_rows(sid: str) -> list:
+    """Cached remote air history, or an empty list when there is no archive."""
+    if _REMOTE_ARCHIVE is None:
+        return []
+    try:
+        return _REMOTE_ARCHIVE.scan_rows(sid)
+    except Exception:
+        return []
+
+
+def remote_scan_rows(srv: dict) -> list:
+    """Fresh remote air history, falling back to the archive and last preview."""
+    sid = srv["id"]
+    rows = archived_scan_rows(sid)
+    last_sync = 0.0
+    if rows and _REMOTE_ARCHIVE is not None:
+        last_sync = float(_REMOTE_ARCHIVE.scan_state(sid).get("last_success")
+                          or 0)
+    if rows and time.time() - last_sync <= SCAN_INTERVAL_SEC:
+        return rows
+    if (REMOTE.get(sid) or {}).get("status") == "online":
+        try:
+            data = http_json(
+                remote_base(srv) + "/api/scan/history"
+                "?offset=0&limit=5000&sort=last&dir=desc&only=0",
+                timeout=5.0, token=srv.get("token"))
+            items = data.get("items")
+            if isinstance(items, list):
+                return items
+        except Exception:
+            pass
+    if rows:
+        return rows
+    with LOCK:
+        cached = (((REMOTE.get(sid) or {}).get("data") or {}).get("scan")
+                  or {}).get("seen") or []
+        return [dict(item) for item in cached if isinstance(item, dict)]
+
+
+def shared_history_allowed(ident: str) -> bool:
+    """Whether a history request may use scope=shared (local shared only)."""
+    sid, addr = split_device_id(ident)
+    if sid != "local":
+        return False
+    with LOCK:
+        allowed_devices, allowed_groups = shared_access()
+        is_group = any(g["id"] == addr for g in GROUPS)
+    return addr in (allowed_groups if is_group else allowed_devices)
+
+
+def remote_entity_kind(sid: str, addr: str) -> str:
+    """Whether a remote id names a group or a battery."""
+    remote = (REMOTE.get(sid) or {}).get("data") or {}
+    if any(str(g.get("id")) == str(addr)
+           for g in remote.get("groups") or []):
+        return "group"
+    return "device"
+
+
+def remote_owner_history(sid: str, addr: str, window: int,
+                         frm: float | None, to: float | None):
+    """Ask the owner for its own history (full range, not the hub cache)."""
+    srv = server_by_id(sid)
+    if not srv or (REMOTE.get(sid) or {}).get("status") != "online":
+        return None
+    params = {"id": addr}
+    if frm is not None or to is not None:
+        if frm is not None:
+            params["from"] = int(frm)
+        if to is not None:
+            params["to"] = int(to)
+    elif window and window > 0:
+        params["window"] = int(window)
+    url = remote_base(srv) + "/api/history?" + urlencode(params)
+    now = time.monotonic()
+    cached = REMOTE_HISTORY_CACHE.get(url)
+    if cached and cached[0] > now:
+        return cached[1]
+    try:
+        data = http_json(url, timeout=min(REMOTE_TIMEOUT, 5.0),
+                         token=srv.get("token"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("points"), list):
+        return None
+    if not data["points"]:
+        return None
+    data["server"] = sid
+    data["remote"] = True
+    data["owner"] = True
+    if len(REMOTE_HISTORY_CACHE) >= REMOTE_HISTORY_CACHE_MAX:
+        REMOTE_HISTORY_CACHE.pop(next(iter(REMOTE_HISTORY_CACHE)), None)
+    REMOTE_HISTORY_CACHE[url] = (now + REMOTE_HISTORY_TTL, data)
+    return data
+
+
+def _archive_anchor_end(archive, sid: str, addr: str, kind: str,
+                        end: float):
+    """Last continuous remote sample; avoids a lone tail hiding history."""
+    rows = archive.chart_rows(sid, addr, kind, max(0.0, end - 3 * 86400.0),
+                              end)
+    if not isinstance(rows, list) or not rows:
+        return None
+    tolerance = max(5.0, min(60.0, max(
+        POLL_INTERVAL * 3.0, LOG_INTERVAL * 1.5)))
+    candidate = float(rows[-1].get("ts") or 0)
+    if len(rows) >= 2:
+        previous = float(rows[-2].get("ts") or 0)
+        if candidate - previous > tolerance:
+            candidate = previous
+    return candidate
 
 
 def remote_history_payload(sid: str, addr: str, window: int,
                            frm: float | None, to: float | None):
-    """Fetch one remote device/group history with the hub visibility rules."""
+    """Fetch one remote device/group history.
+
+    Access control lives on the owning server (`scope=shared`); the hub's
+    Show/Hide filter is display-only and must not gate data. A second check
+    here would disagree with `source_map()`/`device_lookup()`, which ignore it,
+    and turn a merged chart into an archive (see docs/README.md).
+
+    The SQLite archive is read first. A missing range is filled on demand; the
+    old `/api/history` endpoint stays as a fallback for older remotes.
+    """
     srv = server_by_id(sid)
     if not srv:
         return None
-    vd, vg, hd, hg = _visibility_parts(remote_visibility().get(sid))
-    remote_payload = (REMOTE.get(sid) or {}).get("data") or {}
-    group = next((g for g in remote_payload.get("groups") or []
-                  if isinstance(g, dict) and str(g.get("id")) == addr), None)
-    if ((group is not None and (str(group.get("id")) in hg
-                                or not _remote_group_allowed(group, vg)))
-            or (group is None and (addr in hd
-                                   or (vd is not None and addr not in vd)))):
-        return {"points": [], "from": None, "to": None, "step": 0,
-                "error": "not shared"}
-    params = {"id": addr, "window": window, "scope": "shared"}
-    if frm is not None:
-        params["from"] = frm
-    if to is not None:
-        params["to"] = to
-    query = urlencode(params)
-    key = (sid, addr, query)
-    now = time.monotonic()
-    cached = HISTORY_PROXY_CACHE.get(key)
-    if cached and cached[0] > now:
-        payload = cached[1]
-    elif (REMOTE.get(sid) or {}).get("status") == "offline":
-        payload = {"points": [], "from": None, "to": None,
-                   "step": 0, "error": "server offline"}
-    else:
+    kind = remote_entity_kind(sid, addr)
+    archive = _REMOTE_ARCHIVE
+    first = last = None
+    if archive is not None:
+        first, last = archive.bounds(sid, addr, kind)
+        state = REMOTE.get(sid) or {}
+        remote_now = float((state.get("data") or {}).get("ts") or time.time())
+        if frm is not None or to is not None:
+            start = frm if frm is not None else (first if first is not None
+                                                 else 0.0)
+            end = to if to is not None else (last if last is not None
+                                             else remote_now)
+        elif window and window > 0:
+            end = (remote_now if state.get("status") == "online"
+                   else (last if last is not None else remote_now))
+            start = end - window
+        else:
+            start = first if first is not None else 0.0
+            end = last if last is not None else remote_now
+        if start is not None and end is not None and end > start:
+            payload = archive.read_bucketed(sid, addr, kind, start, end,
+                                            MAX_POINTS)
+            if payload["points"]:
+                first, last = archive.bounds(sid, addr, kind)
+                if window and window > 0 and len(payload["points"]) < 2 \
+                        and first is not None:
+                    key = ("remote", sid, addr, kind, window)
+                    effective, cached = _anchor_cache_get(key)
+                    if not cached:
+                        effective = _archive_anchor_end(
+                            archive, sid, addr, kind, end)
+                        _anchor_cache_put(key, effective)
+                    if effective is not None and effective < end:
+                        start = max(first, effective - float(window))
+                        end = effective
+                        payload = archive.read_bucketed(
+                            sid, addr, kind, start, end, MAX_POINTS)
+                payload["bounds"] = {"from": first, "to": last}
+                payload["server"] = sid
+                payload["archive"] = True
+                return payload
+    # The hub cache may start later than the owner or be empty. For an explicit
+    # old range (and "all history") ask the owner directly; the archive remains
+    # the offline/recent path.
+    if (archive is None or first is None or window <= 0
+            or (frm is not None and frm < first)):
+        owner = remote_owner_history(sid, addr, window, frm, to)
+        if owner is not None:
+            return owner
+    if archive is not None and _REMOTE_SYNC is not None \
+            and (REMOTE.get(sid) or {}).get("status") == "online":
+        # Non-live data is served only from local storage. Ask the background
+        # worker to fill the gap instead of blocking this request on HTTP.
         try:
-            payload = http_json(remote_base(srv) + "/api/history?" + query,
-                                timeout=5.0, token=srv.get("token"))
-        except Exception as exc:
-            payload = {"points": [], "from": None, "to": None,
-                       "step": 0, "error": str(exc) or type(exc).__name__}
-        HISTORY_PROXY_CACHE[key] = (now + HISTORY_PROXY_TTL, payload)
-        if len(HISTORY_PROXY_CACHE) > 256:
-            for old in list(HISTORY_PROXY_CACHE)[:128]:
-                HISTORY_PROXY_CACHE.pop(old, None)
-    payload = dict(payload)
-    payload["server"] = sid
+            _REMOTE_SYNC.wake(sid)
+        except Exception:
+            pass
+    return {"points": [], "from": None, "to": None, "step": 0,
+            "server": sid, "syncing": bool(archive is not None),
+            "error": "history not cached"}
+
+
+def remote_group_history_payload(sid: str, addr: str, window: int,
+                                 frm: float | None, to_ts: float | None):
+    """Recent history from the hub cache; full/old ranges from the owner."""
+    group_copy, sources = remote_group_history_context(sid, addr)
+    payload = None
+    if group_copy is not None:
+        payload = dict(group_history_payload(
+            group_copy, sources, window, frm, to_ts))
+        payload.update({"server": sid, "remote": True})
+    need_owner = payload is None or not payload.get("points")
+    # Only a genuinely empty derived view needs the sync-worker nudge.  The
+    # old unconditional wake turned every 2 s chart tick into an auto-sync job.
+    if need_owner and _REMOTE_SYNC is not None:
+        try:
+            _REMOTE_SYNC.wake(sid)
+        except Exception:
+            pass
+    if need_owner:
+        owner = remote_owner_history(sid, addr, window, frm, to_ts)
+        if owner is not None:
+            return owner
     return payload
 
 
@@ -1741,6 +3351,20 @@ def merged_device_history(ident: str, window: int,
         primary = logical.primary()
         ordered = [primary] + [s for s in logical.sources if s is not primary]
     version = service.history_version(logical.sources) + (primary.source_id,)
+    archive = _REMOTE_ARCHIVE
+    if archive is not None:
+        revisions = []
+        for src in logical.sources:
+            if src.kind == "local":
+                continue
+            text = str(src.source_id or "")
+            if "/" in text:
+                rsid, raddr = split_device_id(text)
+            else:
+                rsid, raddr = str(src.server or ""), text
+            revisions.append((rsid, raddr,
+                              archive.revision(rsid, raddr, "device")))
+        version += tuple(revisions)
     key = (canonical, window, frm, to)
 
     def load():
@@ -1778,9 +3402,6 @@ def make_group(g: dict, base: dict | None = None) -> dict:
         "members": [str(m) for m in (g.get("members") or [])],
         "shared": bool(g.get("shared", base.get("shared", False))),
         "hidden": bool(g.get("hidden", base.get("hidden", False))),
-        "history": base.get("history") or deque(maxlen=HISTORY_MAX),
-        "logger": base.get("logger") or CsvLog(DATA_DIR / f"group-{gid}.csv"),
-        "last_log": base.get("last_log", 0.0),
         "data": base.get("data", {}),
     }
 
@@ -1794,6 +3415,8 @@ def groups_payload() -> list:
 
 def save_groups_file(payload=None):
     data = groups_payload() if payload is None else payload
+    if storage_meta_set("groups", data):
+        return
     try:
         GROUPS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError as exc:
@@ -1822,7 +3445,7 @@ def update_group(gid: str, name: str, mode: str, members: list,
         group["members"] = [str(m) for m in members]
         if shared is not None:
             group["shared"] = bool(shared)
-        group["data"] = aggregate(group, device_lookup(remote_visibility(), merge=merge_same_device()))
+        group["data"] = aggregate(group, device_lookup(merge=merge_same_device()))
         result = {"id": group["id"], "name": group["name"], "mode": group["mode"],
                   "members": list(group["members"]), "shared": bool(group.get("shared")),
                   "hidden": bool(group.get("hidden"))}
@@ -1854,19 +3477,17 @@ def restore_group(gid: str) -> bool:
 
 
 def load_groups():
-    if not GROUPS_FILE.exists():
-        return
-    try:
-        items = json.loads(GROUPS_FILE.read_text(encoding="utf-8"))
-        if isinstance(items, list):
-            entries = []
-            for g in items:
-                e = make_group(g)
-                e["history"].extend(load_log_points(e["logger"], LOAD_HOURS))
-                entries.append(e)
-            GROUPS[:] = entries
-    except (OSError, ValueError) as exc:
-        print(f"[-] groups.json: {exc}")
+    items = storage_meta_get("groups")
+    if items is None:
+        if not GROUPS_FILE.exists():
+            return
+        try:
+            items = json.loads(GROUPS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"[-] groups.json: {exc}")
+            return
+    if isinstance(items, list):
+        GROUPS[:] = [make_group(g) for g in items]
 
 
 def _usable_remaining(d: dict) -> float:
@@ -1888,24 +3509,69 @@ def _usable_remaining(d: dict) -> float:
     return rem
 
 
+def _active_members(members: list, discharging: bool) -> list:
+    """Members that actually move current in the group's direction.
+
+    An idle member (its discharge/charge switch is off) contributes 0 A but
+    still reports its stored Ah. Counting that capacity would overstate the
+    runtime, so only members whose current has the group's direction are used.
+    A small load spread over every member (all currents below the idle
+    threshold) falls back to the same-direction currents, so a valid estimate
+    is not lost.
+    """
+    sign = -1.0 if discharging else 1.0
+    active = [d for d in members
+              if (d.get("current_a") or 0.0) * sign >= IDLE_MEMBER_A]
+    if not active:
+        active = [d for d in members if (d.get("current_a") or 0.0) * sign > 0]
+    return active
+
+
+def _series_current_mismatch(g: dict, members: list) -> bool:
+    """True when a series group's members report different pack currents.
+
+    A series string carries one current through every module. Contradictory
+    readings (one idle, another discharging) mean the BMS data is inconsistent,
+    so the runtime estimate is unreliable and the dashboard shows a warning.
+    """
+    if g.get("mode") != "series" or len(members) < 2:
+        return False
+    currents = [float(d.get("current_a") or 0.0) for d in members]
+    return max(currents) - min(currents) >= IDLE_MEMBER_A
+
+
 def _group_times(mode: str, members: list):
-    """Seconds to empty/full for a group. Returns (empty, full); idle -> (None, None)."""
+    """Seconds to empty/full for a group.
+
+    Returns (empty, full, excluded_members); idle -> (None, None, 0). Only
+    members that carry current are counted (see `_active_members`), otherwise
+    an idle battery's capacity would inflate the estimate.
+    """
     if not members:
-        return None, None
+        return None, None, 0
     cur = sum(d["current_a"] for d in members)
     if mode == "series":
         cur /= len(members)
     if abs(cur) < 0.1:
-        return None, None
+        return None, None, 0
+    discharging = cur < 0
+    active = _active_members(members, discharging)
+    excluded = max(0, len(members) - len(active))
+    if not active:
+        return None, None, excluded
+    total = sum(d["current_a"] for d in active)
     if mode == "series":
-        remaining = min(_usable_remaining(d) for d in members)
-        need = max(max(0.0, d["fcc_ah"] - _usable_remaining(d)) for d in members)
+        total /= len(active)
+        remaining = min(_usable_remaining(d) for d in active)
+        need = max(max(0.0, d["fcc_ah"] - _usable_remaining(d))
+                   for d in active)
     else:
-        remaining = sum(max(0.0, _usable_remaining(d)) for d in members)
-        need = sum(max(0.0, d["fcc_ah"] - _usable_remaining(d)) for d in members)
-    if cur < 0:
-        return remaining / abs(cur) * 3600.0, None
-    return None, need / cur * 3600.0
+        remaining = sum(max(0.0, _usable_remaining(d)) for d in active)
+        need = sum(max(0.0, d["fcc_ah"] - _usable_remaining(d))
+                   for d in active)
+    if discharging:
+        return remaining / abs(total) * 3600.0, None, excluded
+    return None, need / total * 3600.0, excluded
 
 
 def merge_same_device() -> bool:
@@ -1914,7 +3580,12 @@ def merge_same_device() -> bool:
 
 
 def _canonical_address(ident) -> str:
-    _sid, addr = split_device_id(str(ident or ""))
+    text = str(ident or "")
+    if "/" in text:
+        sid, addr = text.split("/", 1)
+        if sid and sid != "local" and addr:
+            return addr.strip().upper()
+    _sid, addr = split_device_id(text)
     return str(addr or ident or "").strip().upper()
 
 
@@ -1933,13 +3604,15 @@ def merge_service() -> DeviceMergeService:
     return _MERGE_SERVICE
 
 
-def device_lookup(visibility=None, merge: bool = False,
+def device_lookup(merge: bool = False,
                   service: DeviceMergeService | None = None,
                   logical: dict | None = None):
     """(by_id, by_name) for local and cached remote devices. Call with LOCK held.
 
-    Hub visibility only decides which chips are drawn; group aggregation must
-    still see every shared device, including a battery the user hid locally.
+    This is a data path, so it deliberately has no visibility argument: the hub
+    Show/Hide filter only decides which chips are drawn. Group aggregation and
+    merged charts must see every shared device (docs/README.md, "Single source
+    of truth for visibility").
     """
     by_id, by_name = {}, {}
     local_name = server_label("local")
@@ -2077,12 +3750,14 @@ def _member_alerts(g: dict, members: list, now: float) -> list:
     return alerts
 
 
-def aggregate(g: dict, lookup=None) -> dict:
+def aggregate(g: dict, lookup=None, *, alerts: bool = True,
+              now: float | None = None) -> dict:
     """Aggregate a group's members. Call with LOCK held.
 
     Live members win; when none is connected the last known values are used and
     the result is flagged `stale`, so the dashboard can show an archived frame.
     `lookup` is (by_id, by_name) from device_lookup(); local devices by default.
+    `alerts=False` returns a pure frame for derived history (no hysteresis state).
     """
     if lookup is None:
         lookup = device_lookup(merge=merge_same_device())
@@ -2181,13 +3856,19 @@ def aggregate(g: dict, lookup=None) -> dict:
     times = [e["updated"] for _name, e in unique_entries
              if e.get("updated") and e.get("data")]
 
+    found_alerts = []
+    if alerts:
+        found_alerts = _member_alerts(g, members, now if now is not None
+                                     else time.time())
+        if live and _series_current_mismatch(g, live):
+            found_alerts.append({"code": "series_current_mismatch"})
     base = {"kind": "group", "mode": g["mode"], "members": members,
             "members_total": len(members), "online": len(live),
             "stale": stale, "updated": max(times) if times else None,
             "partial": len(live) != len(members),
             "cap_online_ah": 0.0, "cap_total_ah": round(cap_total, 2),
             "cap_known": len(known_fcc),
-            "alerts": _member_alerts(g, members, time.time())}
+            "alerts": found_alerts, "time_excluded": 0}
     if not use:
         return base
 
@@ -2204,7 +3885,10 @@ def aggregate(g: dict, lookup=None) -> dict:
     else:
         pack /= len(use)
     soc = round(rem / fcc * 100) if fcc > 0 else 0
-    time_empty, time_full = (None, None) if stale else _group_times(g["mode"], use)
+    if stale:
+        time_empty, time_full, time_excluded = None, None, 0
+    else:
+        time_empty, time_full, time_excluded = _group_times(g["mode"], use)
 
     def avg(key):
         vals = [d.get(key) for d in use if isinstance(d.get(key), (int, float))]
@@ -2230,30 +3914,717 @@ def aggregate(g: dict, lookup=None) -> dict:
         failure="000000",
         time_empty_sec=round(time_empty, 1) if time_empty is not None else None,
         time_full_sec=round(time_full, 1) if time_full is not None else None,
+        time_excluded=time_excluded,
     )
     return base
 
 
 def refresh_groups(ts: float, lookup=None):
-    """Recompute group data after a device update. Call with LOCK held.
-    Returns list of (logger, data, ts) for CSV logging (outside the lock)."""
-    logs = []
+    """Recompute live group data after a device update. Call with LOCK held.
+
+    Group history is not stored: every chart/rows request derives it from the
+    current members' history, so two groups with the same members agree.
+    """
     for g in GROUPS:
-        d = aggregate(g, lookup)
-        g["data"] = d
-        if d.get("online"):
-            g["history"].append([round(ts, 1), d["pack_mv"] / 1000.0,
-                                 d["current_a"], d["soc"]])
-            if ts - g["last_log"] >= LOG_INTERVAL:
-                g["last_log"] = ts
-                logs.append((g["logger"], d, ts))
-    return logs
+        g["data"] = aggregate(g, lookup)
+    return []
 
 
-def reload_group_history():
-    for g in GROUPS:
-        if not g["history"]:
-            g["history"].extend(load_log_points(g["logger"], LOAD_HOURS))
+def _group_history_snapshot(g: dict) -> dict:
+    """Immutable group definition for a derived history read (LOCK held)."""
+    return {"id": g["id"], "name": g.get("name"), "mode": g.get("mode"),
+            "members": list(g.get("members") or [])}
+
+
+def _entry_rank(entry: dict):
+    data = entry.get("data") or {}
+    return (1 if entry.get("connected") and data else 0,
+            1 if data else 0,
+            float(entry.get("updated") or 0))
+
+
+def _history_part(entry: dict, canonical: str, name: str) -> dict:
+    sid = entry.get("server") or "local"
+    ident = str(entry.get("id") or canonical)
+    part = {"canonical": canonical, "id": ident,
+            "name": entry.get("name") or name,
+            "server": sid,
+            "server_name": entry.get("server_name") or server_label(sid),
+            "logger": None, "memory": [],
+            "data": dict(entry.get("data") or {})}
+    if sid == "local":
+        dev = DEVICES.get(ident) or DEVICES.get(canonical)
+        if dev:
+            part["name"] = dev.get("name") or part["name"]
+            part["logger"] = dev.get("logger")
+            part["memory"] = list(dev.get("history") or [])
+            part["data"] = dict(dev.get("data") or part["data"])
+    return part
+
+
+def group_history_sources(g: dict, lookup=None) -> list:
+    """One history source per canonical member, mirroring `aggregate()`. LOCK held."""
+    if lookup is None:
+        lookup = device_lookup(merge=merge_same_device())
+    by_id, by_name = lookup
+    # Group history always uses every stored source for one canonical BLE
+    # address. The merge switch controls device charts; a group card already
+    # counts the address once, so its history must not be shorter than the
+    # local device's history.
+    merge = True
+    by_canonical = {}
+    for entry in by_id.values():
+        canonical = _canonical_address(entry.get("id"))
+        if canonical:
+            by_canonical.setdefault(canonical, []).append(entry)
+    grouped, order = {}, []
+    for member in g.get("members") or []:
+        entry = by_id.get(member) or by_name.get(member)
+        if not entry:
+            continue
+        canonical = _canonical_address(entry.get("id") or member)
+        if canonical not in grouped:
+            grouped[canonical] = []
+            order.append(canonical)
+        grouped[canonical].append((member, entry))
+    sources, seen = [], set()
+    for canonical in order:
+        entries = grouped[canonical]
+        name, primary = max(entries, key=lambda item: _entry_rank(item[1]))
+        candidates = by_canonical.get(canonical, [primary]) if merge else [primary]
+        # Local first, then remote; local rows win on a duplicate timestamp.
+        candidates = sorted(
+            candidates,
+            key=lambda item: (0 if (item.get("server") or "local") == "local"
+                              else 1, str(item.get("server") or ""),
+                              str(item.get("id") or "")))
+        parts, part_keys = [], set()
+        for candidate in candidates:
+            part = _history_part(candidate, canonical, name)
+            key = (part["server"], part["id"])
+            if key in part_keys:
+                continue
+            part_keys.add(key)
+            parts.append(part)
+        primary_part = _history_part(primary, canonical, name)
+        source = {"canonical": canonical, "id": primary_part["id"],
+                  "name": primary_part["name"], "server": primary_part["server"],
+                  "server_name": primary_part["server_name"],
+                  "logger": primary_part["logger"],
+                  "memory": primary_part["memory"],
+                  "data": primary_part["data"], "parts": parts}
+        sources.append(source)
+        seen.add(canonical)
+    # Keep unresolved members in the frame so `partial` matches live aggregate().
+    resolved_names = {str(name) for entries in grouped.values()
+                      for name, _entry in entries}
+    for member in g.get("members") or []:
+        if str(member) in resolved_names:
+            continue
+        canonical = str(member).strip().upper()
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        sources.append({"canonical": canonical, "id": None, "name": str(member),
+                        "server": None, "server_name": None, "logger": None,
+                        "memory": [], "data": {}})
+    return sources
+
+
+def _history_part_bounds(part: dict):
+    logger = part.get("logger")
+    if logger is not None:
+        first, last = _history_csv_bounds(logger)
+        if first is not None and last is not None:
+            return first, last
+    memory = part.get("memory") or []
+    if memory:
+        return memory[0][0], memory[-1][0]
+    sid = part.get("server")
+    if not sid or sid == "local" or _REMOTE_ARCHIVE is None:
+        return None, None
+    ident = str(part.get("id") or "")
+    _sid, addr = split_device_id(ident)  # namespace already known as `sid`
+    return _REMOTE_ARCHIVE.bounds(sid, addr, "device")
+
+
+def _history_source_bounds(source: dict):
+    parts = source.get("parts") or [source]
+    spans = [_history_part_bounds(part) for part in parts]
+    spans = [(first, last) for first, last in spans
+             if first is not None and last is not None]
+    if not spans:
+        return None, None
+    return min(span[0] for span in spans), max(span[1] for span in spans)
+
+
+def _memory_record(point: list, data: dict) -> dict | None:
+    """Legacy in-memory chart point -> a raw record for derived history."""
+    if not isinstance(point, (list, tuple)) or len(point) < 4:
+        return None
+    try:
+        ts = float(point[0])
+        pack_v = float(point[1])
+        current = float(point[2])
+        soc = int(float(point[3]))
+    except (TypeError, ValueError):
+        return None
+    record = {
+        "ts": ts, "pack_v": pack_v, "current_a": current,
+        "power_w": pack_v * current, "soc": soc,
+        "soh": data.get("soh"),
+        "rem_ah": data.get("remaining_ah"),
+        "fcc_ah": data.get("fcc_ah"),
+        "cell_temp": data.get("cell_temp_c"),
+        "mos_temp": data.get("mos_temp_c"),
+        "cycles": data.get("cycles"),
+        "discharged_ah": data.get("discharged_ah"),
+        "balance": None, "bms_state": data.get("bms_state"),
+        "full_charge": (1 if data.get("full_charge") else
+                        0 if data.get("full_charge") is False else None),
+        "status_raw": data.get("status_raw"),
+    }
+    for index, value in enumerate(point[4:20], start=1):
+        try:
+            record[f"cell{index}"] = float(value)
+        except (TypeError, ValueError):
+            continue
+    return record
+
+
+def _history_part_records(part: dict, start: float, end: float,
+                          *, chart: bool = False,
+                          chart_limit: int | None = None) -> list:
+    """Stored rows plus the in-memory tail for one physical source.
+
+    ``chart`` asks only for the columns a group chart needs.  Every backend
+    implements that as a slim range read, so the data layer stays independent
+    of CSV/SQLite details.
+    """
+    rows, last_stored = [], None
+    logger = part.get("logger")
+    if logger is not None:
+        if chart and hasattr(logger, "chart_rows"):
+            rows = list(logger.chart_rows(start, end, chart_limit))
+        elif hasattr(logger, "rows"):
+            rows = list(logger.rows(start, end))
+        else:
+            for ts, line in _iter_history_csv(logger, start, end):
+                values = _csv_row_values(line)
+                if values is not None:
+                    values[0] = round(ts, 1)
+                    rows.append(_sample_record(values))
+        if rows:
+            last_stored = max(float(row.get("ts") or 0) for row in rows)
+    elif not part.get("server") or part.get("server") == "local":
+        rows = []
+    elif _REMOTE_ARCHIVE is not None:
+        ident = str(part.get("id") or "")
+        sid = part.get("server")
+        _sid, addr = split_device_id(ident)
+        if chart and hasattr(_REMOTE_ARCHIVE, "chart_rows"):
+            rows = list(_REMOTE_ARCHIVE.chart_rows(
+                sid, addr, "device", start, end, chart_limit))
+        else:
+            rows = list(_REMOTE_ARCHIVE.read_rows(
+                sid, addr, "device", start, end))
+    for point in part.get("memory") or []:
+        try:
+            ts = float(point[0])
+        except (IndexError, TypeError, ValueError):
+            continue
+        if ts < start or ts > end:
+            continue
+        if last_stored is not None and ts <= last_stored:
+            continue
+        record = _memory_record(point, part.get("data") or {})
+        if record is not None:
+            rows.append(record)
+    rows.sort(key=lambda row: float(row.get("ts") or 0))
+    return rows
+
+
+def _history_source_records(source: dict, start: float, end: float,
+                            *, chart: bool = False,
+                            chart_limit: int | None = None) -> list:
+    """Merge rows of every source for one canonical member (local first)."""
+    parts = source.get("parts") or [source]
+    if len(parts) == 1:
+        return _history_part_records(parts[0], start, end, chart=chart,
+                                     chart_limit=chart_limit)
+    merged = {}
+    for part in parts:
+        for row in _history_part_records(part, start, end, chart=chart,
+                                         chart_limit=chart_limit):
+            try:
+                key = round(float(row.get("ts") or 0), 1)
+            except (TypeError, ValueError):
+                continue
+            merged.setdefault(key, row)
+    return [merged[key] for key in sorted(merged)]
+
+
+def _last_record_at_or_before(records: list, times: list, ts: float):
+    index = bisect.bisect_right(times, ts) - 1
+    return records[index] if index >= 0 else None
+
+
+def _nearest_record(records: list, times: list, ts: float):
+    """Closest stored/bucketed sample; bucketed rows sit at bucket midpoints."""
+    index = bisect.bisect_left(times, ts)
+    if index <= 0:
+        return records[0] if records else None
+    if index >= len(times):
+        return records[-1] if records else None
+    before, after = times[index - 1], times[index]
+    return records[index - 1] if ts - before <= after - ts else records[index]
+
+
+def _median_spacing(times: list) -> float:
+    if len(times) < 2:
+        return 0.0
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+    return gaps[len(gaps) // 2] if gaps else 0.0
+
+
+def _group_history_step() -> float:
+    return max(1.0, float(LOG_INTERVAL or 0.0),
+               float(POLL_INTERVAL or 0.0))
+
+
+def _group_history_tolerance(step: float) -> float:
+    poll = max(0.0, float(POLL_INTERVAL or 0.0))
+    return max(5.0, min(60.0, max(poll * 3.0, step * 1.5)))
+
+
+def group_history_range(sources: list, window: float,
+                        frm: float | None, to_ts: float | None):
+    """(start, end, bounds) for a derived group series."""
+    spans = [_history_source_bounds(source) for source in sources]
+    spans = [(first, last) for first, last in spans
+             if first is not None and last is not None]
+    if not spans:
+        return None, None, None
+    first = min(span[0] for span in spans)
+    last = max(span[1] for span in spans)
+    ranged = frm is not None or to_ts is not None
+    if ranged:
+        start = first if frm is None else float(frm)
+        end = last if to_ts is None else float(to_ts)
+        start, end = max(start, first), min(end, last)
+    elif window and window > 0:
+        start, end = max(first, last - float(window)), last
+    else:
+        start, end = first, last
+    if end < start:
+        return None, None, None
+    return start, end, {"from": first, "to": last}
+
+
+def _group_history_grid(start: float, end: float, step: float) -> list:
+    first = math.ceil((start - 1e-9) / step) * step
+    if first > end:
+        return [round(start, 1)] if start <= end else []
+    count = int(math.floor((end - first) / step)) + 1
+    points = [round(first + index * step, 1) for index in range(max(0, count))]
+    # The newest row does not have to land on a grid multiple; keep it.
+    if points and end - points[-1] > 1e-6 and end - points[-1] <= step:
+        points.append(round(end, 1))
+    return points
+
+
+def _group_anchor_end(sources: list, start: float, end: float):
+    """End of the newest continuous run, without building the whole grid."""
+    tolerance = _group_history_tolerance(_group_history_step())
+    probe_start = max(start, end - max(3 * 86400.0, float(tolerance)))
+    best = None
+    for source in sources:
+        records = _history_source_records(source, probe_start, end,
+                                          chart=True)
+        if not records:
+            continue
+        candidate = float(records[-1].get("ts") or 0)
+        if len(records) >= 2:
+            previous = float(records[-2].get("ts") or 0)
+            if candidate - previous > tolerance:
+                candidate = previous
+        if best is None or candidate > best:
+            best = candidate
+    return best
+
+
+def _usable_record(row: dict) -> float:
+    rem = float(row.get("rem_ah") or 0.0)
+    fcc = float(row.get("fcc_ah") or 0.0)
+    if fcc > 0 and rem > fcc:
+        soc = row.get("soc")
+        if isinstance(soc, (int, float)) and 0 <= soc <= 100:
+            return soc / 100.0 * fcc
+        return fcc
+    return rem
+
+
+def group_history_points(g: dict, sources: list, start: float, end: float,
+                         max_points: int = MAX_POINTS) -> list:
+    """Lightweight group chart points: no per-point member DTOs/sources."""
+    base_step = _group_history_step()
+    tolerance = _group_history_tolerance(base_step)
+    span = max(0.0, end - start)
+    limit = max(1, int(max_points))
+    step = (span / limit if span / base_step > limit else base_step)
+    series = []
+    for source in sources:
+        records = _history_source_records(
+            source, start - tolerance, end, chart=True,
+            chart_limit=MAX_POINTS * 2)
+        times = [float(row.get("ts") or 0) for row in records]
+        series.append((records, times, _median_spacing(times)))
+    mode = g.get("mode")
+    points = []
+    for ts in _group_history_grid(start, end, step):
+        live = []
+        for records, times, spacing in series:
+            # Raw rows keep the historical "last sample at or before" rule so a
+            # lone newest sample still triggers the anchor fallback.  Coarse
+            # bucket rows are represented by their midpoint, so the nearest
+            # bucket is the correct sample there.
+            coarse = spacing > _group_history_step() * 2
+            record = (_nearest_record(records, times, ts) if coarse
+                      else _last_record_at_or_before(records, times, ts))
+            if record is None:
+                continue
+            record_ts = float(record.get("ts") or 0)
+            allowed = (max(tolerance, min(step * 0.75, spacing * 0.75))
+                       if coarse else tolerance)
+            if abs(ts - record_ts) <= allowed:
+                live.append(record)
+        if not live:
+            continue
+        pack = sum(float(row.get("pack_v") or 0.0) for row in live)
+        current = sum(float(row.get("current_a") or 0.0) for row in live)
+        remaining = sum(_usable_record(row) for row in live)
+        fcc = sum(float(row.get("fcc_ah") or 0.0) for row in live)
+        if mode == "series":
+            current /= len(live)
+            remaining = min(_usable_record(row) for row in live)
+            fcc = min(float(row.get("fcc_ah") or 0.0) for row in live)
+        else:
+            pack /= len(live)
+        soc = round(remaining / fcc * 100) if fcc > 0 else 0
+        points.append([round(ts, 1), round(pack, 3), round(current, 2), soc])
+    return points
+
+
+def group_history_frames(g: dict, sources: list, start: float, end: float,
+                         max_frames: int | None = None) -> list:
+    """[(ts, group frame)] derived from current members' stored history."""
+    base_step = _group_history_step()
+    tolerance = _group_history_tolerance(base_step)
+    span = max(0.0, end - start)
+    limit = max(1, int(max_frames or GROUP_HISTORY_MAX_FRAMES))
+    step = (span / limit if span / base_step > limit else base_step)
+    series = []
+    for source in sources:
+        records = _history_source_records(source, start - tolerance, end)
+        times = [float(row.get("ts") or 0) for row in records]
+        series.append((source, records, times))
+    synthetic = {"id": g.get("id"), "name": g.get("name"), "mode": g.get("mode"),
+                 "members": [source["canonical"] for source in sources]}
+    frames = []
+    for ts in _group_history_grid(start, end, step):
+        entries = {}
+        for source, records, times in series:
+            record = _last_record_at_or_before(records, times, ts)
+            entry = {"id": source["canonical"], "name": source["name"],
+                     "server": source["server"],
+                     "server_name": source["server_name"],
+                     "connected": False, "updated": None, "data": {}}
+            if record is not None:
+                record_ts = float(record.get("ts") or 0)
+                entry["connected"] = ts - record_ts <= tolerance
+                entry["updated"] = record_ts
+                entry["data"] = data_from_sample_row(record)
+            entries[source["canonical"]] = entry
+        frame = aggregate(synthetic, (entries, {}), alerts=False, now=ts)
+        if frame.get("online") and frame.get("pack_mv") is not None:
+            frames.append((ts, frame))
+    return frames
+
+
+def _collect_points(points: list, start: float, end: float,
+                    max_points: int = MAX_POINTS):
+    """`_collect_history()` over already decoded chart points."""
+    raw, buckets, step = [], None, 0.0
+    seen_from = seen_to = None
+    span = max(0.001, end - start)
+    for point in points:
+        ts = point[0]
+        if ts < start or ts > end:
+            continue
+        if seen_from is None:
+            seen_from = ts
+        seen_to = ts
+        if buckets is None:
+            raw.append(point)
+            if len(raw) > max_points:
+                step = span / max(1, max_points - 1)
+                buckets = {}
+                for item in raw:
+                    _add_bucket(buckets, item, start, step)
+                raw = None
+        else:
+            _add_bucket(buckets, point, start, step)
+    if buckets is None:
+        return raw, 0.0, seen_from, seen_to
+    out = []
+    for index in sorted(buckets):
+        count, pack_sum, cur_sum, soc_sum, cell_sums, cell_counts = buckets[index]
+        row = [round(start + (index + 0.5) * step, 1),
+               round(pack_sum / count, 3), round(cur_sum / count, 3),
+               round(soc_sum / count)]
+        row.extend(round(total / cells, 3)
+                   for total, cells in zip(cell_sums, cell_counts) if cells)
+        out.append(row)
+    return out, step, seen_from, seen_to
+
+
+def legacy_group_logger(gid: str):
+    """Read-only access to the old per-group log, kept as a history fallback."""
+    for root in _csv_roots():
+        logger = CsvLog(root / f"group-{gid}.csv")
+        if logger.files():
+            return logger
+    # Storage-backend migrations kept the original monthly CSVs under the CSV
+    # backup directory (and, before the layout refactor, data/backup-*).
+    backups = list(csv_backup_dir().glob("*"))
+    backups += list(DATA_DIR.glob("backup-*"))
+    for backup in sorted({path for path in backups if path.is_dir()},
+                         reverse=True):
+        logger = CsvLog(backup / f"group-{gid}.csv")
+        if logger.files():
+            return logger
+    store = local_storage()
+    if store is not None and hasattr(store, "find_series"):
+        base = f"group-{gid}"
+        if store.find_series(base):
+            return SqliteLogger(store, base, "group")
+    return None
+
+
+def _history_source_versions(sources: list) -> tuple:
+    """Change markers for every stored source of a derived group read."""
+    out = []
+    for source in sources:
+        parts = source.get("parts") or [source]
+        part_versions = []
+        for part in parts:
+            logger = part.get("logger")
+            version = None
+            if logger is not None and hasattr(logger, "version"):
+                try:
+                    version = logger.version()
+                except Exception:
+                    version = None
+            if version is None:
+                sid = part.get("server")
+                if sid and sid != "local" and _REMOTE_ARCHIVE is not None:
+                    ident = str(part.get("id") or "")
+                    _sid, addr = split_device_id(ident)
+                    try:
+                        version = ("revision", _REMOTE_ARCHIVE.revision(
+                            sid, addr, "device"))
+                    except Exception:
+                        version = None
+            if version is None:
+                memory = part.get("memory") or []
+                version = ("memory", len(memory),
+                           memory[-1][0] if memory else None)
+            part_versions.append((part.get("server"), str(part.get("id") or ""),
+                                  version))
+        out.append((source.get("canonical"), tuple(part_versions)))
+    return tuple(out)
+
+
+def _group_history_cache_key(g: dict, sources: list, window: int,
+                             frm: float | None, to_ts: float | None) -> tuple:
+    return (str(g.get("id") or ""), str(g.get("mode") or ""),
+            tuple(str(m) for m in (g.get("members") or [])),
+            int(window or 0), frm, to_ts, _history_source_versions(sources))
+
+
+def _group_history_lock(key: tuple) -> threading.Lock:
+    with GROUP_HISTORY_CACHE_LOCK:
+        lock = GROUP_HISTORY_KEY_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            GROUP_HISTORY_KEY_LOCKS[key] = lock
+        if len(GROUP_HISTORY_KEY_LOCKS) > GROUP_HISTORY_CACHE_MAX * 2:
+            keep = set(GROUP_HISTORY_CACHE)
+            for old in [item for item in GROUP_HISTORY_KEY_LOCKS
+                        if item not in keep][:GROUP_HISTORY_CACHE_MAX]:
+                GROUP_HISTORY_KEY_LOCKS.pop(old, None)
+        return lock
+
+
+def _group_history_cached(key: tuple):
+    now = time.monotonic()
+    with GROUP_HISTORY_CACHE_LOCK:
+        item = GROUP_HISTORY_CACHE.get(key)
+        if item is not None and item[0] > now:
+            return item[1]
+        if item is not None:
+            GROUP_HISTORY_CACHE.pop(key, None)
+    return None
+
+
+def _group_history_store(key: tuple, payload: dict):
+    now = time.monotonic()
+    with GROUP_HISTORY_CACHE_LOCK:
+        if len(GROUP_HISTORY_CACHE) >= GROUP_HISTORY_CACHE_MAX:
+            for stale in [item for item, entry in GROUP_HISTORY_CACHE.items()
+                          if entry[0] <= now]:
+                GROUP_HISTORY_CACHE.pop(stale, None)
+            while len(GROUP_HISTORY_CACHE) >= GROUP_HISTORY_CACHE_MAX:
+                GROUP_HISTORY_CACHE.pop(next(iter(GROUP_HISTORY_CACHE)), None)
+        GROUP_HISTORY_CACHE[key] = (now + GROUP_HISTORY_TTL, payload)
+
+
+def group_history_payload(g: dict, sources: list, window: int,
+                          frm: float | None, to_ts: float | None) -> dict:
+    """Cached, single-flight derived group chart payload.
+
+    The browser polls group charts every 2 s.  Without this, two overlapping
+    requests (or two dashboard tabs) each re-read every member's raw history.
+    """
+    key = _group_history_cache_key(g, sources, window, frm, to_ts)
+    cached = _group_history_cached(key)
+    if cached is not None:
+        return cached
+    lock = _group_history_lock(key)
+    with lock:
+        cached = _group_history_cached(key)
+        if cached is not None:
+            return cached
+        payload = _group_history_payload_uncached(g, sources, window, frm, to_ts)
+        _group_history_store(key, payload)
+        return payload
+
+
+def _group_history_payload_uncached(g: dict, sources: list, window: int,
+                                    frm: float | None, to_ts: float | None) -> dict:
+    start, end, bounds = group_history_range(sources, window, frm, to_ts)
+    if start is None:
+        return {"points": [], "from": None, "to": None, "step": 0,
+                "bounds": bounds}
+    points = group_history_points(g, sources, start, end,
+                                  max_points=MAX_POINTS * 2)
+    if window and window > 0 and len(points) < 2 and bounds:
+        # A lone newest sample after a long outage must not hide the last
+        # continuous run behind an empty window. Cache the resolved anchor:
+        # otherwise an empty selected group rescans member history every 2 s.
+        key = (g.get("id"), g.get("mode"),
+               tuple(sorted(source["canonical"] for source in sources)))
+        effective, cached = _anchor_cache_get(key)
+        if not cached:
+            effective = _group_anchor_end(
+                sources, bounds["from"], end)
+            _anchor_cache_put(key, effective)
+        if effective is not None and effective < end:
+            start = max(bounds["from"], effective - float(window))
+            end = effective
+            points = group_history_points(g, sources, start, end,
+                                          max_points=MAX_POINTS * 2)
+    # Compatibility fallback: the pre-derived group log may cover periods that
+    # the current member histories no longer reproduce (e.g. a removed member).
+    if "/" not in str(g.get("id") or ""):
+        legacy = legacy_group_logger(str(g.get("id") or ""))
+        if legacy is not None:
+            old = legacy.history(window, frm, to_ts) or {}
+            old_points = old.get("points") or []
+            if old_points:
+                merged = {round(float(point[0]), 1): point
+                          for point in old_points}
+                for point in points:
+                    merged[round(float(point[0]), 1)] = point
+                points = [merged[key] for key in sorted(merged)]
+                old_bounds = old.get("bounds") or {}
+                old_from = old_bounds.get("from")
+                old_to = old_bounds.get("to")
+                if old_from is None:
+                    try:
+                        old_from = float(old_points[0][0])
+                        old_to = float(old_points[-1][0])
+                    except (IndexError, TypeError, ValueError):
+                        old_from = old_to = None
+                if old_from is not None:
+                    start = min(start, float(old_from))
+                    end = max(end, float(old_to))
+                    if bounds is None:
+                        bounds = {"from": float(old_from),
+                                  "to": float(old_to)}
+                    else:
+                        bounds = {"from": min(bounds["from"],
+                                              float(old_from)),
+                                  "to": max(bounds["to"],
+                                            float(old_to))}
+    points, step, seen_from, seen_to = _collect_points(points, start, end)
+    return {"points": points, "from": seen_from, "to": seen_to,
+            "step": step, "bounds": bounds}
+
+
+def group_frame_data(frame: dict) -> dict:
+    """Derived group frame -> the decoded payload shape used by CSV export."""
+    return {"pack_mv": frame.get("pack_mv") or 0, "cells_mv": [],
+            "current_a": frame.get("current_a") or 0,
+            "power_w": frame.get("power_w") or 0,
+            "soc": frame.get("soc") or 0,
+            "soh": frame.get("soh"),
+            "remaining_ah": frame.get("remaining_ah") or 0,
+            "fcc_ah": frame.get("fcc_ah") or 0,
+            "cell_temp_c": frame.get("cell_temp_c"),
+            "mos_temp_c": frame.get("mos_temp_c"),
+            "cycles": frame.get("cycles") or 0,
+            "discharged_ah": frame.get("discharged_ah") or 0,
+            "balance_cells": [], "bms_state": None, "full_charge": None,
+            "status_raw": None}
+
+
+def _group_frame_sample(ts: float, frame: dict) -> list:
+    return [round(ts, 1), round((frame.get("pack_mv") or 0) / 1000, 3),
+            round(frame.get("current_a") or 0, 3),
+            round(frame.get("power_w") or 0, 2), frame.get("soc"),
+            frame.get("soh"), frame.get("remaining_ah"), frame.get("fcc_ah"),
+            frame.get("cell_temp_c"), frame.get("mos_temp_c"),
+            frame.get("cycles"), frame.get("discharged_ah")] + \
+           [None] * 16 + [None, None, None, None]
+
+
+def group_history_rows_payload(g: dict, sources: list,
+                               from_ts: float | None = None,
+                               to_ts: float | None = None,
+                               after: float | None = None,
+                               limit: int | None = 5000) -> dict:
+    start, end, bounds = group_history_range(sources, 0, from_ts, to_ts)
+    if start is None:
+        return {"id": g.get("id"), "kind": "group",
+                "columns": list(SAMPLE_FIELDS), "rows": [], "from": None,
+                "to": None, "bounds": bounds, "next": None, "has_more": False}
+    if after is not None and after >= start:
+        start = after
+    cap = min(int(limit) + 1, GROUP_HISTORY_PAGE_MAX) if limit else \
+        GROUP_HISTORY_PAGE_MAX
+    frames = group_history_frames(g, sources, start, end, max_frames=cap)
+    rows = [_group_frame_sample(ts, frame) for ts, frame in frames
+            if after is None or ts > after]
+    has_more = (limit is not None and len(rows) > limit) or (
+        len(frames) >= cap and frames and frames[-1][0] < end)
+    if has_more and limit is not None and len(rows) > limit:
+        rows = rows[:limit]
+    next_cursor = rows[-1][0] if has_more and rows else None
+    return {"id": g.get("id"), "kind": "group", "columns": list(SAMPLE_FIELDS),
+            "rows": rows, "from": start if rows else None,
+            "to": end if rows else None, "bounds": bounds,
+            "next": next_cursor, "has_more": has_more}
 
 
 def migrate_group_members() -> bool:
@@ -2350,6 +4721,8 @@ def _store_remote(sid: str, srv: dict, res: dict | None = None,
             REMOTE[sid] = {**prev, **res, "id": sid, "name": srv["name"],
                            "url": srv["url"], "status": "online", "error": None,
                            "checked": time.time(), "failures": 0}
+            if prev.get("status") != "online" and _REMOTE_SYNC is not None:
+                _REMOTE_SYNC.wake(sid)
         else:
             REMOTE[sid] = {**prev, "id": sid, "name": srv["name"],
                            "url": srv["url"], "status": "offline",
@@ -2357,6 +4730,125 @@ def _store_remote(sid: str, srv: dict, res: dict | None = None,
                            "checked": time.time(), "failures": 0,
                            "data": prev.get("data") or _remote_empty(),
                            "about": prev.get("about") or {}}
+
+
+def _live_sample_valid(data: dict) -> bool:
+    """A snapshot needs a real pack voltage; empty poll results are not samples.
+
+    A remote group can be present with `data: {}` for one poll (a member went
+    missing while the group was being rebuilt). Archiving that as 0 V puts a
+    false drop into the chart, so it is ignored and the last good card stays.
+    """
+    if not isinstance(data, dict):
+        return False
+    try:
+        return float(data.get("pack_mv") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _live_sample_row(data: dict, ts: float) -> dict:
+    """Decoded live payload -> the one sample-row shape used by SQLite/CSV."""
+    cells = list(data.get("cells_mv") or [])
+    balance = data.get("balance_cells")
+    if balance is None:
+        mask = int(data.get("balance_mask") or 0)
+        balance = [i + 1 for i in range(len(cells)) if mask & (1 << i)]
+    return {
+        "ts": float(ts),
+        "pack_v": (data.get("pack_mv") or 0) / 1000.0,
+        "current_a": data.get("current_a"),
+        "power_w": data.get("power_w"),
+        "soc": data.get("soc"),
+        "soh": data.get("soh"),
+        "rem_ah": data.get("remaining_ah"),
+        "fcc_ah": data.get("fcc_ah"),
+        "cell_temp": data.get("cell_temp_c"),
+        "mos_temp": data.get("mos_temp_c"),
+        "cycles": data.get("cycles"),
+        "discharged_ah": data.get("discharged_ah"),
+        "cells": [round(value / 1000.0, 3) for value in cells[:16]],
+        "balance": " ".join(str(value) for value in (balance or [])),
+        "bms_state": data.get("bms_state"),
+        "full_charge": data.get("full_charge"),
+        "status_raw": data.get("status_raw"),
+    }
+
+
+def _archive_remote_snapshot(servers: list):
+    """Write every new remote device/group snapshot, independent of history sync."""
+    archive = _REMOTE_ARCHIVE
+    if archive is None:
+        return
+    for srv in servers:
+        sid = srv["id"]
+        state = REMOTE.get(sid) or {}
+        if state.get("status") != "online":
+            continue
+        payload = state.get("data") or {}
+        for kind, items in (("device", payload.get("devices") or []),
+                            ("group", payload.get("groups") or [])):
+            for item in items:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                try:
+                    ts = float(item.get("updated") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if ts <= 0:
+                    continue
+                device_id = str(item["id"])
+                key = (sid, device_id, kind)
+                if _ARCHIVED_LATEST.get(key) == ts:
+                    continue
+                data = item.get("data") or {}
+                if not _live_sample_valid(data):
+                    continue
+                # Group history is derived from member device rows.  Keep the
+                # latest card payload for an offline dashboard, but do not add
+                # unused group samples to the archive.
+                if kind != "group":
+                    archive.append(sid, device_id, kind,
+                                   [_live_sample_row(data, ts)])
+                archive.upsert_latest(sid, device_id, kind, ts, item)
+                _ARCHIVED_LATEST[key] = ts
+
+
+def _entry_live(entry: dict, now: float | None = None,
+                interval: float = 2.0) -> bool:
+    if not entry.get("connected"):
+        return False
+    try:
+        updated = float(entry.get("updated"))
+    except (TypeError, ValueError):
+        return False
+    now = time.time() if now is None else float(now)
+    return now - updated <= max(10.0, float(interval) * 3.0)
+
+
+def load_remote_archive_cache():
+    """Show archived remote cards after a restart, before the first poll."""
+    archive = _REMOTE_ARCHIVE
+    if archive is None:
+        return
+    for srv in configured_servers():
+        sid = srv["id"]
+        if sid == "local" or sid in REMOTE:
+            continue
+        items = archive.latest_items(sid)
+        if not items:
+            continue
+        devices = [item for item in items if item.get("kind") == "device"]
+        groups = [item for item in items if item.get("kind") == "group"]
+        latest_ts = max((float(item.get("updated") or 0) for item in items),
+                        default=0)
+        REMOTE[sid] = {
+            "id": sid, "name": srv["name"], "url": srv["url"],
+            "status": "offline", "error": None, "checked": 0, "failures": 0,
+            "data": {"ts": latest_ts, "devices": devices, "groups": groups,
+                     "scan": {"ts": 0, "items": [], "seen": []}},
+            "about": {},
+        }
 
 
 def remote_visibility():
@@ -2469,6 +4961,41 @@ def remote_groups(visibility=None) -> list:
     return out
 
 
+def remote_group_snapshot(sid: str, addr: str):
+    """Synthetic local-style group for a remote group's shared members."""
+    payload = (REMOTE.get(sid) or {}).get("data") or {}
+    group = next((g for g in payload.get("groups") or []
+                  if str(g.get("id") or "") == str(addr)), None)
+    if not isinstance(group, dict):
+        return None
+    members = []
+    for member in group.get("members") or []:
+        text = str(member or "")
+        if not text:
+            continue
+        members.append(text if "/" in text else f"{sid}/{text}")
+    if not members:
+        data = group.get("data") or {}
+        for member in data.get("members") or []:
+            text = str((member or {}).get("id") or "")
+            if text:
+                members.append(text if "/" in text else f"{sid}/{text}")
+    if not members:
+        return None
+    return {"id": f"{sid}/{addr}", "name": group.get("name"),
+            "mode": group.get("mode")
+            or (group.get("data") or {}).get("mode") or "parallel",
+            "members": members}
+
+
+def remote_group_history_context(sid: str, addr: str):
+    with LOCK:
+        group_copy = remote_group_snapshot(sid, addr)
+        if group_copy is None:
+            return None, []
+        return group_copy, group_history_sources(group_copy)
+
+
 def _remote_forget(active_ids):
     with LOCK:
         for sid in list(REMOTE):
@@ -2502,6 +5029,8 @@ def _poll_remotes_once():
                 REMOTE[sid] = {**prev, **res, "id": sid, "name": srv["name"],
                                "url": srv["url"], "status": "online", "error": None,
                                "checked": now, "failures": 0}
+                if prev.get("status") != "online" and _REMOTE_SYNC is not None:
+                    _REMOTE_SYNC.wake(sid)
             else:
                 failures = int(prev.get("failures") or 0) + 1
                 status = prev.get("status") or "starting"
@@ -2515,14 +5044,10 @@ def _poll_remotes_once():
                                "checked": now, "failures": failures,
                                "data": prev.get("data") or _remote_empty(),
                                "about": prev.get("about") or {}}
-        if any(any("/" in str(m) for m in g["members"]) for g in GROUPS):
-            logs = refresh_groups(now, device_lookup(visibility, merge=merge_same_device()))
-        else:
-            lookup = device_lookup(visibility, merge=merge_same_device())
-            for g in GROUPS:
-                g["data"] = aggregate(g, lookup)
-    for logger, data, ts in logs:
-        logger.append(data, ts)
+        lookup = device_lookup(merge=merge_same_device())
+        for g in GROUPS:
+            g["data"] = aggregate(g, lookup)
+    _archive_remote_snapshot(servers)
 
 
 def remote_poll_loop():
@@ -2645,6 +5170,11 @@ def servers_payload(include_secret: bool = False) -> list:
                         scan_allowed=not scan_reason, scan_reason=scan_reason,
                         version=about.get("version"),
                         app=about.get("name"))
+            if _REMOTE_ARCHIVE is not None:
+                item["archive"] = (_REMOTE_SYNC.status_for(srv["id"])
+                                   if _REMOTE_SYNC is not None
+                                   else _REMOTE_ARCHIVE.archive_status(
+                                       srv["id"], counts=False))
         if include_secret and srv["id"] == "local":
             item["token"] = (get_config().get("server") or {}).get("token", "")
         elif not include_secret:
@@ -2704,6 +5234,12 @@ def public_devices(visibility=None, include_hidden=False, merge: bool = False,
         if logical:
             item = service.apply(item, logical.get(addr.upper()), snapshots)
         out.append(item)
+    now = time.time()
+    try:
+        poll_interval = float((get_config().get("servers") or {}).get(
+            "pollIntervalSec") or 2.0)
+    except (TypeError, ValueError):
+        poll_interval = 2.0
     for sid, st in REMOTE.items():
         online = st.get("status") == "online"
         sname = st.get("name") or server_label(sid)
@@ -2719,17 +5255,24 @@ def public_devices(visibility=None, include_hidden=False, merge: bool = False,
                 continue
             if visible_devices is not None and addr not in visible_devices:
                 continue
-            item = dict(d)
+            live = online and _entry_live(d, now, poll_interval)
+            stored = None
+            if not live and _REMOTE_ARCHIVE is not None:
+                stored = _REMOTE_ARCHIVE.latest_item(sid, addr, "device")
+            item = dict(stored or d)
             item["id"] = f"{sid}/{addr}"
             item["address"] = addr
             item["kind"] = "device"
             item["remote"] = True
             item["server"] = sid
             item["server_name"] = sname
-            if not online:
+            if not live:
                 item["connected"] = False
-                item["error"] = "server offline"
-                item["error_detail"] = st.get("error")
+                item["archived"] = True
+                item["error"] = item.get("error") or "archived"
+                if not online:
+                    item["error"] = "server offline"
+                    item["error_detail"] = st.get("error")
             if logical:
                 item = service.apply(item, logical.get(addr.upper()), snapshots)
             out.append(item)
@@ -2887,19 +5430,25 @@ def merged_scan(local_items, local_seen) -> dict:
 # -------------------------------------------------------------------- ble ---
 
 def load_ignored():
-    if not IGNORED_FILE.exists():
-        return
-    try:
-        data = json.loads(IGNORED_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            IGNORED.update(str(x) for x in data)
-    except (OSError, ValueError) as exc:
-        print(f"[-] ignored.json: {exc}")
+    data = storage_meta_get("ignored")
+    if data is None:
+        if not IGNORED_FILE.exists():
+            return
+        try:
+            data = json.loads(IGNORED_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"[-] ignored.json: {exc}")
+            return
+    if isinstance(data, list):
+        IGNORED.update(str(x) for x in data)
 
 
 def save_ignored():
+    data = sorted(IGNORED)
+    if storage_meta_set("ignored", data):
+        return
     try:
-        IGNORED_FILE.write_text(json.dumps(sorted(IGNORED), ensure_ascii=False, indent=2),
+        IGNORED_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2),
                                 encoding="utf-8")
     except OSError as exc:
         print(f"[-] ignored.json: {exc}")
@@ -2909,16 +5458,19 @@ _last_seen_save = 0.0
 
 
 def load_seen():
-    if not SEEN_FILE.exists():
-        return
-    try:
-        data = json.loads(SEEN_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            for rec in data:
-                if isinstance(rec, dict) and rec.get("address"):
-                    SEEN[rec["address"]] = rec
-    except (OSError, ValueError) as exc:
-        print(f"[-] scan_history.json: {exc}")
+    data = storage_meta_get("seen")
+    if data is None:
+        if not SEEN_FILE.exists():
+            return
+        try:
+            data = json.loads(SEEN_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"[-] scan_history.json: {exc}")
+            return
+    if isinstance(data, list):
+        for rec in data:
+            if isinstance(rec, dict) and rec.get("address"):
+                SEEN[rec["address"]] = rec
 
 
 def save_seen(force=False):
@@ -2929,6 +5481,8 @@ def save_seen(force=False):
     _last_seen_save = now
     with LOCK:
         data = sorted(SEEN.values(), key=lambda r: -r.get("last_seen", 0))
+    if storage_meta_set("seen", data):
+        return
     try:
         SEEN_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError as exc:
@@ -2940,13 +5494,15 @@ _last_values_save = 0.0
 
 def load_last_values():
     """Last good frame per battery, kept between runs so the UI can show it offline."""
-    if not LAST_VALUES_FILE.exists():
-        return
-    try:
-        data = json.loads(LAST_VALUES_FILE.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError) as exc:
-        print(f"[-] last_values.json: {exc}")
-        return
+    data = storage_meta_get("last_values")
+    if data is None:
+        if not LAST_VALUES_FILE.exists():
+            return
+        try:
+            data = json.loads(LAST_VALUES_FILE.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            print(f"[-] last_values.json: {exc}")
+            return
     if not isinstance(data, dict):
         return
     with LOCK:
@@ -2978,6 +5534,8 @@ def save_last_values(force: bool = False):
     _last_values_save = now
     with LOCK:
         data = json.loads(json.dumps(LAST_VALUES))
+    if storage_meta_set("last_values", data):
+        return
     try:
         LAST_VALUES_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1),
                                     encoding="utf-8")
@@ -3008,13 +5566,15 @@ _known_save = 0.0
 
 def load_known_devices():
     """Addresses the user monitors, so their cards survive a restart while offline."""
-    if not DEVICES_FILE.exists():
-        return
-    try:
-        data = json.loads(DEVICES_FILE.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError) as exc:
-        print(f"[-] devices.json: {exc}")
-        return
+    data = storage_meta_get("devices")
+    if data is None:
+        if not DEVICES_FILE.exists():
+            return
+        try:
+            data = json.loads(DEVICES_FILE.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            print(f"[-] devices.json: {exc}")
+            return
     if not isinstance(data, list):
         return
     with LOCK:
@@ -3065,6 +5625,8 @@ def save_known_devices(force: bool = False):
                                                "bms_version": rec.get("bms_version"),
                                                "bms_hardware": rec.get("bms_hardware")}
                               for rec in payload})
+    if storage_meta_set("devices", payload):
+        return
     try:
         DEVICES_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=1),
                                 encoding="utf-8")
@@ -3130,6 +5692,128 @@ async def probe_bluetooth() -> dict:
                                  checked=time.time())
         with LOCK:
             return dict(BT_STATUS)
+
+
+def mark_bluetooth_ok() -> None:
+    """A successful BLE connection proves the local radio is working."""
+    with LOCK:
+        if BT_STATUS.get("ok") is not True:
+            BT_STATUS.update(ok=True, reason=None, message=None,
+                             checked=time.time())
+
+
+BT_PROBE_MIN_GAP = 5.0
+_BT_PROBE = {"running": False, "last": 0.0}
+_BT_PROBE_LOCK = threading.Lock()
+
+
+def request_bluetooth_probe(force: bool = False) -> bool:
+    """Schedule a short radio probe without blocking the caller.
+
+    Only user actions (opening a dialog, scanning) or the startup probe ask for
+    a check. There is no periodic scanning, and overlapping requests share one
+    probe so the app neither slows down nor keeps re-prompting the user.
+    """
+    now = time.time()
+    with _BT_PROBE_LOCK:
+        if _BT_PROBE["running"]:
+            return False
+        if not force and now - float(_BT_PROBE["last"] or 0) < BT_PROBE_MIN_GAP:
+            return False
+        _BT_PROBE["running"] = True
+        _BT_PROBE["last"] = now
+
+    def worker():
+        try:
+            if MAIN_LOOP is not None:
+                asyncio.run_coroutine_threadsafe(
+                    probe_bluetooth(), MAIN_LOOP).result(timeout=10)
+        except Exception as exc:
+            print(f"[-] bluetooth probe: {type(exc).__name__}: {exc}")
+        finally:
+            with _BT_PROBE_LOCK:
+                _BT_PROBE["running"] = False
+
+    threading.Thread(target=worker, daemon=True, name="bt-probe").start()
+    return True
+
+
+def probe_bluetooth_now(timeout: float = 5.0):
+    """Blocking probe for an explicit check endpoint. Returns the status or None."""
+    if MAIN_LOOP is None:
+        return None
+    try:
+        return asyncio.run_coroutine_threadsafe(
+            probe_bluetooth(), MAIN_LOOP).result(timeout=timeout)
+    except Exception as exc:
+        print(f"[-] bluetooth probe: {type(exc).__name__}: {exc}")
+        return None
+
+
+_RADIO_REASONS = {"off": "off", "disabled": "off", "missing": "no_adapter",
+                  "unknown": "unavailable"}
+
+
+def _bluetooth_radio_state(radios, radio_kind, radio_state) -> str:
+    """Map Windows radio objects to on/off/disabled/missing/unknown."""
+    for radio in radios:
+        if radio.kind != radio_kind.BLUETOOTH:
+            continue
+        if radio.state == radio_state.ON:
+            return "on"
+        if radio.state == radio_state.OFF:
+            return "off"
+        if radio.state == radio_state.DISABLED:
+            return "disabled"
+        return "unknown"
+    return "missing"
+
+
+def apply_radio_state(state: str, previous: str | None) -> bool:
+    """Update BT_STATUS from an OS radio state; return True to request a probe."""
+    if state == "on":
+        return previous != "on" and BT_STATUS.get("ok") is not True
+    reason = _RADIO_REASONS.get(state, "unavailable")
+    with LOCK:
+        if BT_STATUS.get("ok") is not False or BT_STATUS.get("reason") != reason:
+            BT_STATUS.update(ok=False, reason=reason, message=state,
+                             checked=time.time())
+    return False
+
+
+async def windows_bluetooth_radio_state():
+    """Read the Windows radio state without scanning; None on other systems."""
+    if sys.platform != "win32":
+        return None
+    try:
+        from winrt.windows.devices.radios import Radio, RadioKind, RadioState
+    except Exception:
+        return None
+    try:
+        radios = await Radio.get_radios_async()
+    except Exception:
+        return None
+    return _bluetooth_radio_state(radios, RadioKind, RadioState)
+
+
+async def bluetooth_radio_watch():
+    """Detect Bluetooth appearing/disappearing via the OS, without scanning.
+
+    Only an off -> on transition triggers one confirmation probe. While the
+    radio is off this loop performs no radio scans, so it does not slow the app
+    down or cause repeated system prompts.
+    """
+    last = None
+    while True:
+        try:
+            state = await windows_bluetooth_radio_state()
+            if state is not None:
+                if apply_radio_state(state, last):
+                    request_bluetooth_probe(force=True)
+                last = state
+        except Exception as exc:
+            print(f"[-] bluetooth radio watch: {type(exc).__name__}: {exc}")
+        await asyncio.sleep(5.0)
 
 
 async def _scan_once() -> list:
@@ -3308,7 +5992,7 @@ def restored_records() -> dict:
             continue
         if not match or name in IGNORED or raw_name in IGNORED:
             continue
-        logger = CsvLog(DATA_DIR / f"{_sanitize_csv_name(name)}.csv")
+        logger = make_logger(_sanitize_csv_name(name))
         found = csv_last_record(logger)
         if found:
             data, ts = found
@@ -3411,6 +6095,10 @@ async def worker(addr: str, name: str):
                 set_entry(addr, connected=True, error=None, error_detail=None,
                           protocol=protocol.id, protocol_label=protocol.label,
                           connected_since=time.time())
+                # A working connection is a cheaper and more reliable radio
+                # check than another scan: the reconnect loop reports Bluetooth
+                # recovery by itself.
+                mark_bluetooth_ok()
                 log_event(f"{label}: connected via {via} ({addr}, {protocol.label})")
                 fails = 0
                 while client.is_connected:
@@ -3440,7 +6128,7 @@ async def worker(addr: str, name: str):
                             if ts - e.get("last_log", 0) >= LOG_INTERVAL:
                                 e["last_log"] = ts
                                 dev_log = (e["logger"], data, ts)
-                            group_logs = refresh_groups(ts, device_lookup(remote_visibility(), merge=merge_same_device()))
+                            refresh_groups(ts, device_lookup(merge=merge_same_device()))
                         save_last_values()
                         if first_frame:
                             save_known_devices(force=True)
@@ -3459,8 +6147,6 @@ async def worker(addr: str, name: str):
                                           f"· {info.get('hardware') or 'hardware ?'}")
                         if dev_log:
                             dev_log[0].append(dev_log[1], dev_log[2])
-                        for lg, gd, gts in group_logs:
-                            lg.append(gd, gts)
                         print(f"[{time.strftime('%H:%M:%S')}] {label}: "
                               f"{data['pack_mv']/1000:.3f}V {data['current_a']:+.2f}A "
                               f"SOC {data['soc']}% "
@@ -3484,6 +6170,14 @@ async def worker(addr: str, name: str):
             detail = bms_ble.describe_error(exc)
             not_found = dev is None and bms_ble.looks_not_found(exc)
             short = "not in range" if not_found else _device_error(exc)
+            if not not_found:
+                reason, message = _bt_failure(exc)
+                if reason != "error":
+                    # A radio failure seen by a worker is as authoritative as a
+                    # scan failure: let the watcher start retrying it.
+                    with LOCK:
+                        BT_STATUS.update(ok=False, reason=reason,
+                                         message=message, checked=time.time())
             set_entry(addr, connected=False, error=short, error_detail=detail,
                       last_error_at=time.time())
             log_event(f"{label}: {'not in range' if not_found else 'connection failed'}: {detail}",
@@ -3530,24 +6224,38 @@ def _csv_base_mtime(base: str) -> float:
     if not base:
         return 0.0
     newest = 0.0
-    for path in DATA_DIR.glob(f"{base}-[0-9][0-9][0-9][0-9]-[0-9][0-9].csv"):
-        try:
-            newest = max(newest, path.stat().st_mtime)
-        except OSError:
-            pass
+    for root in _csv_roots():
+        for path in root.glob(f"{base}-[0-9][0-9][0-9][0-9]-[0-9][0-9].csv"):
+            try:
+                newest = max(newest, path.stat().st_mtime)
+            except OSError:
+                pass
     return newest
 
 
+def _log_base_freshness(base: str) -> float:
+    """Newest stored timestamp for one series, whichever backend is active."""
+    base = _sanitize_csv_name(base)
+    store = local_storage()
+    if store is not None:
+        series_id = store.find_series(base)
+        if series_id is None:
+            return 0.0
+        _first, last = store.bounds(series_id)
+        return float(last or 0.0)
+    return _csv_base_mtime(base)
+
+
 def _resolve_log_base(public: str, original: str, saved: str | None) -> str:
-    """Keep one CSV series attached when only the public name changes."""
+    """Keep one stored series attached when only the public name changes."""
     if saved:
         return _sanitize_csv_name(saved)
     # older devices.json files did not store log_name: keep the most recently
-    # written CSV series, whether it is named after the BMS or the public name
+    # written series, whether it is named after the BMS or the public name
     candidates = [base for base in (original, public) if base]
     if candidates:
-        best = max(candidates, key=_csv_base_mtime)
-        if _csv_base_mtime(best) > 0:
+        best = max(candidates, key=_log_base_freshness)
+        if _log_base_freshness(best) > 0:
             return _sanitize_csv_name(best)
     return _sanitize_csv_name(original or public)
 
@@ -3584,7 +6292,7 @@ async def register_device(address: str, name: str, rssi=None, last: dict | None 
         if address in DEVICES:
             return False
     log_base = _resolve_log_base(public, original, saved.get("log_name"))
-    logger = CsvLog(DATA_DIR / f"{_sanitize_csv_name(log_base)}.csv")
+    logger = make_logger(_sanitize_csv_name(log_base))
     seed_data, seed_updated = {}, None
     if isinstance(last, dict) and isinstance(last.get("data"), dict) and last["data"]:
         seed_data = last["data"]
@@ -3702,6 +6410,22 @@ def serve_static(path: str):
 
 
 
+def _query_float(q, name):
+    try:
+        value = float((q.get(name) or [""])[0])
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _query_int(q, name, default, low, high):
+    try:
+        value = int((q.get(name) or [str(default)])[0])
+    except (TypeError, ValueError):
+        value = default
+    return max(low, min(high, value))
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -3710,13 +6434,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorized(self) -> bool:
         token = str((get_config().get("server") or {}).get("token") or "")
-        if not token or self._is_local():
-            return True
         auth = self.headers.get("Authorization") or ""
         supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
         if not supplied:
             supplied = str(self.headers.get("X-Api-Key") or "").strip()
-        return bool(supplied) and hmac.compare_digest(supplied, token)
+        if not token or self._is_local():
+            ok = True
+        else:
+            ok = bool(supplied) and hmac.compare_digest(supplied, token)
+        if ok:
+            try:
+                CLIENTS.record(self.client_address[0], self.headers,
+                               supplied or None)
+            except Exception:
+                pass
+        return ok
 
     def _send(self, body: bytes, ctype="application/json", code=200):
         try:
@@ -3753,6 +6485,34 @@ class Handler(BaseHTTPRequestHandler):
             self._send(json.dumps(public_config()).encode())
             return
 
+        if url.path == "/api/storage":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            store = local_storage()
+            payload = {"ok": True, "backend": storage_backend()}
+            if store is not None:
+                payload["stats"] = store.stats()
+            else:
+                payload["stats"] = {
+                    "files": sum(len(list(root.glob("*.csv")))
+                                 for root in _csv_roots()),
+                }
+            self._send(json.dumps(payload).encode())
+            return
+
+        if url.path == "/api/storage/progress":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            self._send(json.dumps({"ok": True,
+                                   "job": STORAGE_JOB.payload()}).encode())
+            return
+
         if url.path == "/api/data":
             shared_only = (q.get("scope") or [""])[0] == "shared"
             with LOCK:
@@ -3762,7 +6522,7 @@ class Handler(BaseHTTPRequestHandler):
                 service = merge_service()
                 logical = (service.logical_devices(DEVICES, REMOTE)
                            if merge else {})
-                full_lookup = device_lookup(visibility, merge=merge,
+                full_lookup = device_lookup(merge=merge,
                                             service=service, logical=logical)
                 scan_items = []
                 for it in scan_air_items():
@@ -3773,6 +6533,11 @@ class Handler(BaseHTTPRequestHandler):
                                        "label": (e.get("name") if e else None)})
                 seen = scan_seen_rows()
                 include_scan = (q.get("scan") or ["0"])[0].lower() in ("1", "true", "yes")
+                bt_probe = (q.get("bt") or ["0"])[0].lower() in ("1", "true", "yes")
+                if bt_probe and BT_STATUS.get("ok") is not True:
+                    # Opening the air dialog is an explicit user action; check
+                    # the radio in the background so the dialog opens instantly.
+                    request_bluetooth_probe(force=True)
                 scan_payload = merged_scan(scan_items, seen)
                 bt_payload = dict(BT_STATUS)
                 allow_remote_scan = bool(
@@ -3810,11 +6575,15 @@ class Handler(BaseHTTPRequestHandler):
                     scan_payload["items"] = [x for x in scan_payload["items"]
                                              if x.get("server") == "local"
                                              and x.get("address") in shared_devices]
-                    scan_payload["seen"] = [x for x in scan_payload["seen"]
-                                            if x.get("server") == "local"
-                                            and x.get("address") in shared_devices]
-                    scan_payload["seen_total"] = len(scan_payload["seen"])
+                    # The count is this server's own whole air history (the
+                    # paged /api/scan/history?server=local view), not just the
+                    # shared batteries and not the cached totals of its own
+                    # remotes. The hub's History tab is token-gated and pages
+                    # that list.
+                    seen_total = sum(1 for x in scan_payload["seen"]
+                                     if x.get("server") == "local")
                     scan_payload["seen"] = []
+                    scan_payload["seen_total"] = seen_total
                     scan_payload["ts"] = SCAN.get("ts") or 0
                     servers = []
                 else:
@@ -3850,11 +6619,45 @@ class Handler(BaseHTTPRequestHandler):
             self._send(json.dumps(ui_meta()).encode())
             return
 
+        if url.path == "/api/clients":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            self._send(json.dumps({"ok": True,
+                                   **CLIENTS.payload()}).encode())
+            return
+
         if url.path == "/api/servers":
+            # The user may have switched Bluetooth on since startup. Refresh in
+            # the background; the dialog's live poll picks up the result without
+            # blocking the request.
+            if BT_STATUS.get("ok") is not True:
+                request_bluetooth_probe(force=True)
             cfg_srv = get_config().get("servers") or {}
             self._send(json.dumps({"ok": True,
                                    "pollIntervalSec": cfg_srv.get("pollIntervalSec", 2.0),
                                    "servers": servers_payload(include_secret=self._is_local())}).encode())
+            return
+
+        if url.path == "/api/servers/sync/status":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            sid = (q.get("server") or [""])[0]
+            if sid and server_by_id(sid):
+                payload = (_REMOTE_SYNC.status_for(sid) if _REMOTE_SYNC
+                           else (_REMOTE_ARCHIVE.archive_status(sid)
+                                 if _REMOTE_ARCHIVE else {}))
+                self._send(json.dumps({"ok": True, "server": sid,
+                                       "archive": payload}).encode())
+            else:
+                payload = (_REMOTE_SYNC.status() if _REMOTE_SYNC
+                           else {"job": None, "queued": 0})
+                self._send(json.dumps({"ok": True, **payload}).encode())
             return
 
         if url.path == "/api/servers/catalog":
@@ -3952,11 +6755,10 @@ class Handler(BaseHTTPRequestHandler):
                 if sid == "local":
                     with LOCK:
                         sname = server_label("local")
+                        # The token already grants read access; the air history
+                        # is not restricted to shared batteries (docs/README.md,
+                        # "Single source of truth for visibility").
                         rows = scan_seen_rows()
-                        if not self._is_local():
-                            shared_devices, _shared_groups = shared_access()
-                            rows = [r for r in rows
-                                    if str(r.get("address")) in shared_devices]
                         rows = tag(rows, "local", sname)
                     rows = scan_history_rows(rows, sort, desc, only)
                     total = len(rows)
@@ -3974,20 +6776,7 @@ class Handler(BaseHTTPRequestHandler):
                             continue
                         rsid = srv["id"]
                         rname = srv.get("name") or rsid
-                        try:
-                            data = http_json(
-                                remote_base(srv)
-                                + "/api/scan/history?offset=0&limit=5000"
-                                  "&sort=last&dir=desc&only=0",
-                                timeout=5.0, token=srv.get("token"))
-                            remote_rows = data.get("items") or []
-                        except Exception:
-                            with LOCK:
-                                remote_rows = (((REMOTE.get(rsid) or {}).get("data")
-                                                or {}).get("scan") or {}).get("seen") or []
-                                remote_rows = [dict(x) for x in remote_rows
-                                               if isinstance(x, dict)]
-                        rows.extend(tag(remote_rows, rsid, rname))
+                        rows.extend(tag(remote_scan_rows(srv), rsid, rname))
                     rows = scan_history_rows(rows, sort, desc, only)
                     total = len(rows)
                     self._send(json.dumps({"ok": True, "total": total,
@@ -4001,24 +6790,11 @@ class Handler(BaseHTTPRequestHandler):
                                            "error": "unknown server"}).encode(),
                                code=404)
                     return
-                try:
-                    data = http_json(
-                        remote_base(srv) + "/api/scan/history"
-                        f"?offset={offset}&limit={limit}&sort={sort}"
-                        f"&dir={'desc' if desc else 'asc'}&only={1 if only else 0}",
-                        timeout=REMOTE_TIMEOUT, token=srv.get("token"))
-                    items = data.get("items") or []
-                    total = int(data.get("total") or 0)
-                    items = tag(items, sid, srv.get("name") or sid)
-                except Exception:
-                    with LOCK:
-                        cached = (((REMOTE.get(sid) or {}).get("data")
-                                   or {}).get("scan") or {}).get("seen") or []
-                        cached = [dict(x) for x in cached if isinstance(x, dict)]
-                    items = scan_history_rows(tag(cached, sid, srv.get("name") or sid),
-                                              sort, desc, only)
-                    total = len(items)
-                    items = items[offset:offset + limit]
+                sname = srv.get("name") or sid
+                items = scan_history_rows(
+                    tag(remote_scan_rows(srv), sid, sname), sort, desc, only)
+                total = len(items)
+                items = items[offset:offset + limit]
                 self._send(json.dumps({"ok": True, "total": total,
                                        "offset": offset, "limit": limit,
                                        "items": items}).encode())
@@ -4071,13 +6847,79 @@ class Handler(BaseHTTPRequestHandler):
                     return
             srv = server_by_id(sid) if sid != "local" else None
             if srv:
-                payload = remote_history_payload(sid, addr, window, frm, to)
+                payload = None
+                if remote_entity_kind(sid, addr) == "group":
+                    payload = remote_group_history_payload(
+                        sid, addr, window, frm, to)
+                if payload is None:
+                    payload = remote_history_payload(sid, addr, window, frm, to)
                 if payload is None:
                     payload = {"points": [], "from": None, "to": None,
                                "step": 0, "error": "server unavailable"}
             else:
                 payload = get_history(ident, window, frm, to)
             self._send(json.dumps({"id": ident, **payload}).encode())
+            return
+
+        if url.path == "/api/history/rows":
+            ident = (q.get("id") or [""])[0]
+            shared_only = (q.get("scope") or [""])[0] == "shared"
+            if shared_only and not shared_history_allowed(ident):
+                self._send(json.dumps({"id": ident, "columns": [], "rows": [],
+                                       "error": "not shared"}).encode())
+                return
+            payload = history_rows_payload(
+                ident, _query_float(q, "from"), _query_float(q, "to"),
+                _query_float(q, "after"),
+                _query_int(q, "limit", 5000, 1, 20000))
+            self._send(json.dumps(payload).encode())
+            return
+
+        if url.path == "/api/history/export":
+            ident = (q.get("id") or [""])[0]
+            shared_only = (q.get("scope") or [""])[0] == "shared"
+            if shared_only and not shared_history_allowed(ident):
+                self._send(json.dumps({"ok": False,
+                                       "error": "not shared"}).encode(),
+                           code=403)
+                return
+            requested_from = _query_float(q, "from")
+            requested_to = _query_float(q, "to")
+            sid, addr, kind, _logger = history_entity(ident)
+            first = last = None
+            if sid != "local" and _REMOTE_ARCHIVE is not None:
+                first, last = _REMOTE_ARCHIVE.bounds(sid, addr, kind)
+                if first is None and _REMOTE_SYNC is not None:
+                    bounds = _REMOTE_SYNC.fetch_bounds(sid, addr, kind)
+                    if bounds:
+                        first, last = bounds
+            frm = (requested_from if requested_from is not None
+                   else (first if first is not None else 0.0))
+            to = (requested_to if requested_to is not None
+                  else (last if last is not None else time.time()))
+            partial = bool(sid != "local" and _REMOTE_ARCHIVE is None)
+            if sid != "local" and _REMOTE_ARCHIVE is not None:
+                if _REMOTE_SYNC is not None:
+                    try:
+                        partial = not _REMOTE_SYNC.ensure_range(
+                            sid, addr, kind, frm, to, budget=15.0)
+                    except Exception:
+                        partial = True
+            safe = re.sub(r"[^A-Za-z0-9._-]", "_", addr or "history")[:60]
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition",
+                             f'attachment; filename="{safe}-{int(frm)}-{int(to)}.csv"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            if partial:
+                self.send_header("X-Archive-Partial", "1")
+            self.end_headers()
+            for batch in history_export_batches(ident, frm, to):
+                buffer = io.StringIO()
+                csv.writer(buffer, lineterminator="\n").writerows(batch)
+                self.wfile.write(buffer.getvalue().encode("utf-8"))
             return
 
         if url.path in ("/", "/index.html"):
@@ -4121,6 +6963,125 @@ class Handler(BaseHTTPRequestHandler):
                                        "verified": True}).encode())
             except Exception as exc:
                 self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/storage/raw-transfer":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                code, result = run_storage_job(
+                    "raw-transfer",
+                    lambda progress: transfer_raw_storage(
+                        str(body.get("backend") or ""),
+                        body.get("path") or None, progress=progress))
+                self._send(json.dumps(result).encode(), code=code)
+            except Exception as exc:
+                self._send(json.dumps({"ok": False,
+                                       "error": str(exc)}).encode(),
+                           code=400)
+            return
+
+        if url.path == "/api/storage/vacuum":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            def vacuum(progress):
+                progress(stage="vacuum_local")
+                store = local_storage()
+                if store is not None:
+                    store.vacuum()
+                journal = raw_journal()
+                if hasattr(journal, "vacuum"):
+                    progress(stage="vacuum_raw",
+                             current=str(getattr(journal, "path", "") or ""))
+                    journal.vacuum()
+                if _REMOTE_ARCHIVE is not None:
+                    progress(stage="vacuum_remote")
+                    _REMOTE_ARCHIVE.vacuum()
+                return {"ok": True}
+            code, result = run_storage_job("vacuum", vacuum)
+            self._send(json.dumps(result).encode(), code=code)
+            return
+
+        if url.path == "/api/storage/purge":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                code, result = run_storage_job(
+                    "purge",
+                    lambda progress: purge_history(body, progress=progress))
+                self._send(json.dumps(result).encode(), code=code)
+            except Exception as exc:
+                self._send(json.dumps({"ok": False,
+                                       "error": str(exc)}).encode(),
+                           code=400)
+            return
+
+        if url.path == "/api/storage/switch":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                target = str(body.get("backend") or "")
+                current = storage_backend()
+                if target not in LOCAL_BACKENDS:
+                    raise ValueError("unsupported storage backend")
+
+                def switch(progress):
+                    if target == current:
+                        return {"ok": True, "restart": False,
+                                "backend": current}
+                    report = {}
+                    if target == "csv" and current == "sqlite":
+                        report = export_local_storage_to_csv(progress=progress)
+                        if not report.get("ok"):
+                            raise RuntimeError(
+                                report.get("error") or "export failed")
+                    progress(stage="switch_save")
+                    with CONFIG_LOCK:
+                        cfg = _merge_cfg(DEFAULT_CONFIG, get_config())
+                        cfg.setdefault("storage", {})["backend"] = target
+                        cfg = _clean_config(cfg)
+                        save_config(cfg)
+                    reset_remote_archive()
+                    if target == "sqlite":
+                        report = {"imported": migrate_local_storage(
+                            force=True, progress=progress)}
+                    rebind_local_loggers()
+                    return {"ok": True, "restart": True,
+                            "backend": target, **report}
+                code, result = run_storage_job("switch", switch)
+                self._send(json.dumps(result).encode(), code=code)
+            except Exception as exc:
+                self._send(json.dumps({"ok": False,
+                                       "error": str(exc)}).encode(),
+                           code=400)
+            return
+
+        if url.path == "/api/app/restart":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            schedule_restart()
+            self._send(json.dumps({"ok": True}).encode())
             return
 
         if url.path == "/api/server/token":
@@ -4173,6 +7134,60 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(json.dumps({"ok": True, "server": updated}).encode())
             except Exception as exc:
                 self._send(json.dumps({"ok": False, "error": str(exc)}).encode(), code=400)
+            return
+
+        if url.path == "/api/servers/sync":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                sid = str(body.get("server") or "")
+                srv = server_by_id(sid)
+                if not srv or sid == "local":
+                    self._send(json.dumps({"ok": False,
+                                           "error": "unknown server"}).encode(),
+                               code=404)
+                    return
+                if _REMOTE_SYNC is None:
+                    self._send(json.dumps({"ok": False,
+                                           "error": "archive not started"}).encode(),
+                               code=503)
+                    return
+                def _stamp(name):
+                    try:
+                        value = float(body.get(name))
+                    except (TypeError, ValueError):
+                        return None
+                    return value if math.isfinite(value) else None
+                result = _REMOTE_SYNC.start_manual(
+                    sid, from_ts=_stamp("from"), to_ts=_stamp("to"),
+                    all_history=bool(body.get("all")),
+                    include_scan=bool(body.get("scan")))
+                self._send(json.dumps(result).encode(), code=202)
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(),
+                           code=400)
+            return
+
+        if url.path == "/api/servers/sync/cancel":
+            if not self._is_local():
+                self._send(json.dumps({"ok": False,
+                                       "error": "local only"}).encode(),
+                           code=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                sid = str(body.get("server") or "") or None
+                ok = bool(_REMOTE_SYNC and _REMOTE_SYNC.cancel(sid))
+                self._send(json.dumps({"ok": ok}).encode())
+            except Exception as exc:
+                self._send(json.dumps({"ok": False, "error": str(exc)}).encode(),
+                           code=400)
             return
 
         if url.path == "/api/servers/hide":
@@ -4829,7 +7844,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(json.dumps({"ok": False, "error": "no csv logger"}).encode(),
                                code=400)
                     return
-                result = rebuild_csv_from_raw(logger.base)
+                result = rebuild_history_from_raw(logger.base)
                 if result.get("ok"):
                     refresh_after_rebuild(addr, logger)
                 self._send(json.dumps(result).encode(),
@@ -4903,7 +7918,7 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     group = make_group({"id": new_id, "name": name, "mode": mode,
                                         "members": namespaced, "shared": shared})
-                    group["data"] = aggregate(group, device_lookup(remote_visibility(), merge=merge_same_device()))
+                    group["data"] = aggregate(group, device_lookup(merge=merge_same_device()))
                     GROUPS.append(group)
                     payload = groups_payload()
                 save_groups_file(payload)
@@ -4993,7 +8008,7 @@ class Handler(BaseHTTPRequestHandler):
             items = [g for g in items if isinstance(g, dict) and g.get("name")]
             saved = set_groups(items)
             with LOCK:
-                lookup = device_lookup(remote_visibility(), merge=merge_same_device())
+                lookup = device_lookup(merge=merge_same_device())
                 for g in GROUPS:
                     g["data"] = aggregate(g, lookup)
             self._send(json.dumps({"ok": True, "groups": saved}).encode())
@@ -5027,8 +8042,183 @@ def _find_free_port(start: int, host: str = "127.0.0.1", tries: int = 20):
     return None
 
 
-def open_window(url: str) -> None:
-    """Blocking embedded window (pywebview + WebView2 on Windows)."""
+def restart_command(delay: float = 2.0) -> list[str]:
+    """Command line that starts this application after the port is released."""
+    if getattr(sys, "frozen", False):
+        args = list(sys.argv[1:])
+        return [sys.executable, "--restart-delay", str(delay)] + args
+    return [sys.executable, sys.argv[0], "--restart-delay", str(delay)] + list(sys.argv[1:])
+
+
+def _restart_process() -> None:
+    try:
+        subprocess.Popen(restart_command(), close_fds=True)
+        os._exit(0)
+    except Exception as exc:
+        print(f"[-] restart failed: {type(exc).__name__}: {exc}")
+
+
+def schedule_restart(delay: float = 0.8) -> None:
+    """Replace the process shortly after the HTTP response is flushed."""
+    threading.Timer(delay, _restart_process).start()
+
+
+TRAY_LABELS = {
+    "uk": ("Відкрити дашборд", "Вийти з Power Peasant"),
+    "en": ("Open dashboard", "Exit Power Peasant"),
+    "de": ("Dashboard öffnen", "Power Peasant beenden"),
+}
+
+TRAY_STATE_LABELS = {
+    "uk": {"charging": "заряд", "discharging": "розряд",
+           "idle": "очікування", "full": "повний заряд"},
+    "en": {"charging": "charging", "discharging": "discharging",
+           "idle": "idle", "full": "full charge"},
+    "de": {"charging": "Laden", "discharging": "Entladen",
+           "idle": "Leerlauf", "full": "voll geladen"},
+}
+
+_TRAY_STATE_KEYS = {"idle": "bmsIdle", "charging": "bmsCharging",
+                    "discharging": "bmsDischarging", "full": "bmsFull"}
+_TRAY_STATE_CACHE = {}
+
+
+def _tray_state_label(state: str) -> str:
+    """Localised state from the dashboard translation table, with a fallback."""
+    lang = _tray_language()
+    table = _TRAY_STATE_CACHE.get(lang)
+    if table is None:
+        try:
+            table = json.loads(
+                (ROOT / "assets" / "ui" / "i18n" / f"{lang}.json")
+                .read_text(encoding="utf-8"))
+        except Exception:
+            table = {}
+        _TRAY_STATE_CACHE[lang] = table
+    return (table.get(_TRAY_STATE_KEYS.get(state, ""))
+            or TRAY_STATE_LABELS[lang].get(state, state))
+
+
+def _tray_language() -> str:
+    try:
+        lang = str((get_config().get("ui") or {}).get("language") or "en")
+    except Exception:
+        lang = "en"
+    return lang if lang in TRAY_LABELS else "en"
+
+
+def tray_labels() -> tuple[str, str]:
+    """Menu labels for the system tray in the dashboard language."""
+    return TRAY_LABELS[_tray_language()]
+
+
+def _tray_state(data: dict, group: bool = False):
+    """Best-known charge state for a group or battery frame."""
+    current = data.get("current_a")
+    if group:
+        members = [m for m in (data.get("members") or []) if isinstance(m, dict)]
+        if members and all(m.get("connected") and m.get("full_charge")
+                           for m in members):
+            return "full"
+    else:
+        if data.get("full_charge"):
+            return "full"
+        state = data.get("bms_state")
+        if state in ("charging", "discharging", "idle", "full"):
+            return state
+        state = data.get("state")
+        if state in ("charging", "discharging", "idle"):
+            return state
+    if isinstance(current, (int, float)) and not isinstance(current, bool):
+        if current > 0.05:
+            return "charging"
+        if current < -0.05:
+            return "discharging"
+        return "idle"
+    return None
+
+
+def _tray_target(selected: str):
+    """(name, data, is_group) for the selected item, else the first one.
+
+    Call with LOCK held.
+    """
+    if selected:
+        group = next((g for g in GROUPS if str(g.get("id")) == selected), None)
+        if group:
+            return group.get("name") or selected, group.get("data") or {}, True
+        if "/" in selected:
+            remote = next((g for g in remote_groups()
+                           if str(g.get("id")) == selected), None)
+            if remote:
+                return remote.get("name") or selected, remote.get("data") or {}, True
+        by_id, by_name = device_lookup(merge=merge_same_device())
+        entry = by_id.get(selected) or by_name.get(selected)
+        if entry:
+            return entry.get("name") or selected, entry.get("data") or {}, False
+    for group in GROUPS:
+        if group.get("hidden"):
+            continue
+        data = group.get("data") or {}
+        if data:
+            return group.get("name") or "", data, True
+    by_id, _ = device_lookup(merge=merge_same_device())
+    for ident, entry in by_id.items():
+        data = entry.get("data") or {}
+        if data:
+            return entry.get("name") or ident, data, False
+    return None
+
+
+def tray_tooltip(base: str = "Power Peasant") -> str:
+    """Tray tooltip with the optional SOC/state of the selected group/battery."""
+    try:
+        ui = get_config().get("ui") or {}
+        tray = ui.get("tray") or {}
+        show_soc = bool(tray.get("showSoc"))
+        show_state = bool(tray.get("showState"))
+        selected = str((ui.get("view") or {}).get("selected") or "")
+    except Exception:
+        return base
+    if not (show_soc or show_state):
+        return base
+    try:
+        with LOCK:
+            target = _tray_target(selected)
+    except Exception as exc:
+        print(f"[-] tray: {exc}")
+        return base
+    if not target:
+        return base
+    name, data, is_group = target
+    parts = []
+    if show_soc:
+        soc = data.get("soc")
+        if isinstance(soc, (int, float)) and not isinstance(soc, bool):
+            parts.append(f"{int(round(soc))}%")
+    if show_state:
+        state = _tray_state(data, is_group)
+        if state:
+            parts.append(_tray_state_label(state))
+    if not parts:
+        return base
+    label = str(name or "").strip()[:64]
+    text = f"{label}: {' · '.join(parts)}" if label else " · ".join(parts)
+    return f"{base}\n{text}"[:127]
+
+
+def open_window(url: str, tray: bool = True) -> None:
+    """Blocking embedded window (pywebview + WebView2 on Windows).
+
+    The window lives in the system tray: closing it hides the window (and
+    removes it from the taskbar) while the monitor keeps running. A double
+    click on the tray icon opens it again; the context menu can open the
+    dashboard or quit the app.
+
+    ``tray=False`` is used by a second instance that only attaches to an
+    already running server: it must exit when its window is closed instead of
+    leaving another tray icon behind.
+    """
     try:
         import webview
     except Exception as exc:
@@ -5048,8 +8238,145 @@ def open_window(url: str) -> None:
     except OSError as exc:
         print(f"[-] webview cache: {exc} (using a temporary profile)")
         webview_kwargs = {}
-    webview.create_window("Power Peasant", url, width=1120, height=840, min_size=(860, 620))
-    webview.start(**webview_kwargs)
+    window = webview.create_window("Power Peasant", url, width=1120, height=840,
+                                   min_size=(860, 620))
+
+    if not tray:
+        webview.start(**webview_kwargs)
+        return
+
+    try:
+        import pystray
+        from PIL import Image
+    except Exception as exc:
+        print(f"[-] tray unavailable ({exc}); closing the window exits the app")
+        webview.start(**webview_kwargs)
+        return
+
+    state = {"icon": None, "ready": False, "quitting": False, "minimized": False}
+    state_lock = threading.Lock()
+
+    def show_window(*_args):
+        try:
+            if state["minimized"]:
+                window.restore()
+                state["minimized"] = False
+            window.show()
+        except Exception as exc:
+            print(f"[-] tray: cannot show the window: {exc}")
+
+    def quit_app(*_args):
+        with state_lock:
+            if state["quitting"]:
+                return
+            state["quitting"] = True
+            icon = state["icon"]
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception as exc:
+                print(f"[-] tray: {exc}")
+        try:
+            window.destroy()
+        except Exception as exc:
+            print(f"[-] tray: cannot close the window: {exc}")
+            os._exit(0)
+
+    def on_closing():
+        # Only intercept the close request when the tray icon is really there,
+        # otherwise the user would hide the app with no way back.
+        if state["quitting"] or not state["ready"]:
+            return True
+        try:
+            window.hide()
+        except Exception as exc:
+            print(f"[-] tray: cannot hide the window: {exc}")
+            return True
+        return False
+
+    def on_minimized():
+        state["minimized"] = True
+
+    def on_restored():
+        state["minimized"] = False
+
+    def on_maximized():
+        state["minimized"] = False
+
+    def tray_image():
+        try:
+            with Image.open(ROOT / "assets" / "ui" / "logo.png") as source:
+                image = source.convert("RGBA")
+                image.load()
+            return image.resize((64, 64), Image.LANCZOS)
+        except Exception as exc:
+            print(f"[-] tray icon: {exc}")
+            return Image.new("RGBA", (64, 64), (88, 166, 255, 255))
+
+    class TrayIcon(pystray.Icon):
+        """Win32 tray icon: a double click opens the dashboard."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._last_click = 0.0
+            self._click_lock = threading.Lock()
+
+        def __call__(self):
+            # pystray's Win32 backend reports a single left click here, so the
+            # double click is detected by pairing two clicks in quick succession.
+            now = time.monotonic()
+            with self._click_lock:
+                last = self._last_click
+                double = last > 0 and (now - last) <= 0.5
+                self._last_click = 0.0 if double else now
+            if double:
+                show_window()
+
+    open_label, exit_label = tray_labels()
+    icon = TrayIcon("PowerPeasant", tray_image(), "Power Peasant", pystray.Menu(
+        pystray.MenuItem(open_label, show_window),
+        pystray.MenuItem(exit_label, quit_app),
+    ))
+    state["icon"] = icon
+
+    def tray_status_loop():
+        while not state["quitting"]:
+            try:
+                title = tray_tooltip()
+                if title != icon.title:
+                    icon.title = title
+            except Exception as exc:
+                print(f"[-] tray: {exc}")
+            time.sleep(2.0)
+
+    def tray_setup(icon):
+        try:
+            icon.visible = True
+        except Exception as exc:
+            print(f"[-] tray: cannot show the icon: {exc}")
+            return
+        state["ready"] = True
+
+    def tray_loop():
+        try:
+            icon.run(setup=tray_setup)
+        except Exception as exc:
+            print(f"[-] tray: {exc}")
+
+    threading.Thread(target=tray_loop, daemon=True, name="tray").start()
+    threading.Thread(target=tray_status_loop, daemon=True,
+                     name="tray-status").start()
+    window.events.closing += on_closing
+    window.events.minimized += on_minimized
+    window.events.restored += on_restored
+    window.events.maximized += on_maximized
+    try:
+        webview.start(**webview_kwargs)
+    finally:
+        try:
+            icon.stop()
+        except Exception:
+            pass
 
 
 # ------------------------------------------------------------------- main ---
@@ -5057,6 +8384,8 @@ def open_window(url: str) -> None:
 async def run(args):
     global MAIN_LOOP, DISCOVERY_DONE
     MAIN_LOOP = asyncio.get_running_loop()
+    if sys.platform == "win32":
+        asyncio.create_task(bluetooth_radio_watch())
 
     count = 0
     restored = restored_records()
@@ -5091,7 +8420,7 @@ async def run(args):
     migrate_group_members()
     with LOCK:
         DISCOVERY_DONE = True
-        lookup = device_lookup(remote_visibility(), merge=merge_same_device())
+        lookup = device_lookup(merge=merge_same_device())
         for g in GROUPS:
             g["data"] = aggregate(g, lookup)
     if not count:
@@ -5146,6 +8475,8 @@ def main():
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--window", action="store_true", help="open the dashboard in an embedded window")
     ap.add_argument("--no-window", action="store_true", help="never open the embedded window (server mode)")
+    ap.add_argument("--restart-delay", type=float, default=0.0,
+                    help=argparse.SUPPRESS)
     raw = ap.add_mutually_exclusive_group()
     raw.add_argument("--raw-log", dest="raw_log", action="store_true",
                      help="store raw BMS frames in data/raw (diagnostics)")
@@ -5156,9 +8487,12 @@ def main():
     ap.add_argument("--raw-mode", choices=("archive", "delete"), default=None,
                     help="archive (default) or delete raw frames older than --raw-days")
     ap.add_argument("--rebuild-csv", action="store_true",
-                    help="re-decode raw frames into the CSV files and exit")
+                    help="re-decode raw frames into the active history backend "
+                         "and exit")
     ap.set_defaults(raw_log=None)
     args = ap.parse_args()
+    if args.restart_delay > 0:
+        time.sleep(max(0.0, float(args.restart_delay)))
     RAW_LOG_OVERRIDE = args.raw_log
     RAW_DAYS_OVERRIDE = args.raw_days
     RAW_MODE_OVERRIDE = args.raw_mode
@@ -5185,14 +8519,14 @@ def main():
             print(f"{d['rssi']:4d} dBm  {d['address']}  {d['name']}")
         return
 
-    migrate_legacy_csvs()
-    upgrade_monthly_csvs()
+    migrate_storage_layout()
+    prepare_csv_history()
     if args.rebuild_csv:
-        bases = RAW_JOURNAL.bases()
+        bases = raw_journal().bases()
         if not bases:
             print("[i] rebuild: no raw frames found")
         for base in bases:
-            result = rebuild_csv_from_raw(base)
+            result = rebuild_history_from_raw(base)
             if result.get("ok"):
                 print(f"[i] rebuild {base}: {result['rows']} rows in "
                       f"{result['files']} file(s), skipped {result.get('skipped', 0)}")
@@ -5201,7 +8535,7 @@ def main():
         return
     try:
         RAW_POLICY_AT_START = (raw_log_days(), raw_log_mode())
-        result = RAW_JOURNAL.maintain(*RAW_POLICY_AT_START)
+        result = raw_journal().maintain(*RAW_POLICY_AT_START)
         if result["archived"] or result["deleted"]:
             print(f"[i] raw frames: archived {result['archived']}, "
                   f"deleted {result['deleted']}")
@@ -5212,16 +8546,29 @@ def main():
         while True:
             time.sleep(6 * 3600)
             try:
-                RAW_JOURNAL.maintain(*raw_policy_effective())
+                raw_journal().maintain(*raw_policy_effective())
             except Exception as exc:
                 print(f"[-] raw frames maintenance: {exc}")
 
     threading.Thread(target=_raw_prune_loop, daemon=True, name="raw-prune").start()
+    try:
+        migrate_local_storage()
+    except Exception as exc:
+        print(f"[-] local storage: {type(exc).__name__}: {exc}")
     load_groups()
+    # The old per-group logs are no longer written, but they are kept as a
+    # read-only compatibility fallback for periods the current member histories
+    # cannot reproduce (removed members, limited remote archives).
     load_ignored()
     load_seen()
     load_last_values()
     load_known_devices()
+    try:
+        remote_archive()
+        load_remote_archive_cache()
+        remote_sync().start()
+    except Exception as exc:
+        print(f"[-] remote archive: {type(exc).__name__}: {exc}")
     start_remote_poller()
 
     local = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
@@ -5235,7 +8582,7 @@ def main():
         same_kind = bool(info) and bool(info.get("frozen")) == frozen
         if same_app and same_kind:
             print(f"[i] already listening on port {args.port} - opening window")
-            open_window(url)
+            open_window(url, tray=False)
             return
         new_port = _find_free_port(args.port + 1, local)
         if new_port:
@@ -5245,7 +8592,7 @@ def main():
             url = f"http://{local}:{new_port}/"
         elif same_app:
             print(f"[i] already listening on port {args.port} - opening window")
-            open_window(url)
+            open_window(url, tray=False)
             return
         else:
             raise SystemExit(f"ports {args.port}-{args.port + 19} are busy")
@@ -5262,10 +8609,12 @@ def main():
             print("[i] remote API access requires the access token (Servers -> key)")
         else:
             print("[!] no access token set - the API is open on the LAN")
-    print(f"[i] history:   {DATA_DIR}  (every {LOG_INTERVAL:.0f}s)")
+    history_path = (local_database_path() if storage_backend() == "sqlite"
+                    else csv_dir())
+    print(f"[i] history:   {history_path}  (every {LOG_INTERVAL:.0f}s)")
     raw_days, raw_mode = raw_policy_effective()
     print(f"[i] raw frames: {'on' if raw_log_enabled() else 'off'}"
-          f"  (keep {raw_days} d, {raw_mode}, {RAW_JOURNAL.dir})")
+          f"  (keep {raw_days} d, {raw_mode}, {raw_journal().dir})")
 
     if use_window:
         loop = asyncio.new_event_loop()

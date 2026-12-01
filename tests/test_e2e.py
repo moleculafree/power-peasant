@@ -122,8 +122,6 @@ class DashboardBrowserTest(unittest.TestCase):
             cls._saved[name] = getattr(pq, name)
             setattr(pq, name, value)
         cls._saved_cache = dict(pq._cfg_cache)
-        cls._saved_proxy = dict(pq.HISTORY_PROXY_CACHE)
-        pq.HISTORY_PROXY_CACHE.clear()
         cls._saved_merge = (pq._MERGE_SERVICE, pq._MERGE_POLL)
         pq._MERGE_SERVICE = None
         pq._MERGE_POLL = None
@@ -160,8 +158,6 @@ class DashboardBrowserTest(unittest.TestCase):
         for name, value in cls._saved.items():
             setattr(pq, name, value)
         pq._cfg_cache.update(cls._saved_cache)
-        pq.HISTORY_PROXY_CACHE.clear()
-        pq.HISTORY_PROXY_CACHE.update(cls._saved_proxy)
         pq._MERGE_SERVICE, pq._MERGE_POLL = cls._saved_merge
 
     @classmethod
@@ -191,7 +187,6 @@ class DashboardBrowserTest(unittest.TestCase):
         pq.REMOTE = {PI: remote_server({"devices": [remote_a]})}
         group = pq.make_group({"id": GROUP_ID, "name": "Bank", "mode": "parallel",
                                "members": [A, f"{PI}/{A}"], "shared": False})
-        group["history"].extend(history_points(now, count=120, soc=80))
         pq.GROUPS = [group]
         pq.SEEN = {
             f"CC:DD:EE:FF:{i // 256:02X}:{i % 256:02X}": {

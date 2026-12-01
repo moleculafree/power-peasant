@@ -154,6 +154,62 @@ class RawJournal:
                 kept += 1
         return {"archived": archived, "deleted": deleted, "kept": kept}
 
+    def purge(self, base: str | None, start: float, end: float) -> int:
+        """Delete frames inside ``[start, end]`` from day files and archives."""
+        start, end = float(start), float(end)
+        removed = 0
+        for path in self.all_files(base):
+            removed += self._purge_file(path, start, end)
+        return removed
+
+    def _purge_file(self, path: Path, start: float, end: float) -> int:
+        compressed = str(path).endswith(".gz")
+        tmp = path.with_name(path.name + ".purge")
+        removed = kept = 0
+        try:
+            opener = gzip.open if compressed else open
+            with opener(path, "rb") as src, opener(tmp, "wb") as dst:
+                while True:
+                    head = src.read(HEADER.size)
+                    if len(head) < HEADER.size:
+                        break
+                    ts, length, protocol_index = HEADER.unpack(head)
+                    if length > MAX_FRAME:
+                        break
+                    frame = src.read(length)
+                    if len(frame) < length:
+                        break
+                    if start <= ts <= end:
+                        removed += 1
+                    else:
+                        dst.write(head)
+                        dst.write(frame)
+                        kept += 1
+        except (OSError, EOFError):
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return 0
+        if not removed:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return 0
+        try:
+            if kept:
+                tmp.replace(path)
+            else:
+                path.unlink()
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            return 0
+        return removed
+
     def _archive_file(self, path: Path, day: float) -> bool:
         """Append one day file to its monthly gzip archive, then drop the source."""
         base = base_of(path)

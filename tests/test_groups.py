@@ -1,4 +1,6 @@
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -182,10 +184,15 @@ class MemberAlertTest(unittest.TestCase):
         self._aggregate(devices, 1000.0)
         self.assertEqual(self._aggregate(devices, 1010.0)["alerts"], [])
 
-    def test_no_alert_for_series_group(self):
+    def test_series_group_does_not_use_the_parallel_idle_alert(self):
         devices = self._devices(13585, 13040)
         self._aggregate(devices, 1000.0, mode="series")
-        self.assertEqual(self._aggregate(devices, 1010.0, mode="series")["alerts"], [])
+        codes = [a["code"] for a in
+                 self._aggregate(devices, 1010.0, mode="series")["alerts"]]
+        # a series string is not expected to share load like parallel members,
+        # but the contradictory currents themselves deserve their own warning
+        self.assertNotIn("member_not_discharging", codes)
+        self.assertIn("series_current_mismatch", codes)
 
     def test_no_alert_without_load(self):
         devices = self._devices(13585, 13040, idle_a=0.0, load_a=-0.2)
@@ -270,6 +277,81 @@ class GroupTimeTest(unittest.TestCase):
         self.assertIsNone(agg["time_empty_sec"])
         self.assertIsNone(agg["time_full_sec"])
 
+    def test_parallel_discharge_ignores_an_idle_member_capacity(self):
+        devices = {
+            "a": device("A", current_a=-10.0, remaining_ah=50.0),
+            "b": device("B", current_a=0.0, remaining_ah=50.0),
+        }
+        g = {"members": ["A", "B"], "mode": "parallel"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        # only the discharging member delivers its Ah at 10 A -> 5 h, not 10 h
+        self.assertEqual(agg["time_empty_sec"], 5.0 * 3600.0)
+        self.assertEqual(agg["time_excluded"], 1)
+
+    def test_parallel_charge_ignores_an_idle_member_need(self):
+        devices = {
+            "a": device("A", current_a=1.0, remaining_ah=90.0, fcc_ah=100.0),
+            "b": device("B", current_a=0.0, remaining_ah=0.0, fcc_ah=100.0),
+        }
+        g = {"members": ["A", "B"], "mode": "parallel"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertEqual(agg["time_full_sec"], 10.0 * 3600.0)
+        self.assertEqual(agg["time_excluded"], 1)
+
+    def test_parallel_mixed_sign_uses_only_the_discharging_members(self):
+        devices = {
+            "a": device("A", current_a=-10.0, remaining_ah=50.0),
+            "b": device("B", current_a=2.0, remaining_ah=20.0),
+        }
+        g = {"members": ["A", "B"], "mode": "parallel"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertEqual(agg["time_empty_sec"], 5.0 * 3600.0)
+        self.assertEqual(agg["time_excluded"], 1)
+
+    def test_small_load_spread_over_every_member_still_has_an_estimate(self):
+        devices = {
+            "a": device("A", current_a=-0.2, remaining_ah=50.0),
+            "b": device("B", current_a=-0.2, remaining_ah=30.0),
+        }
+        g = {"members": ["A", "B"], "mode": "parallel"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertEqual(agg["time_empty_sec"], 80.0 / 0.4 * 3600.0)
+        self.assertEqual(agg["time_excluded"], 0)
+
+    def test_series_current_mismatch_warns_and_uses_active_members(self):
+        devices = {
+            "a": device("A", current_a=-5.0, remaining_ah=50.0),
+            "b": device("B", current_a=0.0, remaining_ah=30.0),
+        }
+        g = {"members": ["A", "B"], "mode": "series"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertIn("series_current_mismatch",
+                      [a["code"] for a in agg["alerts"]])
+        self.assertEqual(agg["time_empty_sec"], 10.0 * 3600.0)
+        self.assertEqual(agg["time_excluded"], 1)
+
+    def test_series_consistent_currents_do_not_warn(self):
+        devices = {
+            "a": device("A", current_a=-1.0, remaining_ah=50.0),
+            "b": device("B", current_a=-1.0, remaining_ah=30.0),
+        }
+        g = {"members": ["A", "B"], "mode": "series"}
+        with mock.patch.object(pq, "DEVICES", devices):
+            agg = pq.aggregate(g)
+
+        self.assertNotIn("series_current_mismatch",
+                         [a["code"] for a in agg["alerts"]])
+
 
 class SanitizeIdTest(unittest.TestCase):
     def test_strips_unsafe_characters(self):
@@ -298,10 +380,9 @@ class UpdateGroupShareTest(unittest.TestCase):
 
 
 class DeleteGroupTest(unittest.TestCase):
-    def test_delete_hides_group_and_keeps_history(self):
+    def test_delete_hides_group_and_keeps_definition(self):
         group = pq.make_group({"id": "g", "name": "G",
                                "members": ["aa"], "shared": True})
-        group["history"].append([1, 2, 3, 4])
         groups = [group]
         with mock.patch.object(pq, "GROUPS", groups), \
                 mock.patch.object(pq, "save_groups_file") as save:
@@ -309,8 +390,9 @@ class DeleteGroupTest(unittest.TestCase):
             self.assertEqual(groups, [group])
 
         self.assertTrue(group["hidden"])
-        self.assertEqual(list(group["history"]), [[1, 2, 3, 4]])
         self.assertTrue(group["shared"])
+        self.assertNotIn("history", group)
+        self.assertNotIn("logger", group)
         save.assert_called_once()
 
     def test_restore_brings_the_same_group_back(self):
@@ -343,6 +425,236 @@ class DeleteGroupTest(unittest.TestCase):
                                       "mode": "parallel", "members": [],
                                       "shared": False}])
         self.assertTrue(payload[0]["hidden"])
+
+
+class DerivedGroupHistoryTest(unittest.TestCase):
+    """Group history is a view over the current members, never a stored log."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.now = time.time()
+        self.start = self.now - 300
+        pq.clear_history_cache()
+
+    def tearDown(self):
+        pq.clear_history_cache()
+        self.tmp.cleanup()
+
+    def _logger(self, name):
+        return pq.CsvLog(self.root / f"{name}.csv")
+
+    def _row(self, ts, current, rem=50.0, fcc=100.0, soc=50):
+        return {
+            "pack_mv": 13200, "cells_mv": [3300] * 4, "current_a": current,
+            "power_w": 13.2 * current, "soc": soc, "soh": 99,
+            "remaining_ah": rem, "fcc_ah": fcc, "cell_temp_c": 25,
+            "mos_temp_c": 30, "cycles": 10, "discharged_ah": 100,
+        }
+
+    def _device(self, addr, name, logger):
+        return {
+            "id": addr, "name": name, "original_name": name,
+            "connected": True, "updated": self.now,
+            "data": self._row(0, -1.0),
+            "logger": logger,
+        }
+
+    def _seed(self, gap=False):
+        a, b = self._logger("a"), self._logger("b")
+        for index in range(31):
+            ts = self.start + index * 10
+            if not (gap and 10 <= index <= 16):
+                a.append(self._row(ts, -1.0), ts)
+            b.append(self._row(ts, -2.0), ts)
+        devices = {"AA": self._device("AA", "A", a),
+                   "BB": self._device("BB", "B", b)}
+        groups = [
+            pq.make_group({"id": "g1", "name": "Bank", "mode": "parallel",
+                           "members": ["AA", "BB"]}),
+            pq.make_group({"id": "g2", "name": "P2", "mode": "parallel",
+                           "members": ["BB", "AA"]}),
+        ]
+        return devices, groups
+
+    def test_groups_with_the_same_members_share_the_same_history(self):
+        devices, groups = self._seed()
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "REMOTE", {}), \
+                mock.patch.object(pq, "merge_same_device", return_value=False):
+            bank = pq.get_history("g1", 600)
+            p2 = pq.get_history("g2", 600)
+
+        self.assertEqual(bank["points"], p2["points"])
+        self.assertEqual(bank["bounds"], p2["bounds"])
+        self.assertGreater(len(bank["points"]), 10)
+        self.assertEqual(bank["points"][0][2], -3.0)
+        self.assertEqual(bank["points"][0][3], 50)
+
+    def test_history_is_computed_from_members_not_a_group_log(self):
+        devices, groups = self._seed()
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "REMOTE", {}), \
+                mock.patch.object(pq, "merge_same_device", return_value=False):
+            pq.refresh_groups(self.now)
+            payload = pq.history_rows_payload("g1")
+            self.assertNotIn("history", groups[0])
+            self.assertNotIn("logger", groups[0])
+
+        self.assertEqual(payload["kind"], "group")
+        self.assertEqual(payload["columns"][:12], list(pq.SAMPLE_FIELDS[:12]))
+        self.assertGreater(len(payload["rows"]), 10)
+        self.assertEqual(payload["rows"][0][4], 50)
+
+    def test_legacy_group_log_fills_periods_missing_from_members(self):
+        devices, groups = self._seed()
+        old = self.start - 10_000
+        logger = pq.CsvLog(self.root / "group-g1.csv")
+        logger.append(self._row(old, -1.0), old)
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "DATA_DIR", self.root), \
+                mock.patch.object(pq, "local_storage", return_value=None), \
+                mock.patch.object(pq, "merge_same_device", return_value=False):
+            payload = pq.get_history("g1", 0)
+
+        self.assertAlmostEqual(payload["bounds"]["from"], old, delta=1)
+        self.assertLess(payload["points"][0][0], self.start)
+
+    def test_remote_group_uses_merged_local_and_remote_member_history(self):
+        devices, groups = self._seed()
+        archive = pq.RemoteHistoryStore(self.root / "shared.db", shared=True)
+        self.addCleanup(archive.close_all)
+        remote = {
+            "pi": {
+                "status": "online", "name": "Pi",
+                "data": {
+                    "ts": self.now,
+                    "devices": [{"id": "AA", "name": "A", "connected": True,
+                                 "data": self._row(0, -1.0)}],
+                    "groups": [{"id": "rg", "name": "Remote", "mode": "parallel",
+                                "members": ["AA"]}],
+                },
+            },
+        }
+        group = {"id": "pi/rg", "name": "Remote", "mode": "parallel",
+                 "members": ["pi/AA"]}
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "REMOTE", remote), \
+                mock.patch.object(pq, "_REMOTE_ARCHIVE", archive), \
+                mock.patch.object(pq, "_REMOTE_SYNC", None), \
+                mock.patch.object(pq, "merge_same_device", return_value=True):
+            sources = pq.group_history_sources(group)
+            payload = pq.group_history_payload(group, sources, 0, None, None)
+        archive.close_all()
+
+        self.assertEqual(len(sources[0]["parts"]), 2)
+        self.assertAlmostEqual(payload["bounds"]["from"], self.start, delta=1)
+        self.assertGreater(len(payload["points"]), 10)
+
+    def test_isolated_newest_sample_does_not_hide_the_last_run(self):
+        devices, groups = self._seed()
+        isolated = self.start + 10000
+        devices["AA"]["logger"].append(self._row(isolated, -1.0), isolated)
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "REMOTE", {}), \
+                mock.patch.object(pq, "merge_same_device", return_value=False):
+            payload = pq.get_history("g1", 600)
+
+        self.assertGreater(len(payload["points"]), 1)
+        self.assertLess(payload["points"][-1][0], isolated)
+
+    def test_member_gap_is_reflected_as_a_partial_group_frame(self):
+        devices, groups = self._seed(gap=True)
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "REMOTE", {}), \
+                mock.patch.object(pq, "merge_same_device", return_value=False):
+            payload = pq.history_rows_payload("g1")
+            frame = pq.group_history_frames(
+                groups[0], pq.group_history_sources(groups[0]),
+                self.start + 120, self.start + 120)
+
+        self.assertEqual(len(frame), 1)
+        data = frame[0][1]
+        self.assertEqual(data["online"], 1)
+        self.assertTrue(data["partial"])
+        self.assertEqual(data["current_a"], -2.0)
+        self.assertEqual(data["fcc_ah"], 100.0)
+        self.assertTrue(any(row[2] == -2.0 and row[7] == 100.0
+                            for row in payload["rows"]))
+
+    def test_bucketed_chart_rows_keep_a_dense_group_chart(self):
+        devices, groups = self._seed()
+        with mock.patch.object(pq, "DEVICES", devices), \
+                mock.patch.object(pq, "GROUPS", groups), \
+                mock.patch.object(pq, "REMOTE", {}), \
+                mock.patch.object(pq, "merge_same_device", return_value=False):
+            chart = devices["AA"]["logger"].chart_rows(
+                self.start, self.start + 300, max_points=10)
+            points = pq.group_history_points(
+                groups[0], pq.group_history_sources(groups[0]),
+                self.start, self.start + 300, max_points=10)
+        self.assertGreater(len(chart), 1)
+        self.assertLessEqual(len(chart), 10)
+        self.assertGreater(len(points), 1)
+        self.assertLessEqual(len(points), 11)  # the grid may keep the newest row
+
+    def test_group_payload_is_cached_and_version_invalidates_it(self):
+        class FakeLogger:
+            def __init__(self):
+                self.version_number = 1
+
+            def version(self):
+                return (self.version_number,)
+
+        logger = FakeLogger()
+        sources = [{"canonical": "AA", "parts": [
+            {"server": "local", "id": "AA", "logger": logger}]}]
+        group = {"id": "cached", "mode": "parallel", "members": ["AA"]}
+        with mock.patch.object(
+                pq, "_group_history_payload_uncached",
+                return_value={"points": [], "from": None, "to": None,
+                              "step": 0, "bounds": None}) as build:
+            pq.group_history_payload(group, sources, 600, None, None)
+            pq.group_history_payload(group, sources, 600, None, None)
+            self.assertEqual(build.call_count, 1)
+            logger.version_number = 2
+            pq.group_history_payload(group, sources, 600, None, None)
+            self.assertEqual(build.call_count, 2)
+
+    def test_group_points_use_the_slim_chart_contract(self):
+        class ChartLogger:
+            def __init__(self):
+                self.chart_calls = 0
+                self.row_calls = 0
+
+            def version(self):
+                return (1,)
+
+            def chart_rows(self, start, end, limit=None):
+                self.chart_calls += 1
+                return [{"ts": 10.0, "pack_v": 13.2, "current_a": -1.0,
+                         "soc": 50, "rem_ah": 50.0, "fcc_ah": 100.0},
+                        {"ts": 20.0, "pack_v": 13.2, "current_a": -1.0,
+                         "soc": 50, "rem_ah": 50.0, "fcc_ah": 100.0}]
+
+            def rows(self, start, end):
+                self.row_calls += 1
+                raise AssertionError("chart must not read full rows")
+
+        logger = ChartLogger()
+        sources = [{"canonical": "AA", "parts": [
+            {"server": "local", "id": "AA", "logger": logger}]}]
+        points = pq.group_history_points(
+            {"id": "g", "mode": "parallel", "members": ["AA"]},
+            sources, 0, 30, max_points=100)
+        self.assertTrue(points)
+        self.assertEqual(logger.chart_calls, 1)
+        self.assertEqual(logger.row_calls, 0)
 
 
 if __name__ == "__main__":

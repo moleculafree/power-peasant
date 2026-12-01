@@ -1,6 +1,9 @@
 ﻿import json
 import asyncio
+import inspect
 import sys
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -565,7 +568,11 @@ class VisibilityTest(unittest.TestCase):
         with mock.patch.object(pq, "DEVICES", {}), \
                 mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
-            by_id, by_name = pq.device_lookup(visibility)
+            # the chip is hidden, yet the data path sees the device: Show/Hide
+            # is display-only (docs/README.md, single source of truth)
+            self.assertEqual([d["id"] for d in pq.public_devices(visibility)],
+                             ["pi/bb"])
+            by_id, by_name = pq.device_lookup()
             self.assertIn("pi/aa", by_id)
             self.assertIn("pi/bb", by_id)
             agg = pq.aggregate({"members": ["pi/aa", "pi/bb"], "mode": "parallel"},
@@ -760,6 +767,69 @@ class MergeSameDeviceTest(unittest.TestCase):
         local_get.assert_called_once()
         remote_get.assert_called_once()
 
+    def _hub_with_hidden_remote(self):
+        srv = dict(LOCAL, id="pi", name="Pi", url="http://pi:8791",
+                   enabled=True, builtin=False, token="t",
+                   visibleDevices=[], visibleGroups=[],
+                   hiddenDevices=["aa"], hiddenGroups=[])
+        return [LOCAL, srv], srv
+
+    def test_remote_history_ignores_the_hubs_display_filters(self):
+        # Show/Hide on the hub is a display filter only. Applying it here as
+        # well once turned every merged chart into an archive; the owning
+        # server's scope=shared is the single access-control point.
+        servers, srv = self._hub_with_hidden_remote()
+        payload = {"points": [[12, 2]], "from": 12, "to": 12,
+                   "step": 0, "bounds": {"from": 12, "to": 12}}
+        archive = mock.Mock()
+        archive.bounds.return_value = (12, 12)
+        archive.read_bucketed.return_value = payload
+        with mock.patch.object(pq, "REMOTE", {
+                    "pi": remote_server({"devices": []})}), \
+                mock.patch.object(pq, "configured_servers",
+                                  return_value=servers), \
+                mock.patch.object(pq, "server_by_id", return_value=srv), \
+                mock.patch.object(pq, "_REMOTE_ARCHIVE", archive), \
+                mock.patch.object(pq, "_REMOTE_SYNC", None):
+            out = pq.remote_history_payload("pi", "aa", 600, None, None)
+
+        self.assertEqual(out["points"], [[12, 2]])
+        archive.read_bucketed.assert_called_once()
+
+    def test_merged_history_works_when_the_remote_chip_is_hidden(self):
+        local, remote = self._pair()
+        servers, srv = self._hub_with_hidden_remote()
+        pq.merge_service().history_cache.clear()
+        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
+                mock.patch.object(pq, "REMOTE", {
+                    "pi": remote_server({"devices": [remote]})}), \
+                mock.patch.object(pq, "GROUPS", []), \
+                mock.patch.object(pq, "configured_servers",
+                                  return_value=servers), \
+                mock.patch.object(pq, "server_by_id", return_value=srv), \
+                mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
+                mock.patch.object(pq, "merge_same_device", return_value=True), \
+                mock.patch.object(pq, "get_history", return_value={
+                    "points": [[10, 1]], "from": 10, "to": 10,
+                    "step": 0, "bounds": {"from": 10, "to": 10}}), \
+                mock.patch.object(pq, "remote_history_payload", return_value={
+                    "points": [[12, 2]], "from": 12, "to": 12,
+                    "step": 0, "bounds": {"from": 12, "to": 12}}):
+            merged = pq.merged_device_history("aa", 600, None, None)
+
+        self.assertEqual([p[0] for p in merged["points"]], [10, 12])
+        self.assertFalse(merged["partial"])
+        self.assertEqual(merged["missing_sources"], [])
+
+
+class SingleSourceOfTruthTest(unittest.TestCase):
+    def test_device_lookup_has_no_visibility_filter(self):
+        # Show/Hide belongs to public_devices (chips). A visibility argument
+        # here would let a data path disagree with the merged chart and the
+        # group aggregation (docs/README.md, single source of truth).
+        self.assertNotIn("visibility",
+                         inspect.signature(pq.device_lookup).parameters)
+
 
 class ServersPayloadTest(unittest.TestCase):
     def test_status_and_version(self):
@@ -847,6 +917,253 @@ class ProbeBluetoothTest(unittest.TestCase):
 
     def test_default_config_disables_remote_scan(self):
         self.assertFalse(pq.DEFAULT_CONFIG["server"]["allowRemoteScan"])
+
+    def test_successful_connection_marks_the_radio_available(self):
+        status = {"ok": False, "reason": "off", "message": "POWERED_OFF",
+                  "checked": 1.0}
+        with mock.patch.object(pq, "BT_STATUS", status):
+            pq.mark_bluetooth_ok()
+        self.assertIs(status["ok"], True)
+        self.assertIsNone(status["reason"])
+        self.assertIsNone(status["message"])
+        self.assertGreater(status["checked"], 1.0)
+
+    def test_successful_connection_keeps_a_fresh_ok_status(self):
+        status = {"ok": True, "reason": None, "message": None, "checked": 5.0}
+        with mock.patch.object(pq, "BT_STATUS", status):
+            pq.mark_bluetooth_ok()
+        self.assertEqual(status["checked"], 5.0)
+
+
+class WindowsRadioStateTest(unittest.TestCase):
+    class Kind:
+        BLUETOOTH = 3
+        WI_FI = 1
+
+    class State:
+        ON = 1
+        OFF = 2
+        DISABLED = 3
+        UNKNOWN = 0
+
+    class Radio:
+        def __init__(self, kind, state):
+            self.kind = kind
+            self.state = state
+
+    def map(self, *pairs):
+        radios = [self.Radio(kind, state) for kind, state in pairs]
+        return pq._bluetooth_radio_state(radios, self.Kind, self.State)
+
+    def test_maps_the_bluetooth_radio_state(self):
+        self.assertEqual(self.map((self.Kind.WI_FI, self.State.ON),
+                                  (self.Kind.BLUETOOTH, self.State.ON)), "on")
+        self.assertEqual(self.map((self.Kind.BLUETOOTH, self.State.OFF)), "off")
+        self.assertEqual(self.map((self.Kind.BLUETOOTH, self.State.DISABLED)),
+                         "disabled")
+        self.assertEqual(self.map((self.Kind.BLUETOOTH, self.State.UNKNOWN)),
+                         "unknown")
+
+    def test_missing_adapter(self):
+        self.assertEqual(self.map((self.Kind.WI_FI, self.State.ON)), "missing")
+
+    def test_off_state_is_applied_without_a_scan(self):
+        status = {"ok": True, "reason": None, "message": None, "checked": 5.0}
+        with mock.patch.object(pq, "BT_STATUS", status):
+            self.assertFalse(pq.apply_radio_state("off", "on"))
+        self.assertIs(status["ok"], False)
+        self.assertEqual(status["reason"], "off")
+        self.assertGreater(status["checked"], 5.0)
+
+    def test_missing_adapter_has_its_own_reason(self):
+        status = {"ok": None, "reason": None, "message": None, "checked": 0}
+        with mock.patch.object(pq, "BT_STATUS", status):
+            pq.apply_radio_state("missing", None)
+        self.assertEqual(status["reason"], "no_adapter")
+
+    def test_on_state_requests_only_one_confirmation_probe(self):
+        status = {"ok": False, "reason": "off", "message": None, "checked": 5.0}
+        with mock.patch.object(pq, "BT_STATUS", status):
+            self.assertTrue(pq.apply_radio_state("on", "off"))
+            self.assertFalse(pq.apply_radio_state("on", "on"))
+            status["ok"] = True
+            self.assertFalse(pq.apply_radio_state("on", "off"))
+
+    def test_non_windows_has_no_os_state(self):
+        with mock.patch.object(pq.sys, "platform", "linux"):
+            self.assertIsNone(asyncio.run(pq.windows_bluetooth_radio_state()))
+
+
+class BackgroundBluetoothProbeTest(unittest.TestCase):
+    def request(self, state, now, force=False):
+        self.started = []
+        started = self.started
+
+        class FakeThread:
+            def __init__(self, target=None, daemon=None, name=None):
+                self.target = target
+                started.append(self)
+
+            def start(self):
+                pass
+
+        with mock.patch.object(pq, "_BT_PROBE", state), \
+                mock.patch.object(pq, "_BT_PROBE_LOCK", threading.Lock()), \
+                mock.patch.object(pq.threading, "Thread", FakeThread), \
+                mock.patch.object(pq.time, "time", return_value=now):
+            return pq.request_bluetooth_probe(force=force)
+
+    def test_recent_failure_is_not_rechecked(self):
+        state = {"running": False, "last": 100.0}
+        self.assertFalse(self.request(state, now=102.0))
+        self.assertEqual(self.started, [])
+
+    def test_due_failure_is_checked_in_the_background(self):
+        state = {"running": False, "last": 100.0}
+        self.assertTrue(self.request(state, now=106.0))
+        self.assertEqual(len(self.started), 1)
+        self.assertIs(state["running"], True)
+
+    def test_overlapping_requests_share_one_probe(self):
+        state = {"running": True, "last": 100.0}
+        self.assertFalse(self.request(state, now=200.0, force=True))
+        self.assertEqual(self.started, [])
+
+    def test_explicit_action_can_bypass_the_gap(self):
+        state = {"running": False, "last": 100.0}
+        self.assertTrue(self.request(state, now=101.0, force=True))
+        self.assertEqual(len(self.started), 1)
+
+
+class RemoteArchivePayloadTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = pq.RemoteHistoryStore(
+            Path(self.tmp.name) / "remote.db")
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self._cleanup)
+        self._old_archive = pq._REMOTE_ARCHIVE
+        self._old_sync = pq._REMOTE_SYNC
+        pq._REMOTE_ARCHIVE = self.store
+        pq._REMOTE_SYNC = None
+
+    def _cleanup(self):
+        pq._REMOTE_ARCHIVE = self._old_archive
+        pq._REMOTE_SYNC = self._old_sync
+        self.store.close_all()
+
+    def _state(self, status="online"):
+        return {"pi": {"status": status, "data": {
+            "ts": 1000, "devices": [], "groups": []}}}
+
+    def test_archive_is_read_without_http(self):
+        self.store.append("pi", "aa", "device", [
+            {"ts": 900, "pack_v": 13.1, "current_a": 1.0, "soc": 70,
+             "cell1": 3.3},
+            {"ts": 1000, "pack_v": 13.2, "current_a": 1.1, "soc": 71,
+             "cell1": 3.31},
+        ])
+        with mock.patch.object(pq, "REMOTE", self._state()), \
+                mock.patch.object(pq, "server_by_id",
+                                  return_value={"id": "pi"}), \
+                mock.patch.object(pq, "http_json",
+                                  side_effect=AssertionError("no http")):
+            payload = pq.remote_history_payload("pi", "aa", 600, None, None)
+        self.assertTrue(payload["archive"])
+        self.assertEqual([point[0] for point in payload["points"]],
+                         [900.0, 1000.0])
+        self.assertEqual(payload["bounds"], {"from": 900.0, "to": 1000.0})
+
+    def test_archive_stays_available_while_offline(self):
+        self.store.append("pi", "aa", "device", [
+            {"ts": 900, "pack_v": 13.1, "current_a": 1.0, "soc": 70}])
+        with mock.patch.object(pq, "REMOTE", self._state("offline")), \
+                mock.patch.object(pq, "server_by_id",
+                                  return_value={"id": "pi"}), \
+                mock.patch.object(pq, "http_json",
+                                  side_effect=AssertionError("no http")):
+            payload = pq.remote_history_payload("pi", "aa", 600, None, None)
+        self.assertEqual(payload["points"][0][0], 900.0)
+
+    def test_poll_snapshot_is_archived_and_latest_is_stored(self):
+        item = {"id": "aa", "name": "A", "connected": True, "updated": 1000,
+                "data": {"pack_mv": 13200, "current_a": 1.5, "soc": 80,
+                         "cells_mv": [3300, 3301, 3299, 3302]}}
+        with mock.patch.object(pq, "REMOTE", {"pi": {
+                "status": "online", "data": {"ts": 1000,
+                                             "devices": [item],
+                                             "groups": []}}}):
+            pq._ARCHIVED_LATEST.clear()
+            pq._archive_remote_snapshot([{"id": "pi", "name": "Pi",
+                                          "url": "http://pi"}])
+        rows = self.store.read_rows("pi", "aa", "device", 0, 2000)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["ts"], 1000.0)
+        latest = self.store.latest_item("pi", "aa", "device")
+        self.assertEqual(latest["name"], "A")
+
+    def test_empty_or_zero_voltage_snapshot_is_not_archived(self):
+        empty = {"id": "aa", "name": "A", "connected": True, "updated": 1000,
+                 "data": {}}
+        zero = {"id": "bb", "name": "B", "connected": True, "updated": 1000,
+                "data": {"pack_mv": 0, "current_a": 1.0, "soc": 50}}
+        with mock.patch.object(pq, "REMOTE", {"pi": {
+                "status": "online", "data": {"ts": 1000,
+                                             "devices": [empty, zero],
+                                             "groups": []}}}):
+            pq._ARCHIVED_LATEST.clear()
+            pq._archive_remote_snapshot([{"id": "pi", "name": "Pi",
+                                          "url": "http://pi"}])
+        self.assertEqual(self.store.read_rows("pi", "aa", "device", 0, 2000),
+                         [])
+        self.assertEqual(self.store.read_rows("pi", "bb", "device", 0, 2000),
+                         [])
+        self.assertIsNone(self.store.latest_item("pi", "aa", "device"))
+        self.assertIsNone(self.store.latest_item("pi", "bb", "device"))
+
+    def test_uncached_history_does_not_call_http(self):
+        with mock.patch.object(pq, "REMOTE", self._state()), \
+                mock.patch.object(pq, "server_by_id",
+                                  return_value={"id": "pi"}), \
+                mock.patch.object(pq, "http_json",
+                                  side_effect=AssertionError("no http")):
+            payload = pq.remote_history_payload("pi", "aa", 600, None, None)
+        self.assertEqual(payload["points"], [])
+        self.assertTrue(payload["syncing"])
+        self.assertEqual(payload["error"], "history not cached")
+
+
+class ClientIdentityHeadersTest(unittest.TestCase):
+    def test_http_json_sends_the_hub_name_and_version(self):
+        with mock.patch.object(pq._HTTP_CLIENT, "request",
+                               return_value={}) as request, \
+                mock.patch.object(pq, "server_label", return_value="Home"), \
+                mock.patch.object(pq, "about_info",
+                                  return_value={"version": "1.2.3"}), \
+                mock.patch.dict(pq._CLIENT_IDENTITY,
+                                {"ts": 0, "name": "", "version": ""},
+                                clear=False):
+            pq.http_json("http://pi:8791/api/data", token="secret")
+        headers = request.call_args.kwargs["headers"]
+        self.assertEqual(headers["User-Agent"], "PowerPeasant/1.2.3 (Home)")
+        self.assertNotIn("X-PowerPeasant-Client", headers)
+        self.assertNotIn("X-PowerPeasant-Version", headers)
+
+    def test_utf8_hub_name_is_encoded(self):
+        with mock.patch.object(pq._HTTP_CLIENT, "request",
+                               return_value={}) as request, \
+                mock.patch.object(pq, "server_label",
+                                  return_value="Дім · хаб"), \
+                mock.patch.object(pq, "about_info",
+                                  return_value={"version": "1.2.3"}), \
+                mock.patch.dict(pq._CLIENT_IDENTITY,
+                                {"ts": 0, "name": "", "version": ""},
+                                clear=False):
+            pq.http_json("http://pi:8791/api/data", token="secret")
+        ua = request.call_args.kwargs["headers"]["User-Agent"]
+        self.assertNotIn("Дім", ua)
+        self.assertIn("%", ua)
+        self.assertTrue(ua.startswith("PowerPeasant/1.2.3 ("))
 
 
 if __name__ == "__main__":

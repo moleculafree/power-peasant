@@ -85,7 +85,9 @@ Other details:
   profile) stays in `<install folder>\data`; the installer grants `Users` modify
   rights on that one subfolder with `icacls`, so a normal launch from the shortcut
   works even under `C:\Program Files` — the `%LOCALAPPDATA%\PowerPeasant` fallback is
-  only for read-only locations without that permission;
+  only for read-only locations without that permission. The remote archive
+  `data\remote_history.db` is part of the same folder; SQLite comes from the
+  Python standard library and needs no extra runtime;
 - `assets/config.json` is shipped next to the exe as the single source of default
   values; `data/config.json` is the runtime copy and is created on first start. The
   access token is generated in `data/config.json`, never shipped;

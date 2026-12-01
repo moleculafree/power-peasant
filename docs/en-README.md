@@ -63,7 +63,7 @@ Protocol details and the compatibility rules are in
 - Python **3.10+** (tested with 3.13)
 - Bluetooth LE adapter for local batteries (a hub that only aggregates remote servers can run without one) on Windows 10/11 or Linux with BlueZ
 - Windows binaries target **Windows 10/11 x64** (Windows 7 is not supported)
-- `pip install -r requirements.txt` (`bleak`, `pywebview`)
+- `pip install -r requirements.txt` (`bleak`, `pywebview`, `pystray`, `pillow`)
 
 ### Linux prerequisites
 
@@ -143,6 +143,12 @@ python scripts/pq_monitor.py --host 0.0.0.0    # LAN access (token required)
 
 Open **http://127.0.0.1:8791/**
 
+> In window mode the app stays in the system tray: closing the window hides it
+> from the taskbar while monitoring continues. Double-click the tray icon to open
+> the dashboard, or right-click it to open the dashboard or quit the app. The
+> **Settings → Server → Tray** block can add the selected group/battery SOC and
+> state to the tray tooltip.
+
 > The server listens on `127.0.0.1:8791` by default. The bind address can also be
 > set in `data/config.json` (`server.host`, `server.port`); `--host` / `--port`
 > override it. With `--host 0.0.0.0` (or `-BindHost 0.0.0.0` on Windows) it is
@@ -154,6 +160,10 @@ Open **http://127.0.0.1:8791/**
 
 - pack voltage, current, power, SOC;
 - estimated time to empty/full - a single value based on the absolute current;
+  for a group only the members that actually carry current in the group's
+  direction are counted, so an idle battery's Ah are not added until it starts
+  delivering; a series group whose members report different currents shows a ⚠
+  warning;
 - per-cell voltages (mV and V), delta max−min, balancing state;
 - the highest cell is green, the lowest is orange, a critically low cell (<3.05 V) is red;
 - for groups: pack spread between members;
@@ -180,7 +190,9 @@ connected does not advertise, but it stays in **In air** while it is online and 
 the RSSI of its last advertisement (marked with `*`, hover for the hint); the remote
 server passes its connected batteries there too when scanning from other hosts is
 allowed. **History**
-keeps every seen device regardless of status. The **＋ Battery** list still
+keeps every seen device regardless of status. For a remote server it shows the
+complete air history of that server (authorized by its access token), not only
+the batteries it shares. The **＋ Battery** list still
 only offers batteries the owner shared, and a battery that is only added on the
 owner never appears as a chip on the hub. The scan history keeps up to 5000 devices and
 is loaded from the server one page at a time; the **batteries only** filter applies to
@@ -220,8 +232,9 @@ another port).
   requires a token;
 - batteries from every server appear in one chip list; a server badge is shown when
   more than one server is configured;
-- groups may mix batteries from different servers; group aggregation and group CSV
-  history are kept on the local (hub) server;
+- groups may mix batteries from different servers; live aggregation runs on the
+  local (hub) server, while group history is derived on read from the current
+  members' history;
 - groups defined on a remote server are shown on the hub as read-only (name,
   aggregate values and history); edit or delete them on the server that owns them;
 - the **owner** decides what leaves its server: open a battery or group, edit it and
@@ -245,13 +258,17 @@ both ids to one canonical BLE address:
   never rewritten;
 - groups always count the address once; the option controls merged live/chart data and
   the ⧉ markers;
+- **Show/Hide** on the hub is display-only: it hides chips, but groups, merged
+  live data and merged charts still use every source the owner shares (see the
+  [visibility rule](README.md#single-source-of-truth-for-visibility));
 - sharing stays per source: the merged stream is local to the hub and is not exported
   through `scope=shared`; a remote history is read only from sources the owner shares,
   otherwise the chart is partial;
 - merged chips and the device dialog show a **⧉** marker and the source list. Group
-  history remains the hub's own group log; sharing a group shares that aggregate, not the
-  per-source histories. Group rows written before the option was enabled are not
-  rewritten.
+  history is derived on read from the current members' history; sharing a group shares
+  that aggregate, not the per-source histories. A new group log is not written, but
+  legacy `group-*.csv` files and SQLite group series are kept read-only as a fallback
+  for periods no longer present in the current members' history.
   Groups and batteries are selected independently: a group can be shown while its
   member batteries are hidden;
 - **Delete** on a remote battery or group only hides it on this hub - the remote
@@ -288,13 +305,92 @@ Tokens are never returned by `/api/config` or `/api/data`; only a local request 
 appear to come from localhost and bypass the token; protect the proxy itself. A hub
 never changes a remote server's configuration: remove/edit actions are local only.
 
+### Storage
+
+The storage backend is selected in **Settings → Server → Storage**:
+
+- **CSV + JSON** — monthly CSV history under `data/csv/` and JSON metadata;
+- **SQLite** — one database under `data/sqlite/` for samples, latest values and
+  metadata;
+- **Raw storage** — files under `data/raw/` or a separate SQLite BLOB database
+  under `data/sqlite/`.
+
+Backups live in `data/csv/backup/` and `data/sqlite/backup/`. Files from older
+releases in the `data/` root are moved into these folders on startup.
+
+Switching creates a backup, merges data into the target, and asks for an
+application restart. **Clear history** deletes measurements for a selected
+period; local/remote data, air history, raw packets and `allow_resync` are
+separate options. Current values (`latest`) are always kept. SQLite mode copies
+the database to `data/sqlite/backup/<timestamp>/` before clearing, and raw
+packets are cleared in both the file and SQLite journals. **Compact databases**
+runs SQLite `VACUUM` after a large purge.
+
+**Move raw frames** copies frames into the other raw backend; the source is
+kept and identical frames already present in the target are skipped, so the
+action is safe to repeat. Every storage action shows a dialog with the current
+stage, progress counters and a scrollable stage log; the operation starts only
+after pressing **Start**, and a backend switch offers a **Restart** button. A
+second action cannot run in parallel. Dialog windows can be resized by dragging
+their bottom-right corner; lists, tables and logs stretch vertically, and each
+dialog has a minimum size. They close only through **✕**, not by clicking the
+overlay.
+
+### Remote history archive
+
+A hub keeps remote measurements in the same SQLite file as local history
+(`data/sqlite/power-peasant.db`, tables prefixed `remote_`). Local monthly CSV
+files are not changed; a legacy `remote_history.db` is migrated into the shared
+file on startup.
+
+- after a reconnect the hub fills the missed measurement period automatically;
+  **Settings → Server → Remote servers** controls this with **Automatically sync
+  measurement history** and the number of days (default: on, 30);
+- older owners without `/api/history/rows` (Android 0.1.15) are read through
+  their chart API; the hub retries the rows route later, so a phone update is
+  picked up without restarting the hub;
+- older periods are loaded on demand when you open them, so the chart can show
+  data older than the automatic window;
+- **Sync now** (⟳) on a remote server row opens a dialog: choose the last N days,
+  the whole available history or a custom range, optionally refresh air history,
+  and watch per-device progress. **Stop** cancels the current run; **Close**
+  keeps it running in the background;
+- **Automatically sync air history** (default off) downloads the full list of
+  devices the remote radio saw via `/api/scan/history`, not only shared
+  batteries. The **History** tab uses the cached list when the remote is offline;
+- air history is available without Bluetooth. Only the **Scan** button is
+  disabled when the local radio is unavailable; the server picker and history
+  stay usable;
+- **Download CSV** exports the visible range with the full column set. For a
+  remote battery the hub first fills the range from its archive;
+- every hub request carries one standard identity:
+  `User-Agent: PowerPeasant/<version> (<url-encoded name>)` next to the token.
+  The receiving server shows it in **In air → Local connections** (address, type,
+  name, version, session duration). The block is local-only and is never exported
+  through `scope=shared`. The version of curl or a browser in its own
+  `User-Agent` is not treated as the Power Peasant version;
+- `/api/clients` is local-only; client names and versions are informational and
+  do not replace the access token.
+
 ## Groups
 
 - the name is free text (**✎ Edit**);
 - members can come from different servers;
-- **Delete** on a local group removes it from the main page only: its members, data and
-  CSV history stay, and it can be restored from **＋ Group → Deleted groups**; the
+- **Delete** on a local group removes it from the main page only: its members and their
+  history stay, and it can be restored from **＋ Group → Deleted groups**; the
   shared-access flag is not changed;
+- group history is **not stored separately**: charts, `/api/history` and CSV export are
+  rebuilt from the current members' history and the group `mode`. Two groups with the
+  same members (for example a fork and its source) therefore return the same history, and
+  a new group immediately has its members' history. Group history always merges every
+  stored source of a canonical BLE address (local first), so a remote group and a local
+  group with the same batteries share the same history bounds; **merge same device** only
+  controls device charts. Editing members or
+  mode changes the whole history retroactively (the group is a view, not an archive). If
+  the newest sample is a lone frame after a long outage, a windowed chart anchors to the
+  previous continuous run instead of showing "collecting". Legacy `data/group-*.csv*`
+  files and SQLite group series are no longer written but are kept as a read-only
+  fallback for older periods; battery history is untouched;
 - capacity is added automatically from the connected members (BMS FCC), and updated when
   a battery disappears (`100 / 201 Ah`);
 - parallel: voltage is averaged, current and capacity are summed;
@@ -333,7 +429,7 @@ on first start and is not part of the template.
 | `ui.thresholds.cellDeltaOkMv` / `cellDeltaWarnMv` | cell delta thresholds |
 | `ui.thresholds.packSpreadOkMv` / `packSpreadBadMv` | group pack-spread thresholds |
 | `ui.chart.defaultWindowSec` | default chart window, s (0 = all) |
-| `ui.view.metric` / `chartStyle` / `windowSec` / `selected` | last chart and filter state (saved automatically) |
+| `ui.view.metric` / `chartStyle` / `windowSec` / `selected` / `charts` | last chart and filter state; `charts` keeps per-tab metric/style/window |
 | `ui.scan.onlyBatteries` | "show only batteries" in the scan dialog |
 | `ui.hiddenDevices` | local batteries hidden from the dashboard; they keep being monitored and counted in groups |
 | `server.pollIntervalSec` | BLE poll interval (after restart) |
@@ -342,6 +438,9 @@ on first start and is not part of the template.
 | `server.host` / `server.port` | local HTTP bind address (default `127.0.0.1:8791`); `--host`/`--port` override |
 | `server.token` | access token for API requests from other hosts; auto-generated on first start |
 | `servers.pollIntervalSec` | how often remote servers are polled |
+| `servers.autoSyncHistory` | fill the missed remote measurement period after a reconnect |
+| `servers.backfillDays` | automatic measurement window in days (1..3650) |
+| `servers.autoScanHistory` | also refresh the remote air history in the background |
 | `servers.items` | server registry: `{id,name,url,enabled,token}`; `local` is always first |
 | `servers.items[].visibleDevices` / `visibleGroups` | remote items shown on this hub; `null`/missing = all, a new server starts with `[]` |
 | `servers.items[].hiddenDevices` / `hiddenGroups` | remote items removed locally on this hub; reversible via **Show** |
@@ -434,5 +533,6 @@ permission does it fall back to `%LOCALAPPDATA%\PowerPeasant`.
 ## More
 
 - [BLE protocol reference](protocol.md)
+- [HTTP API specifications](specs/README.md)
 - [Documentation index](README.md)
 - [Main README](../README.md)

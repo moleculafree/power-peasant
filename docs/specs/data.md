@@ -1,0 +1,626 @@
+# Data and configuration API
+
+Endpoints that describe the live dashboard, static configuration, chart metadata
+and update information.
+
+All examples use a local request. Add `Authorization: Bearer <token>` when the
+server is reached from another host.
+
+---
+
+## `GET /api/config`
+
+Returns the effective configuration. Access tokens are always blanked.
+
+### Request
+
+```http
+GET /api/config HTTP/1.1
+Host: 127.0.0.1:8791
+```
+
+### Response
+
+```json
+{
+  "ui": {
+    "language": "en",
+    "colors": {
+      "cellMax": "#35d07f",
+      "cellMin": "#f2a33c",
+      "cellNormal": "#58a6ff",
+      "cellCritical": "#ef5b5b",
+      "chartNegative": "#4dd0e1",
+      "chartPalette": ["#58a6ff", "#35d07f", "#f2a33c"]
+    },
+    "cells": {
+      "scaleMinV": 3.0,
+      "scaleMaxV": 3.45,
+      "criticalMv": 3050
+    },
+    "thresholds": {
+      "cellDeltaOkMv": 10,
+      "cellDeltaWarnMv": 30,
+      "packSpreadOkMv": 60,
+      "packSpreadBadMv": 200
+    },
+    "chart": {"defaultWindowSec": 600},
+    "view": {
+      "metric": "soc",
+      "chartStyle": "line",
+      "windowSec": 21600,
+      "selected": "C8:47:80:3F:7B:25",
+      "charts": {
+        "C8:47:80:3F:7B:25": {
+          "metric": "soc",
+          "chartStyle": "line",
+          "windowSec": 21600
+        }
+      }
+    },
+    "tray": {"showSoc": false, "showState": false},
+    "hiddenDevices": [],
+    "scan": {"onlyBatteries": true},
+    "about": {
+      "repo": "https://github.com/moleculafree/power-peasant",
+      "donate": ""
+    }
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8791,
+    "pollIntervalSec": 2.0,
+    "logIntervalSec": 10.0,
+    "historyHours": 2.0,
+    "allowRemoteScan": false,
+    "allowRemoteRebuild": false,
+    "rawLog": false,
+    "rawLogDays": 7,
+    "rawMode": "archive",
+    "token": ""
+  },
+  "storage": {
+    "backend": "csv",
+    "sqlitePath": "power-peasant.db",
+    "raw": {
+      "backend": "files",
+      "sqlitePath": "raw_frames.db"
+    },
+    "remote": {
+      "sqlitePath": "power-peasant.db"
+    }
+  },
+  "servers": {
+    "pollIntervalSec": 2.0,
+    "autoSyncHistory": true,
+    "backfillDays": 30,
+    "autoScanHistory": false,
+    "items": [
+      {
+        "id": "local",
+        "name": "Local",
+        "url": "",
+        "enabled": true,
+        "builtin": true,
+        "token": ""
+      }
+    ]
+  },
+  "data": {
+    "mergeSameDevice": false
+  }
+}
+```
+
+Relative `storage.sqlitePath` and `storage.raw.sqlitePath` values resolve under
+`data/sqlite/`; CSV history lives under `data/csv/`. See
+[storage.md](storage.md#storage-layout).
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | configuration returned |
+| `401` | token missing or invalid |
+
+---
+
+## `POST /api/config`
+
+Merges a partial configuration object into `config.json`, validates and clamps
+values, then returns the public configuration.
+
+### Request
+
+```http
+POST /api/config HTTP/1.1
+Host: 127.0.0.1:8791
+Content-Type: application/json
+
+{
+  "server": {
+    "pollIntervalSec": 3.0,
+    "logIntervalSec": 15.0
+  },
+  "ui": {
+    "chart": {"defaultWindowSec": 1800},
+    "tray": {"showSoc": true, "showState": true}
+  }
+}
+```
+
+### Response
+
+```json
+{
+  "ok": true,
+  "config": {
+    "server": {
+      "pollIntervalSec": 3.0,
+      "logIntervalSec": 15.0
+    },
+    "ui": {
+      "chart": {"defaultWindowSec": 1800}
+    }
+  },
+  "verified": true
+}
+```
+
+The real response contains the complete configuration, with all tokens blanked.
+`verified` is `true` only after the file was written and read back identically.
+
+`ui.tray.showSoc` and `ui.tray.showState` control the desktop window's system
+tray tooltip: it shows the SOC and/or charge state of the item selected in
+`ui.view.selected` (a group or a battery). They have no effect in headless
+server mode.
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | saved |
+| `400` | body is not a JSON object or write failed |
+| `401` | token missing or invalid |
+
+---
+
+## `GET /api/meta`
+
+Returns the chart controls offered by the dashboard.
+
+### Request
+
+```http
+GET /api/meta HTTP/1.1
+Host: 127.0.0.1:8791
+```
+
+### Response
+
+```json
+{
+  "windows": [0, 300, 600, 1800, 3600, 21600, 86400, 604800, 2592000, 7776000, 15552000, 31536000, 63072000],
+  "styles": ["line", "area", "step", "bars", "dots"],
+  "metrics": ["cells", "pack", "current", "soc"]
+}
+```
+
+`0` means “all stored history”.
+
+Status codes: `200`, `401`.
+
+---
+
+## `POST /api/view`
+
+Merges a chart/filter state patch into `ui.view` and saves it.
+
+### Request
+
+```http
+POST /api/view HTTP/1.1
+Host: 127.0.0.1:8791
+Content-Type: application/json
+
+{
+  "metric": "current",
+  "chartStyle": "area",
+  "windowSec": 3600,
+  "selected": "C8:47:80:3F:7B:25",
+  "charts": {
+    "C8:47:80:3F:7B:25": {
+      "metric": "current",
+      "chartStyle": "area",
+      "windowSec": 3600
+    }
+  }
+}
+```
+
+Allowed keys: `metric`, `chartStyle`, `windowSec`, `selected`, `charts`.
+`charts` remembers metric/style/window per device or group, so returning to a tab
+restores its own view. Entries are dropped when the dashboard deletes the tab.
+
+### Response
+
+```json
+{
+  "ok": true,
+  "view": {
+    "metric": "current",
+    "chartStyle": "area",
+    "windowSec": 3600,
+    "selected": "C8:47:80:3F:7B:25",
+    "charts": {
+      "C8:47:80:3F:7B:25": {
+        "metric": "current",
+        "chartStyle": "area",
+        "windowSec": 3600
+      }
+    }
+  },
+  "verified": true
+}
+```
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | saved |
+| `400` | body is not a JSON object or write failed |
+| `401` | token missing or invalid |
+
+---
+
+## `GET /api/data`
+
+Returns the complete live dashboard snapshot. This is the primary hub polling
+endpoint.
+
+Query parameters:
+
+| Name | Default | Meaning |
+|---|---|---|
+| `scan` | `0` | `1`/`true`/`yes` includes the newest scan-history preview in `scan.seen` |
+| `bt` | `0` | `1`/`true`/`yes` re-checks the local Bluetooth radio in the background (the response is not delayed) |
+| `scope` | empty | `shared` returns only objects shared by this owner |
+
+### Request — full local dashboard
+
+```http
+GET /api/data HTTP/1.1
+Host: 127.0.0.1:8791
+```
+
+### Response — full local dashboard
+
+```json
+{
+  "ts": 1796310128.25,
+  "devices": [
+    {
+      "id": "C8:47:80:3F:7B:25",
+      "kind": "device",
+      "name": "B01607",
+      "original_name": "12100BNNA70-B01607",
+      "connected": true,
+      "error": null,
+      "error_detail": null,
+      "updated": 1796310118.8,
+      "polls": 412,
+      "misses": 0,
+      "rtt_ms": 48,
+      "attempts": 1,
+      "last_attempt": 1796310118.7,
+      "connected_since": 1796307000.1,
+      "restored": false,
+      "protocol": "pq",
+      "protocol_label": "PQ",
+      "protocol_ok": true,
+      "paused": false,
+      "bms_version": "1.4.0",
+      "bms_hardware": "T12100-V1.2T12100-V1.4",
+      "shared": false,
+      "shared_direct": false,
+      "shared_via": [],
+      "data": {
+        "pack_mv": 13256,
+        "cells_mv": [3314, 3313, 3315, 3312],
+        "delta_mv": 3,
+        "current_a": -11.27,
+        "power_w": -149.4,
+        "soc": 87,
+        "soh": 100,
+        "remaining_ah": 88.37,
+        "fcc_ah": 100.43,
+        "cell_temp_c": 24,
+        "mos_temp_c": 23,
+        "cycles": 70,
+        "discharged_ah": 6615,
+        "bms_state": "discharging",
+        "full_charge": false,
+        "protect": "00000000",
+        "failure": "000000",
+        "balance_mask": 0,
+        "balance_cells": []
+      },
+      "server": "local",
+      "server_name": "Local"
+    }
+  ],
+  "groups": [
+    {
+      "id": "ed161c92-157b-4f6d-ab85-c10b1f9c08d1",
+      "kind": "group",
+      "name": "Bank",
+      "mode": "parallel",
+      "members": ["C8:47:80:3F:7B:25", "C8:47:80:3F:9F:7A"],
+      "shared": true,
+      "hidden": false,
+      "connected": true,
+      "error": null,
+      "updated": 1796310123.27,
+      "polls": 0,
+      "data": {
+        "kind": "group",
+        "mode": "parallel",
+        "members": [
+          {
+            "name": "B01607",
+            "id": "C8:47:80:3F:7B:25",
+            "connected": true,
+            "pack_v": 13.256,
+            "current_a": -11.27,
+            "soc": 87,
+            "remaining_ah": 88.37,
+            "stale": false
+          },
+          {
+            "name": "B02556",
+            "id": "C8:47:80:3F:9F:7A",
+            "connected": true,
+            "pack_v": 13.256,
+            "current_a": -10.48,
+            "soc": 90,
+            "remaining_ah": 90.8,
+            "stale": false
+          }
+        ],
+        "members_total": 2,
+        "online": 2,
+        "stale": false,
+        "partial": false,
+        "cap_online_ah": 201.09,
+        "cap_total_ah": 201.09,
+        "pack_mv": 13256,
+        "current_a": -21.75,
+        "power_w": -288.4,
+        "soc": 89,
+        "remaining_ah": 179.17,
+        "fcc_ah": 201.09,
+        "time_empty_sec": 29651.6,
+        "time_full_sec": null
+      }
+    }
+  ],
+  "scan": {
+    "ts": 1796309433.37,
+    "items": [
+      {
+        "address": "C8:47:80:3F:7B:25",
+        "name": "12100BNNA70-B01607",
+        "rssi": -61,
+        "known": true,
+        "label": "B01607",
+        "connected": true,
+        "in_air": true,
+        "server": "local",
+        "server_name": "Local",
+        "uid": "C8:47:80:3F:7B:25"
+      }
+    ],
+    "seen": [],
+    "seen_total": 0
+  },
+  "servers": [
+    {
+      "id": "local",
+      "name": "Local",
+      "url": "",
+      "enabled": true,
+      "builtin": true,
+      "status": "local",
+      "host": "127.0.0.1",
+      "port": 8791,
+      "devices": 1,
+      "devices_total": 1,
+      "groups_shown": 1,
+      "groups_total": 1,
+      "bluetooth": {"ok": true, "reason": null, "checked": 1796310124.7},
+      "has_token": true,
+      "version": "1.1.14"
+    }
+  ],
+  "bluetooth": {"ok": true, "reason": null, "message": null, "checked": 1796310124.7},
+  "starting": false,
+  "allow_remote_scan": true,
+  "uptime": 294.5
+}
+```
+
+### Request — hub shared view
+
+```http
+GET /api/data?scope=shared HTTP/1.1
+Host: 192.168.2.133:8791
+Authorization: Bearer <token>
+```
+
+Shared-view rules:
+
+- only shared devices and groups are returned;
+- only the owner’s local objects, not the owner’s remote cache;
+- `servers` is `[]`;
+- `scan.seen` is `[]`; `scan.seen_total` is the owner’s total air-history count;
+- group members are narrowed to shared devices.
+
+### Response — shared view (abridged)
+
+```json
+{
+  "ts": 1796310128.25,
+  "devices": [
+    {
+      "id": "C8:47:80:3F:7B:25",
+      "name": "B01607",
+      "connected": true,
+      "shared": true,
+      "shared_direct": false,
+      "shared_via": ["Bank"],
+      "data": {"pack_mv": 13256, "current_a": -11.27, "soc": 87}
+    }
+  ],
+  "groups": [
+    {
+      "id": "47e53427c98d414dad9bc176ff4be207",
+      "kind": "group",
+      "name": "P2",
+      "members": ["C8:47:80:3F:9F:7A", "C8:47:80:3F:7B:25"],
+      "shared": true,
+      "connected": true,
+      "data": {"mode": "parallel", "pack_mv": 13256, "soc": 89}
+    }
+  ],
+  "scan": {"ts": 1796309433.37, "items": [], "seen": [], "seen_total": 1459},
+  "servers": [],
+  "bluetooth": {"ok": true},
+  "starting": false,
+  "allow_remote_scan": true,
+  "uptime": 1043.9
+}
+```
+
+Status codes: `200`, `401`.
+
+Notes:
+
+- `data` values are the decoded BMS payload; fields depend on the protocol.
+- `group.data.members` uses `id` values namespaced on a hub view.
+- `stale`/`partial` describe an archived or incomplete group frame.
+- `merged`, `sources`, `canonical_id` may appear when
+  `data.mergeSameDevice` is enabled.
+
+---
+
+## `GET /api/about`
+
+Version and link information. On the desktop it follows the normal API auth
+rules: loopback requests are open, remote requests need the token. Android also
+serves this endpoint without a token as a public liveness/identity probe.
+
+### Request
+
+```http
+GET /api/about HTTP/1.1
+Host: 127.0.0.1:8791
+```
+
+### Response — desktop
+
+```json
+{
+  "name": "Power Peasant",
+  "version": "1.1.14",
+  "build": "v1.1.14",
+  "date": "2026-12-03",
+  "repo": "https://github.com/moleculafree/power-peasant",
+  "donate": "",
+  "funding": [
+    {"label": "Monobank", "url": "https://send.monobank.ua/2MXeqRNEPw"},
+    {"label": "PayPal", "url": "https://www.paypal.com/donate/?hosted_button_id=J6SPY3YL5RLGE"}
+  ],
+  "frozen": true
+}
+```
+
+### Response — Android
+
+```json
+{
+  "name": "Power Peasant",
+  "version": "0.1.15",
+  "build": "1015",
+  "date": null,
+  "repo": "https://github.com/moleculafree/power-peasant",
+  "donate": "",
+  "funding": [],
+  "frozen": false,
+  "platform": "android"
+}
+```
+
+Status codes: `200`, `401` (desktop remote request without a token).
+
+---
+
+## `GET /api/update`
+
+Checks the GitHub releases API for a newer desktop version. Results are cached
+for 24 hours. This is a desktop-only endpoint; Android does not implement it.
+
+Query parameters:
+
+| Name | Default | Meaning |
+|---|---|---|
+| `force` | `0` | `1`/`true`/`yes` bypasses the cache |
+
+### Request
+
+```http
+GET /api/update HTTP/1.1
+Host: 127.0.0.1:8791
+```
+
+### Response — update available
+
+```json
+{
+  "ok": true,
+  "current": "1.1.14",
+  "latest": "1.2.0",
+  "latest_tag": "v1.2.0",
+  "update": true,
+  "url": "https://github.com/moleculafree/power-peasant/releases/tag/v1.2.0",
+  "published_at": "2026-12-01T10:00:00Z",
+  "checked": 1796310200.0,
+  "cached": false
+}
+```
+
+### Response — no version information
+
+```json
+{
+  "ok": true,
+  "current": "dev",
+  "update": false,
+  "disabled": true,
+  "checked": 1796310200.0
+}
+```
+
+### Response — check failed
+
+```json
+{
+  "ok": false,
+  "current": "1.1.14",
+  "error": "timed out",
+  "checked": 1796310200.0,
+  "cached": false
+}
+```
+
+Status codes: `200`, `401`.

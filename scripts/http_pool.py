@@ -50,9 +50,14 @@ class JsonHttpClient:
             pass
 
     def request(self, url: str, payload=None, timeout: float = 2.5,
-                token: str | None = None) -> dict:
+                token: str | None = None,
+                headers: dict | None = None) -> dict:
         data = None
-        headers = {"User-Agent": "PowerPeasant", "Accept-Encoding": "gzip"}
+        request_headers = {"User-Agent": "PowerPeasant",
+                           "Accept-Encoding": "gzip"}
+        if headers:
+            request_headers.update({str(k): str(v) for k, v in headers.items()})
+        headers = request_headers
         if token:
             headers["Authorization"] = f"Bearer {token}"
             headers["X-Api-Key"] = token
