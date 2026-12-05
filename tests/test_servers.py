@@ -1,5 +1,4 @@
-﻿import json
-import asyncio
+﻿import asyncio
 import inspect
 import sys
 import tempfile
@@ -10,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import pq_monitor as pq
+import pp_monitor as pq
 
 
 LOCAL = {"id": "local", "name": "Local", "url": "",
@@ -49,8 +48,8 @@ def remote_server(payload, status="online", name="Pi"):
 class LocalHiddenDeviceTest(unittest.TestCase):
     def test_hidden_local_device_is_not_a_chip_but_can_be_included(self):
         local = {"aa": device("A", "aa"), "bb": device("B", "bb")}
-        with mock.patch.object(pq, "DEVICES", local), \
-                mock.patch.object(pq, "REMOTE", {}), \
+        with mock.patch.object(pq.REGISTRY, "devices", local), \
+                mock.patch.object(pq.FEDERATION, "remote", {}), \
                 mock.patch.object(pq, "configured_servers", return_value=[LOCAL]), \
                 mock.patch.object(pq, "get_config",
                                   return_value={"ui": {"hiddenDevices": ["aa"]}}):
@@ -62,9 +61,9 @@ class LocalHiddenDeviceTest(unittest.TestCase):
         local = {"aa": device("A", "aa"), "bb": device("B", "bb")}
         cfg = {"server": {"token": "x"}, "ui": {"hiddenDevices": ["aa"]}}
         with mock.patch.object(pq, "configured_servers", return_value=[LOCAL]), \
-                mock.patch.object(pq, "DEVICES", local), \
-                mock.patch.object(pq, "REMOTE", {}), \
-                mock.patch.object(pq, "BT_STATUS", {"ok": True, "checked": 1.0}), \
+                mock.patch.object(pq.REGISTRY, "devices", local), \
+                mock.patch.object(pq.FEDERATION, "remote", {}), \
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status", {"ok": True, "checked": 1.0}), \
                 mock.patch.object(pq, "get_config", return_value=cfg), \
                 mock.patch.object(pq, "about_info", return_value={"version": "1.2.3"}):
             item = pq.servers_payload()[0]
@@ -228,8 +227,8 @@ class DeviceLookupTest(unittest.TestCase):
     def test_local_and_remote_devices_share_a_lookup(self):
         local_dev = device("A", "aa")
         remote_payload = {"devices": [device("B", "bb")]}
-        with mock.patch.object(pq, "DEVICES", {"aa": local_dev}), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local_dev}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             by_id, by_name = pq.device_lookup()
 
@@ -241,8 +240,8 @@ class DeviceLookupTest(unittest.TestCase):
     def test_original_name_is_an_alias(self):
         local = device("Public", "aa")
         local["original_name"] = "P-12345"
-        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
-                mock.patch.object(pq, "REMOTE", {}), \
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local}), \
+                mock.patch.object(pq.FEDERATION, "remote", {}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             _, by_name = pq.device_lookup()
 
@@ -251,8 +250,8 @@ class DeviceLookupTest(unittest.TestCase):
 
     def test_offline_server_marks_members_offline(self):
         remote_payload = {"devices": [device("B", "bb")]}
-        with mock.patch.object(pq, "DEVICES", {}), \
-                mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.FEDERATION, "remote", {
                     "pi": remote_server(remote_payload, status="offline")}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             by_id, _ = pq.device_lookup()
@@ -264,8 +263,8 @@ class AggregateAcrossServersTest(unittest.TestCase):
     def aggregate(self, members, mode="parallel", remote_status="online"):
         local_dev = device("A", "aa", current_a=1.0)
         remote_payload = {"devices": [device("B", "bb", current_a=2.0, remaining_ah=30.0)]}
-        with mock.patch.object(pq, "DEVICES", {"aa": local_dev}), \
-                mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local_dev}), \
+                mock.patch.object(pq.FEDERATION, "remote", {
                     "pi": remote_server(remote_payload, status=remote_status)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             return pq.aggregate({"members": members, "mode": mode})
@@ -297,8 +296,8 @@ class PublicPayloadTest(unittest.TestCase):
     def test_ids_are_namespaced_and_tagged(self):
         local_dev = device("A", "aa")
         remote_payload = {"devices": [device("B", "bb")]}
-        with mock.patch.object(pq, "DEVICES", {"aa": local_dev}), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local_dev}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             devices = pq.public_devices()
 
@@ -309,8 +308,8 @@ class PublicPayloadTest(unittest.TestCase):
 
     def test_offline_server_devices_keep_the_last_frame(self):
         remote_payload = {"devices": [device("B", "bb")]}
-        with mock.patch.object(pq, "DEVICES", {}), \
-                mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.FEDERATION, "remote", {
                     "pi": remote_server(remote_payload, status="offline")}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             devices = pq.public_devices()
@@ -330,8 +329,8 @@ class MergedScanTest(unittest.TestCase):
                 {"address": "DD:EE", "name": "P-99999", "last_seen": 40.0, "ffe0": True},
             ]},
         }
-        with mock.patch.object(pq, "SCAN", {"ts": 10.0, "items": []}), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+        with mock.patch.object(pq.SCAN_SERVICE, "scan", {"ts": 10.0, "items": []}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             result = pq.merged_scan([], [])
 
@@ -375,9 +374,9 @@ class ScanAirItemsTest(unittest.TestCase):
         battery = device("P-12345", "aa")
         seen = {"aa": {"address": "aa", "name": "P-12345",
                        "last_rssi": -61, "last_seen": 40.0, "ffe0": True}}
-        with mock.patch.object(pq, "SCAN", {"ts": 10.0, "items": []}), \
-                mock.patch.object(pq, "SEEN", seen), \
-                mock.patch.object(pq, "DEVICES", {"aa": battery}):
+        with mock.patch.object(pq.SCAN_SERVICE, "scan", {"ts": 10.0, "items": []}), \
+                mock.patch.object(pq.SCAN_SERVICE, "seen", seen), \
+                mock.patch.object(pq.REGISTRY, "devices", {"aa": battery}):
             rows = pq.scan_air_items()
 
         self.assertEqual(len(rows), 1)
@@ -390,9 +389,9 @@ class ScanAirItemsTest(unittest.TestCase):
         battery = device("P-12345", "aa")
         items = [{"address": "AA", "name": "P-12345", "rssi": -50, "ffe0": True}]
         seen = {"aa": {"address": "aa", "last_rssi": -61}}
-        with mock.patch.object(pq, "SCAN", {"ts": 10.0, "items": items}), \
-                mock.patch.object(pq, "SEEN", seen), \
-                mock.patch.object(pq, "DEVICES", {"aa": battery}):
+        with mock.patch.object(pq.SCAN_SERVICE, "scan", {"ts": 10.0, "items": items}), \
+                mock.patch.object(pq.SCAN_SERVICE, "seen", seen), \
+                mock.patch.object(pq.REGISTRY, "devices", {"aa": battery}):
             rows = pq.scan_air_items()
 
         self.assertEqual(len(rows), 1)
@@ -401,9 +400,9 @@ class ScanAirItemsTest(unittest.TestCase):
 
     def test_offline_battery_is_not_in_air(self):
         battery = device("P-12345", "aa", connected=False)
-        with mock.patch.object(pq, "SCAN", {"ts": 10.0, "items": []}), \
-                mock.patch.object(pq, "SEEN", {}), \
-                mock.patch.object(pq, "DEVICES", {"aa": battery}):
+        with mock.patch.object(pq.SCAN_SERVICE, "scan", {"ts": 10.0, "items": []}), \
+                mock.patch.object(pq.SCAN_SERVICE, "seen", {}), \
+                mock.patch.object(pq.REGISTRY, "devices", {"aa": battery}):
             self.assertEqual(pq.scan_air_items(), [])
 
 
@@ -416,8 +415,8 @@ class MergedScanKnownTest(unittest.TestCase):
                 {"address": "bb", "name": "B", "rssi": -60, "ffe0": True},
             ], "seen": []},
         }
-        with mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
-                mock.patch.object(pq, "SCAN", {"ts": 0, "items": []}), \
+        with mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
+                mock.patch.object(pq.SCAN_SERVICE, "scan", {"ts": 0, "items": []}), \
                 mock.patch.object(pq, "configured_servers", return_value=[LOCAL]), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             rows = pq.merged_scan([], [])["items"]
@@ -436,8 +435,8 @@ class MergedScanKnownTest(unittest.TestCase):
                  "connected": True, "ffe0": True},
             ], "seen": []},
         }
-        with mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
-                mock.patch.object(pq, "SCAN", {"ts": 0, "items": []}), \
+        with mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
+                mock.patch.object(pq.SCAN_SERVICE, "scan", {"ts": 0, "items": []}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             rows = pq.merged_scan([], [])["items"]
 
@@ -456,8 +455,8 @@ class MergedScanKnownTest(unittest.TestCase):
         }
         srv = dict(LOCAL, id="pi", name="Pi", url="http://pi", builtin=False,
                    visibleDevices=["aa", "bb"], hiddenDevices=["bb"])
-        with mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
-                mock.patch.object(pq, "SCAN", {"ts": 0, "items": []}), \
+        with mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
+                mock.patch.object(pq.SCAN_SERVICE, "scan", {"ts": 0, "items": []}), \
                 mock.patch.object(pq, "configured_servers", return_value=[LOCAL, srv]), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             rows = pq.merged_scan([], [])["items"]
@@ -476,8 +475,8 @@ class VisibilityTest(unittest.TestCase):
             {"id": "g1", "members": ["bb"], "shared": True},
             {"id": "g2", "members": ["aa"], "shared": False},
         ]
-        with mock.patch.object(pq, "DEVICES", local), \
-                mock.patch.object(pq, "GROUPS", groups):
+        with mock.patch.object(pq.REGISTRY, "devices", local), \
+                mock.patch.object(pq.GROUPS_SERVICE, "groups", groups):
             devices, shared_groups = pq.shared_access()
 
         self.assertEqual(devices, {"aa", "bb"})
@@ -489,17 +488,17 @@ class VisibilityTest(unittest.TestCase):
             {"id": "g1", "name": "Bank", "members": ["A"], "shared": True},
             {"id": "g2", "name": "Other", "members": ["aa"], "shared": False},
         ]
-        with mock.patch.object(pq, "DEVICES", local), \
-                mock.patch.object(pq, "GROUPS", groups):
+        with mock.patch.object(pq.REGISTRY, "devices", local), \
+                mock.patch.object(pq.GROUPS_SERVICE, "groups", groups):
             self.assertEqual(pq.shared_via_groups(), {"aa": ["Bank"]})
 
     def test_public_devices_report_effective_sharing(self):
         local = {"aa": device("A", "aa"), "bb": device("B", "bb")}
         local["aa"]["original_name"] = "P-12345"
         groups = [{"id": "g1", "name": "Bank", "members": ["bb"], "shared": True}]
-        with mock.patch.object(pq, "DEVICES", local), \
-                mock.patch.object(pq, "GROUPS", groups), \
-                mock.patch.object(pq, "REMOTE", {}), \
+        with mock.patch.object(pq.REGISTRY, "devices", local), \
+                mock.patch.object(pq.GROUPS_SERVICE, "groups", groups), \
+                mock.patch.object(pq.FEDERATION, "remote", {}), \
                 mock.patch.object(pq, "configured_servers", return_value=[LOCAL]), \
                 mock.patch.object(pq, "get_config", return_value={}):
             by_id = {d["id"]: d for d in pq.public_devices()}
@@ -518,8 +517,8 @@ class VisibilityTest(unittest.TestCase):
 
     def test_public_devices_respect_the_allowlist(self):
         remote_payload = {"devices": [device("A", "aa"), device("B", "bb")]}
-        with mock.patch.object(pq, "DEVICES", {}), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+        with mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             devices = pq.public_devices({"pi": ({"aa"}, None)})
 
@@ -528,8 +527,8 @@ class VisibilityTest(unittest.TestCase):
 
     def test_empty_allowlist_hides_everything(self):
         remote_payload = {"devices": [device("A", "aa")]}
-        with mock.patch.object(pq, "DEVICES", {}), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+        with mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             self.assertEqual(pq.public_devices({"pi": (set(), None)}), [])
 
@@ -539,7 +538,7 @@ class VisibilityTest(unittest.TestCase):
                 "members": [{"id": "aa", "name": "A"}, {"id": "bb", "name": "B"}],
                 "online": 2, "members_total": 2}},
         ]}
-        with mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+        with mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             self.assertEqual(pq.remote_groups({"pi": ({"aa", "bb"}, {"g1"})})[0]["id"],
                              "pi/g1")
@@ -556,8 +555,8 @@ class VisibilityTest(unittest.TestCase):
                 "online": 1, "members_total": 1}},
         ]}
         visibility = {"pi": (None, None, {"aa"}, set())}
-        with mock.patch.object(pq, "DEVICES", {}), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+        with mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             self.assertEqual(pq.public_devices(visibility), [])
             self.assertEqual([g["id"] for g in pq.remote_groups(visibility)], ["pi/g1"])
@@ -565,8 +564,8 @@ class VisibilityTest(unittest.TestCase):
     def test_hidden_remote_device_still_counts_in_a_group(self):
         remote_payload = {"devices": [device("A", "aa"), device("B", "bb")]}
         visibility = {"pi": (None, None, {"aa"}, set())}
-        with mock.patch.object(pq, "DEVICES", {}), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+        with mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             # the chip is hidden, yet the data path sees the device: Show/Hide
             # is display-only (docs/README.md, single source of truth)
@@ -590,7 +589,7 @@ class VisibilityTest(unittest.TestCase):
             {"id": "g2", "name": "Two", "members": [], "data": {
                 "members": [], "online": 0, "members_total": 0}},
         ]}
-        with mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.FEDERATION, "remote", {
                 "pi": remote_server(remote_payload, status="offline")}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
             groups = pq.remote_groups({"pi": (None, {"g1"})})
@@ -606,8 +605,8 @@ class MigrateGroupsTest(unittest.TestCase):
     def test_names_become_ids_and_remote_ids_stay(self):
         groups = [{"id": "g", "name": "G", "mode": "parallel",
                    "members": ["A", "pi/bb", "unknown"]}]
-        with mock.patch.object(pq, "GROUPS", groups), \
-                mock.patch.object(pq, "DEVICES", {"aa": device("A", "aa")}), \
+        with mock.patch.object(pq.GROUPS_SERVICE, "groups", groups), \
+                mock.patch.object(pq.REGISTRY, "devices", {"aa": device("A", "aa")}), \
                 mock.patch.object(pq, "save_groups_file") as save:
             changed = pq.migrate_group_members()
 
@@ -620,8 +619,8 @@ class MigrateGroupsTest(unittest.TestCase):
                    "members": ["P-12345"]}]
         dev = device("Public", "aa")
         dev["original_name"] = "P-12345"
-        with mock.patch.object(pq, "GROUPS", groups), \
-                mock.patch.object(pq, "DEVICES", {"aa": dev}), \
+        with mock.patch.object(pq.GROUPS_SERVICE, "groups", groups), \
+                mock.patch.object(pq.REGISTRY, "devices", {"aa": dev}), \
                 mock.patch.object(pq, "save_groups_file") as save:
             changed = pq.migrate_group_members()
 
@@ -643,8 +642,8 @@ class MergeSameDeviceTest(unittest.TestCase):
 
     def _patched(self, local, remote, merge=True):
         payload = {"devices": [remote]}
-        return mock.patch.object(pq, "DEVICES", {"aa": local}), \
-            mock.patch.object(pq, "REMOTE", {"pi": remote_server(payload)}), \
+        return mock.patch.object(pq.REGISTRY, "devices", {"aa": local}), \
+            mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(payload)}), \
             mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
             mock.patch.object(pq, "merge_same_device", return_value=merge)
 
@@ -662,8 +661,8 @@ class MergeSameDeviceTest(unittest.TestCase):
 
     def test_public_devices_marks_merged_entries(self):
         local, remote = self._pair()
-        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
-                mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local}), \
+                mock.patch.object(pq.FEDERATION, "remote", {
                     "pi": remote_server({"devices": [remote]})}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
                 mock.patch.object(pq, "shared_access", return_value=(set(), set())), \
@@ -678,8 +677,8 @@ class MergeSameDeviceTest(unittest.TestCase):
 
     def test_public_devices_keeps_sources_separate_without_merge(self):
         local, remote = self._pair()
-        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
-                mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local}), \
+                mock.patch.object(pq.FEDERATION, "remote", {
                     "pi": remote_server({"devices": [remote]})}), \
                 mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
                 mock.patch.object(pq, "shared_access", return_value=(set(), set())), \
@@ -746,10 +745,10 @@ class MergeSameDeviceTest(unittest.TestCase):
         pq.merge_service().history_cache.clear()
         local_get = mock.Mock(return_value=local_payload)
         remote_get = mock.Mock(return_value=remote_payload)
-        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
-                mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local}), \
+                mock.patch.object(pq.FEDERATION, "remote", {
                     "pi": remote_server({"devices": [remote]})}), \
-                mock.patch.object(pq, "GROUPS", []), \
+                mock.patch.object(pq.GROUPS_SERVICE, "groups", []), \
                 mock.patch.object(pq, "server_by_id",
                                   side_effect=lambda sid: {"id": "pi"}
                                   if sid == "pi" else {"id": "local"}), \
@@ -784,7 +783,7 @@ class MergeSameDeviceTest(unittest.TestCase):
         archive = mock.Mock()
         archive.bounds.return_value = (12, 12)
         archive.read_bucketed.return_value = payload
-        with mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.FEDERATION, "remote", {
                     "pi": remote_server({"devices": []})}), \
                 mock.patch.object(pq, "configured_servers",
                                   return_value=servers), \
@@ -800,10 +799,10 @@ class MergeSameDeviceTest(unittest.TestCase):
         local, remote = self._pair()
         servers, srv = self._hub_with_hidden_remote()
         pq.merge_service().history_cache.clear()
-        with mock.patch.object(pq, "DEVICES", {"aa": local}), \
-                mock.patch.object(pq, "REMOTE", {
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local}), \
+                mock.patch.object(pq.FEDERATION, "remote", {
                     "pi": remote_server({"devices": [remote]})}), \
-                mock.patch.object(pq, "GROUPS", []), \
+                mock.patch.object(pq.GROUPS_SERVICE, "groups", []), \
                 mock.patch.object(pq, "configured_servers",
                                   return_value=servers), \
                 mock.patch.object(pq, "server_by_id", return_value=srv), \
@@ -841,11 +840,11 @@ class ServersPayloadTest(unittest.TestCase):
         }
         local_bt = {"ok": False, "reason": "no_adapter", "message": None, "checked": 1.0}
         with mock.patch.object(pq, "configured_servers", return_value=registry), \
-                mock.patch.object(pq, "DEVICES", {}), \
-                mock.patch.object(pq, "BT_STATUS", local_bt), \
+                mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status", local_bt), \
                 mock.patch.object(pq, "BOUND_HOST", "10.0.0.5"), \
                 mock.patch.object(pq, "BOUND_PORT", 9999), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "about_info", return_value={"version": "1.2.3"}):
             payload = pq.servers_payload()
 
@@ -870,9 +869,9 @@ class RemoteScanStateTest(unittest.TestCase):
         remote_payload = {"devices": [], "bluetooth": {"ok": bt_ok, "checked": 2.0},
                           "allow_remote_scan": allow}
         with mock.patch.object(pq, "configured_servers", return_value=registry), \
-                mock.patch.object(pq, "DEVICES", {}), \
-                mock.patch.object(pq, "BT_STATUS", {"ok": True, "checked": 1.0}), \
-                mock.patch.object(pq, "REMOTE", {"pi": remote_server(remote_payload)}), \
+                mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status", {"ok": True, "checked": 1.0}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": remote_server(remote_payload)}), \
                 mock.patch.object(pq, "about_info", return_value={"version": "1.2.3"}):
             return pq.servers_payload()[1]
 
@@ -897,7 +896,7 @@ class ProbeBluetoothTest(unittest.TestCase):
     def test_failure_is_classified(self):
         with mock.patch.object(pq.BleakScanner, "discover",
                                side_effect=RuntimeError("no adapter found")), \
-                mock.patch.object(pq, "BT_STATUS",
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status",
                                   {"ok": None, "reason": None, "message": None,
                                    "checked": 0}):
             result = asyncio.run(pq.probe_bluetooth())
@@ -908,7 +907,7 @@ class ProbeBluetoothTest(unittest.TestCase):
         async def scan(*args, **kwargs):
             return []
         with mock.patch.object(pq.BleakScanner, "discover", side_effect=scan), \
-                mock.patch.object(pq, "BT_STATUS",
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status",
                                   {"ok": None, "reason": None, "message": None,
                                    "checked": 0}):
             result = asyncio.run(pq.probe_bluetooth())
@@ -921,7 +920,7 @@ class ProbeBluetoothTest(unittest.TestCase):
     def test_successful_connection_marks_the_radio_available(self):
         status = {"ok": False, "reason": "off", "message": "POWERED_OFF",
                   "checked": 1.0}
-        with mock.patch.object(pq, "BT_STATUS", status):
+        with mock.patch.object(pq.SCAN_SERVICE, "bt_status", status):
             pq.mark_bluetooth_ok()
         self.assertIs(status["ok"], True)
         self.assertIsNone(status["reason"])
@@ -930,7 +929,7 @@ class ProbeBluetoothTest(unittest.TestCase):
 
     def test_successful_connection_keeps_a_fresh_ok_status(self):
         status = {"ok": True, "reason": None, "message": None, "checked": 5.0}
-        with mock.patch.object(pq, "BT_STATUS", status):
+        with mock.patch.object(pq.SCAN_SERVICE, "bt_status", status):
             pq.mark_bluetooth_ok()
         self.assertEqual(status["checked"], 5.0)
 
@@ -969,7 +968,7 @@ class WindowsRadioStateTest(unittest.TestCase):
 
     def test_off_state_is_applied_without_a_scan(self):
         status = {"ok": True, "reason": None, "message": None, "checked": 5.0}
-        with mock.patch.object(pq, "BT_STATUS", status):
+        with mock.patch.object(pq.SCAN_SERVICE, "bt_status", status):
             self.assertFalse(pq.apply_radio_state("off", "on"))
         self.assertIs(status["ok"], False)
         self.assertEqual(status["reason"], "off")
@@ -977,13 +976,13 @@ class WindowsRadioStateTest(unittest.TestCase):
 
     def test_missing_adapter_has_its_own_reason(self):
         status = {"ok": None, "reason": None, "message": None, "checked": 0}
-        with mock.patch.object(pq, "BT_STATUS", status):
+        with mock.patch.object(pq.SCAN_SERVICE, "bt_status", status):
             pq.apply_radio_state("missing", None)
         self.assertEqual(status["reason"], "no_adapter")
 
     def test_on_state_requests_only_one_confirmation_probe(self):
         status = {"ok": False, "reason": "off", "message": None, "checked": 5.0}
-        with mock.patch.object(pq, "BT_STATUS", status):
+        with mock.patch.object(pq.SCAN_SERVICE, "bt_status", status):
             self.assertTrue(pq.apply_radio_state("on", "off"))
             self.assertFalse(pq.apply_radio_state("on", "on"))
             status["ok"] = True
@@ -1063,7 +1062,7 @@ class RemoteArchivePayloadTest(unittest.TestCase):
             {"ts": 1000, "pack_v": 13.2, "current_a": 1.1, "soc": 71,
              "cell1": 3.31},
         ])
-        with mock.patch.object(pq, "REMOTE", self._state()), \
+        with mock.patch.object(pq.FEDERATION, "remote", self._state()), \
                 mock.patch.object(pq, "server_by_id",
                                   return_value={"id": "pi"}), \
                 mock.patch.object(pq, "http_json",
@@ -1077,7 +1076,7 @@ class RemoteArchivePayloadTest(unittest.TestCase):
     def test_archive_stays_available_while_offline(self):
         self.store.append("pi", "aa", "device", [
             {"ts": 900, "pack_v": 13.1, "current_a": 1.0, "soc": 70}])
-        with mock.patch.object(pq, "REMOTE", self._state("offline")), \
+        with mock.patch.object(pq.FEDERATION, "remote", self._state("offline")), \
                 mock.patch.object(pq, "server_by_id",
                                   return_value={"id": "pi"}), \
                 mock.patch.object(pq, "http_json",
@@ -1089,7 +1088,7 @@ class RemoteArchivePayloadTest(unittest.TestCase):
         item = {"id": "aa", "name": "A", "connected": True, "updated": 1000,
                 "data": {"pack_mv": 13200, "current_a": 1.5, "soc": 80,
                          "cells_mv": [3300, 3301, 3299, 3302]}}
-        with mock.patch.object(pq, "REMOTE", {"pi": {
+        with mock.patch.object(pq.FEDERATION, "remote", {"pi": {
                 "status": "online", "data": {"ts": 1000,
                                              "devices": [item],
                                              "groups": []}}}):
@@ -1107,7 +1106,7 @@ class RemoteArchivePayloadTest(unittest.TestCase):
                  "data": {}}
         zero = {"id": "bb", "name": "B", "connected": True, "updated": 1000,
                 "data": {"pack_mv": 0, "current_a": 1.0, "soc": 50}}
-        with mock.patch.object(pq, "REMOTE", {"pi": {
+        with mock.patch.object(pq.FEDERATION, "remote", {"pi": {
                 "status": "online", "data": {"ts": 1000,
                                              "devices": [empty, zero],
                                              "groups": []}}}):
@@ -1122,7 +1121,7 @@ class RemoteArchivePayloadTest(unittest.TestCase):
         self.assertIsNone(self.store.latest_item("pi", "bb", "device"))
 
     def test_uncached_history_does_not_call_http(self):
-        with mock.patch.object(pq, "REMOTE", self._state()), \
+        with mock.patch.object(pq.FEDERATION, "remote", self._state()), \
                 mock.patch.object(pq, "server_by_id",
                                   return_value={"id": "pi"}), \
                 mock.patch.object(pq, "http_json",

@@ -16,6 +16,7 @@ non-loopback caller. `POST /api/storage/*` returns
 | `data/sqlite/raw_frames.db` | raw BLOB storage when `raw.backend=sqlite` |
 | `data/sqlite/backup/` | SQLite backups and conflicting legacy files |
 | `data/raw/` | raw frame files when `raw.backend=files` |
+| `data/adv/` | distinct BLE advertisement payloads (`YYYY-MM-DD.jsonl`) |
 
 Files from older releases in the `data/` root are moved into these folders on
 startup; a conflicting target is never overwritten (it becomes a timestamped
@@ -139,7 +140,7 @@ Host: 127.0.0.1:8791
 ```
 
 `state` is `idle`, `running`, `done` or `error`. `action` is `switch`,
-`raw-transfer`, `purge` or `vacuum`. Stage codes are localised by the dashboard
+`raw-transfer`, `purge`, `vacuum` or `rebuild`. Stage codes are localised by the dashboard
 (`storageStage_<stage>` in `assets/ui/i18n/*.json`):
 
 | Action | Stages |
@@ -148,6 +149,7 @@ Host: 127.0.0.1:8791
 | `raw-transfer` | `prepare`, `raw_scan`, `raw_transfer`, `done` |
 | `purge` | `purge_backup`, `purge_local`, `purge_remote`, `purge_scan`, `purge_raw`, `done` |
 | `vacuum` | `vacuum_local`, `vacuum_raw`, `vacuum_remote`, `done` |
+| `rebuild` | `prepare`, `rebuild_read`, `rebuild_decode`, `rebuild_match`, `rebuild_write`, `done` |
 
 `frames`/`skipped` describe raw-transfer counters; `result` is the final JSON
 returned by the matching `POST`. A failed action uses `state: "error"` with a
@@ -422,3 +424,42 @@ Status codes:
 | `400` | unknown backend or copy failure |
 | `401` | token missing or invalid |
 | `403` | not a local caller |
+
+---
+
+## `GET /api/storage/raw`
+
+Lists diagnostic journals so an operator can pull a capture for protocol
+analysis. `raw` contains accepted BMS frames (`data/raw/*.bin` and compressed
+archives); `adv` contains distinct advertisement payloads (`data/adv/*.jsonl`).
+The JSONL journal is written on every changed advertisement and keeps 30 days.
+
+### Response
+
+```json
+{
+  "ok": true,
+  "raw": [
+    {"name": "12100BNNA70-B01607-2026-12-07.bin", "bytes": 18422, "modified": 1796310124.7}
+  ],
+  "adv": [
+    {"name": "2026-12-07.jsonl", "bytes": 2201, "modified": 1796310124.7}
+  ]
+}
+```
+
+## `GET /api/storage/raw/download?kind=raw&name=...`
+
+Downloads one journal file. `kind` is `raw` (default) or `adv`; `name` must be a
+bare file name from the listing. The response is
+`application/octet-stream`; traversal and missing files return `404`.
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | file returned |
+| `400` | invalid `kind` or file name |
+| `401` | token missing or invalid |
+| `403` | not a local caller |
+| `404` | file or journal backend not available |

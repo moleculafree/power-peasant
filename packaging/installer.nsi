@@ -1,4 +1,4 @@
-; Power Peasant - NSIS installer
+﻿; Power Peasant - NSIS installer
 ;
 ; Built by packaging/build.ps1 -Installer. Everything is passed as defines:
 ;   /DPP_SOURCE=<abs path to dist\PowerPeasant>
@@ -13,6 +13,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "nsDialogs.nsh"
 
 !ifndef PP_SOURCE
   !define PP_SOURCE "..\dist\PowerPeasant"
@@ -36,6 +37,13 @@ Unicode true
   !define PP_LICENSE_FULL "${__FILEDIR__}\..\LICENSE"
 !endif
 
+; The finish page offers to launch the app; the checkbox stays optional.
+!define MUI_FINISHPAGE_RUN "$INSTDIR\PowerPeasant.exe"
+
+Var PP_CLOSE_APP
+Var PP_RUN_SILENT
+Var PP_CLOSE_CHECKBOX
+
 Name "Power Peasant"
 BrandingText "Power Peasant ${PP_BUILD}"
 OutFile "${PP_OUTFILE}"
@@ -58,6 +66,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "moleculafree"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${PP_LICENSE}"
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom PPCloseAppPageCreate PPCloseAppPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
@@ -67,6 +76,20 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "moleculafree"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Ukrainian"
 !insertmacro MUI_LANGUAGE "German"
+
+; Options page shown after the install folder. Closing a running app is the
+; default (an in-place upgrade needs it), but the user can opt out here.
+LangString PP_CLOSE_PAGE_TITLE ${LANG_ENGLISH} "Running application"
+LangString PP_CLOSE_PAGE_SUBTITLE ${LANG_ENGLISH} "Choose whether the running Power Peasant should be closed before installation."
+LangString PP_CLOSE_APP_LABEL ${LANG_ENGLISH} "Automatically close the running Power Peasant"
+
+LangString PP_CLOSE_PAGE_TITLE ${LANG_UKRAINIAN} "Запущений застосунок"
+LangString PP_CLOSE_PAGE_SUBTITLE ${LANG_UKRAINIAN} "Виберіть, чи закривати поточний Power Peasant перед встановленням."
+LangString PP_CLOSE_APP_LABEL ${LANG_UKRAINIAN} "Автоматично закрити запущений Power Peasant"
+
+LangString PP_CLOSE_PAGE_TITLE ${LANG_GERMAN} "Laufende Anwendung"
+LangString PP_CLOSE_PAGE_SUBTITLE ${LANG_GERMAN} "Legen Sie fest, ob Power Peasant vor der Installation geschlossen wird."
+LangString PP_CLOSE_APP_LABEL ${LANG_GERMAN} "Laufendes Power Peasant automatisch schließen"
 
 ; Refuse the bare Program Files root: uninstalling there would be dangerous.
 Function .onVerifyInstDir
@@ -81,6 +104,20 @@ FunctionEnd
 Function .onInit
   SetShellVarContext all
   SetRegView 64
+  ; Closing a running app is the default: otherwise the old exe keeps the
+  ; install folder locked and an in-place upgrade fails. /NOCLOSEAPP opts out.
+  StrCpy $PP_CLOSE_APP "1"
+  StrCpy $PP_RUN_SILENT "0"
+  ${GetParameters} $R0
+  ${GetOptions} $R0 "/NOCLOSEAPP" $R1
+  IfErrors pp_no_close_opt
+    StrCpy $PP_CLOSE_APP "0"
+  pp_no_close_opt:
+  ; Silent installs skip the finish page; /RUN starts the app explicitly.
+  ${GetOptions} $R0 "/RUN" $R1
+  IfErrors pp_no_run_opt
+    StrCpy $PP_RUN_SILENT "1"
+  pp_no_run_opt:
   ; Remember a custom folder from a previous install, including old builds that
   ; wrote only to the 32-bit registry view (or only the uninstall entry).
   ReadRegStr $0 HKLM "Software\PowerPeasant" "InstallDir"
@@ -100,12 +137,82 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+Function PPCloseAppPageCreate
+  !insertmacro MUI_HEADER_TEXT "$(PP_CLOSE_PAGE_TITLE)" "$(PP_CLOSE_PAGE_SUBTITLE)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateCheckbox} 0 0 100% 18u "$(PP_CLOSE_APP_LABEL)"
+  Pop $PP_CLOSE_CHECKBOX
+  ${If} $PP_CLOSE_APP == "1"
+    ${NSD_SetState} $PP_CLOSE_CHECKBOX ${BST_CHECKED}
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function PPCloseAppPageLeave
+  ${NSD_GetState} $PP_CLOSE_CHECKBOX $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $PP_CLOSE_APP "1"
+  ${Else}
+    StrCpy $PP_CLOSE_APP "0"
+  ${EndIf}
+FunctionEnd
+
 Function un.onInit
   SetShellVarContext all
   SetRegView 64
 FunctionEnd
 
+; Ask the running app to close, then force it only if it is still there.
+Function CloseRunningApp
+  DetailPrint "Checking for a running Power Peasant..."
+  nsExec::ExecToStack 'cmd /C tasklist /FI "IMAGENAME eq PowerPeasant.exe" /NH | findstr /I /C:"PowerPeasant.exe" >NUL'
+  Pop $0
+  Pop $1
+  StrCmp $0 "0" 0 pp_app_not_running
+  DetailPrint "Closing the running Power Peasant..."
+  nsExec::ExecToStack 'taskkill /IM "PowerPeasant.exe" /T'
+  Pop $0
+  Pop $1
+  StrCpy $2 0
+  ${While} $2 < 12
+    Sleep 500
+    nsExec::ExecToStack 'cmd /C tasklist /FI "IMAGENAME eq PowerPeasant.exe" /NH | findstr /I /C:"PowerPeasant.exe" >NUL'
+    Pop $0
+    Pop $1
+    StrCmp $0 "0" 0 pp_app_closed
+    IntOp $2 $2 + 1
+  ${EndWhile}
+  DetailPrint "Power Peasant did not close; stopping it forcibly."
+  nsExec::ExecToStack 'taskkill /F /IM "PowerPeasant.exe" /T'
+  Pop $0
+  Pop $1
+  Sleep 1000
+  nsExec::ExecToStack 'cmd /C tasklist /FI "IMAGENAME eq PowerPeasant.exe" /NH | findstr /I /C:"PowerPeasant.exe" >NUL'
+  Pop $0
+  Pop $1
+  StrCmp $0 "0" 0 pp_app_closed
+  DetailPrint "Warning: Power Peasant is still running at $INSTDIR\PowerPeasant.exe"
+  Goto pp_app_closed
+  pp_app_not_running:
+    DetailPrint "Power Peasant is not running."
+  pp_app_closed:
+FunctionEnd
+
+Function .onInstSuccess
+  IfSilent 0 pp_run_done
+  StrCmp $PP_RUN_SILENT "1" 0 pp_run_done
+  Exec '"$INSTDIR\PowerPeasant.exe"'
+  pp_run_done:
+FunctionEnd
+
 Section "Power Peasant" SecMain
+  ${If} $PP_CLOSE_APP == "1"
+    Call CloseRunningApp
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File /r "${PP_SOURCE}\*.*"
   ; The wizard shows a short GPL notice; ship the full license next to the exe.
@@ -157,7 +264,19 @@ Section "Power Peasant" SecMain
                      "EstimatedSize" "$0"
 SectionEnd
 
+Function un.CloseRunningApp
+  nsExec::ExecToStack 'taskkill /IM "PowerPeasant.exe" /T'
+  Pop $0
+  Pop $1
+  Sleep 2000
+  nsExec::ExecToStack 'taskkill /F /IM "PowerPeasant.exe" /T'
+  Pop $0
+  Pop $1
+  Sleep 1000
+FunctionEnd
+
 Section "Uninstall"
+  Call un.CloseRunningApp
   Delete "$DESKTOP\Power Peasant.lnk"
   Delete "$SMPROGRAMS\Power Peasant\Power Peasant.lnk"
   Delete "$SMPROGRAMS\Power Peasant\Uninstall.lnk"

@@ -1,4 +1,11 @@
-"""SQLite BLOB backend for the diagnostic raw BMS journal."""
+"""SQLite BLOB backend for the diagnostic raw BMS journal.
+
+Each row stores the stable protocol id (``"pq"``, ``"jbd"``) instead of a
+position in the driver list, so adding a driver never changes the meaning of
+stored frames. Databases written by older builds (``protocol_index``) are
+migrated to the id column on first open; ``LEGACY_INDEX_IDS`` is frozen because
+those builds only ever wrote the drivers that existed then.
+"""
 
 from __future__ import annotations
 
@@ -7,17 +14,31 @@ import threading
 import time
 from pathlib import Path
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS raw_frames (
-    id INTEGER PRIMARY KEY,
-    base TEXT NOT NULL,
-    ts REAL NOT NULL,
-    protocol_index INTEGER NOT NULL,
-    frame BLOB NOT NULL,
-    archived INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS raw_frames_base_ts ON raw_frames(base, ts);
-"""
+SCHEMA_VERSION = 2
+
+# Indices written by builds before the protocol id column. Frozen: only read
+# while migrating old databases, never extended.
+LEGACY_INDEX_IDS = ("pq", "jbd")
+
+_SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS raw_frames (
+        id INTEGER PRIMARY KEY,
+        base TEXT NOT NULL,
+        ts REAL NOT NULL,
+        protocol TEXT NOT NULL,
+        frame BLOB NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS raw_frames_base_ts ON raw_frames(base, ts)",
+)
+
+
+def _legacy_id(index: int) -> str:
+    if 1 <= index <= len(LEGACY_INDEX_IDS):
+        return LEGACY_INDEX_IDS[index - 1]
+    return "unknown"
 
 
 class SqliteRawJournal:
@@ -30,8 +51,35 @@ class SqliteRawJournal:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(self.path), timeout=5.0,
                                      check_same_thread=False)
-        with self._conn:
-            self._conn.executescript(_SCHEMA)
+        self._prepare_schema()
+
+    def _prepare_schema(self):
+        with self._lock, self._conn:
+            version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+            columns = {row[1] for row in self._conn.execute(
+                "PRAGMA table_info(raw_frames)")}
+            if version < SCHEMA_VERSION and "protocol_index" in columns:
+                self._migrate(columns)
+            for sql in _SCHEMA:
+                self._conn.execute(sql)
+            self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _migrate(self, columns: set[str]):
+        """Rebuild the legacy table with a protocol id column."""
+        self._conn.execute("DROP INDEX IF EXISTS raw_frames_base_ts")
+        self._conn.execute("ALTER TABLE raw_frames RENAME TO raw_frames_legacy")
+        for sql in _SCHEMA:
+            self._conn.execute(sql)
+        if "archived" in columns:
+            archived = "archived"
+        else:
+            archived = "0"
+        self._conn.execute(
+            "INSERT INTO raw_frames (base, ts, protocol, frame, archived) "
+            "SELECT base, ts, CASE protocol_index "
+            "WHEN 1 THEN 'pq' WHEN 2 THEN 'jbd' ELSE 'unknown' END, "
+            f"frame, {archived} FROM raw_frames_legacy")
+        self._conn.execute("DROP TABLE raw_frames_legacy")
 
     def close(self):
         with self._lock:
@@ -40,15 +88,15 @@ class SqliteRawJournal:
             except Exception:
                 pass
 
-    def append(self, base: str, ts: float, protocol_index: int,
+    def append(self, base: str, ts: float, protocol_id: str,
                frame: bytes) -> bool:
-        if not base or not frame:
+        if not base or not frame or not protocol_id:
             return False
         with self._lock, self._conn:
             self._conn.execute(
-                "INSERT INTO raw_frames (base, ts, protocol_index, frame) "
+                "INSERT INTO raw_frames (base, ts, protocol, frame) "
                 "VALUES (?, ?, ?, ?)",
-                (base, float(ts), int(protocol_index) & 0xFF, bytes(frame)))
+                (base, float(ts), str(protocol_id), bytes(frame)))
         return True
 
     def bases(self) -> list[str]:
@@ -59,10 +107,10 @@ class SqliteRawJournal:
     def records_for(self, base: str):
         with self._lock:
             rows = self._conn.execute(
-                "SELECT ts, protocol_index, frame FROM raw_frames "
+                "SELECT ts, protocol, frame FROM raw_frames "
                 "WHERE base=? ORDER BY ts", (base,)).fetchall()
-        for ts, protocol_index, frame in rows:
-            yield float(ts), int(protocol_index), bytes(frame)
+        for ts, protocol_id, frame in rows:
+            yield float(ts), str(protocol_id), bytes(frame)
 
     def maintain(self, days: int, mode: str = "archive") -> dict:
         cutoff = time.time() - max(1, int(days)) * 86400

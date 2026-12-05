@@ -18,10 +18,12 @@ The monitor talks to the BMS directly over Bluetooth LE and no control commands 
   other hosts/ports, with batteries from different servers in one group;
 - charts in five styles (line, area, step, bars, dots) backed by CSV history;
   windows 5m–2y plus All (measured back from the newest record, downsampled with
-  a step label); drag to zoom into any range, Ctrl+wheel to zoom around the cursor,
-  Shift+drag to pan, double-click or ↺ to reset; a zoom that reaches the newest
-  sample follows incoming data, older ranges stay fixed; gaps in the log are
-  drawn as gaps - no extrapolated points;
+  a step label); drag to pan, Ctrl+drag to zoom into any range, Shift+wheel to
+  zoom around the cursor, double-click or ↺ to reset; a zoom that reaches the newest
+  sample follows incoming data, older ranges stay fixed; the Y scale can be
+  **Auto** (fit and tighten), **Grow only** or **Fixed** with ranges from
+  Settings → Chart; **Fit now** adjusts the fixed range to the visible data; gaps
+  in the log are drawn as gaps - no extrapolated points;
 - scan list with discovery history, manual add/remove and a batteries-only filter;
 - settings in `data/config.json` (created on first start) or via **☰ → Settings**;
   `assets/config.json` is the single source of the default values;
@@ -136,18 +138,32 @@ chmod +x scripts/run.sh
 ### Direct run
 
 ```bash
-python scripts/pq_monitor.py --port 8791
-python scripts/pq_monitor.py --window          # embedded window
-python scripts/pq_monitor.py --host 0.0.0.0    # LAN access (token required)
+python scripts/pp_monitor.py --port 8791
+python scripts/pp_monitor.py --window          # embedded window
+python scripts/pp_monitor.py --tray            # server and tray without a window
+python scripts/pp_monitor.py --host 0.0.0.0    # LAN access (token required)
 ```
 
 Open **http://127.0.0.1:8791/**
 
-> In window mode the app stays in the system tray: closing the window hides it
-> from the taskbar while monitoring continues. Double-click the tray icon to open
-> the dashboard, or right-click it to open the dashboard or quit the app. The
-> **Settings → Server → Tray** block can add the selected group/battery SOC and
-> state to the tray tooltip.
+> In window mode the app stays in the system tray. By default closing the window
+> **unloads** it together with WebView2 (all `msedgewebview2.exe` processes are
+> released), while monitoring, history and synchronisation keep running in the
+> light tray process; the dashboard reopens from the tray icon. The **Unload the
+> window when closed** switch in **Settings → Server → Tray and window** turns
+> this off — the window then only hides, and **Keep running in the tray when the
+> window is closed** decides whether closing quits the app. Double-click the tray
+> icon to open the dashboard, or right-click it to open the dashboard or quit the
+> app. The **Settings → Server → Tray and window** block can add the selected
+> group/battery SOC and state to the tray tooltip.
+>
+> Several `msedgewebview2.exe` processes in Task Manager are the standard
+> Chromium process model (browser, GPU, renderer, network, storage, crashpad),
+> not a leak: they exist only while the dashboard window is open. Details of
+> `ui.tray.lazyWindow` are in the [data specification](specs/data.md); the
+> implementation is [`DesktopShell`](../scripts/desktop.py). A minimized window
+> pauses its pollers and chart animations (`ppSetHidden`), so it does not waste
+> CPU; restoring it refreshes the data immediately.
 
 > The server listens on `127.0.0.1:8791` by default. The bind address can also be
 > set in `data/config.json` (`server.host`, `server.port`); `--host` / `--port`
@@ -180,7 +196,7 @@ button (in the scan dialog and in **＋ Battery**) scans the selected server's r
 opening either dialog also refreshes a stale scan. In **＋ Battery**, the search box
 filters the available list by name or MAC; it does not trigger a scan. Scanning is
 local by default; a remote server can be scanned only when its owner enabled
-**Settings → Server → Allow scanning from other hosts** and its Bluetooth adapter is
+**Settings → Server → Local server → Network access → Allow scan requests from other devices** and its Bluetooth adapter is
 available. Remote entries that cannot be scanned are disabled in the server selector.
 An explicit remote scan returns that server's radio results, so they appear in the
 **In air** table even when the owner has not shared them; the table also shows
@@ -204,7 +220,7 @@ CSV log, so an upgrade keeps an existing installation); with an empty configurat
 the dashboard opens the **＋ Battery** dialog instead of connecting to everything in
 range. If the local machine has no Bluetooth adapter, the **Servers** dialog opens
 instead, with a hint to add a remote server. Name fragments on the command line
-(`python scripts/pq_monitor.py B02556`) still add the matching batteries explicitly.
+(`python scripts/pp_monitor.py B02556`) still add the matching batteries explicitly.
 
 Known batteries can be edited with **✎ Edit** in the header: the public name and
 **Shared access** are saved in one dialog. **Battery details** shows the original BMS name
@@ -224,7 +240,7 @@ another port).
 
 - start the remote copy with `--host 0.0.0.0` (and, if needed, `--port`) so it is
   reachable at `http://host:port/`; on the same machine give the second copy its own
-  data folder: `POWERPEASANT_DATA=/path/to/data python scripts/pq_monitor.py --port 8792`;
+  data folder: `POWERPEASANT_DATA=/path/to/data python scripts/pp_monitor.py --port 8792`;
 - open ☰ → **Servers**, enter a name and URL, then **Save**;
 - a newly added remote server starts with nothing shown on the hub; open
   **＋ Battery** to see the batteries the remote owner shared and add the ones you
@@ -254,16 +270,17 @@ both ids to one canonical BLE address:
 
 - live/static values come from the local source while it is fresh; a remote source is the
   fallback;
-- charts are merged on read (local first, remote fills gaps); per-source CSV files are
-  never rewritten;
+- charts are merged on read (local first, remote fills gaps); the chart tap
+  (**Readings**), raw rows and CSV export read the same merged stream; per-source
+  CSV files are never rewritten;
 - groups always count the address once; the option controls merged live/chart data and
   the ⧉ markers;
 - **Show/Hide** on the hub is display-only: it hides chips, but groups, merged
   live data and merged charts still use every source the owner shares (see the
   [visibility rule](README.md#single-source-of-truth-for-visibility));
 - sharing stays per source: the merged stream is local to the hub and is not exported
-  through `scope=shared`; a remote history is read only from sources the owner shares,
-  otherwise the chart is partial;
+  through `scope=shared` (chart, rows and export); a remote history is read only from
+  sources the owner shares, otherwise the chart is partial;
 - merged chips and the device dialog show a **⧉** marker and the source list. Group
   history is derived on read from the current members' history; sharing a group shares
   that aggregate, not the per-source histories. A new group log is not written, but
@@ -286,7 +303,7 @@ both ids to one canonical BLE address:
 - the local server is always the first registry entry and cannot be removed.
 
 `servers.pollIntervalSec` controls how often remote servers are polled; it is also
-available in **Settings → Server → Remote poll interval**. The local bind address is
+available in **Settings → Server → Remote servers → Connection → Remote servers poll**. The local bind address is
 read from `server.host` / `server.port` in `data/config.json` (default
 `127.0.0.1:8791`) and can be overridden with `--host` / `--port`. Remote servers must
 be reachable from the hub; they need no CORS configuration because the hub talks to
@@ -307,7 +324,7 @@ never changes a remote server's configuration: remove/edit actions are local onl
 
 ### Storage
 
-The storage backend is selected in **Settings → Server → Storage**:
+The storage backend is selected in **Settings → Storage**:
 
 - **CSV + JSON** — monthly CSV history under `data/csv/` and JSON metadata;
 - **SQLite** — one database under `data/sqlite/` for samples, latest values and
@@ -351,6 +368,11 @@ file on startup.
   picked up without restarting the hub;
 - older periods are loaded on demand when you open them, so the chart can show
   data older than the automatic window;
+- background history sync runs no more often than `servers.syncIntervalSec`
+  (default 300 s); changes apply without a restart. The periodic toast appears
+  only when the pass downloaded rows, has errors or runs longer than 10 s;
+  clicking it opens the **Journal** filtered by `sync`. Opening an old chart
+  range and the post-reconnect catch-up still start immediately;
 - **Sync now** (⟳) on a remote server row opens a dialog: choose the last N days,
   the whole available history or a custom range, optionally refresh air history,
   and watch per-device progress. **Stop** cancels the current run; **Close**
@@ -379,6 +401,9 @@ file on startup.
 - **Delete** on a local group removes it from the main page only: its members and their
   history stay, and it can be restored from **＋ Group → Deleted groups**; the
   shared-access flag is not changed;
+- **Delete permanently** in the same dialog skips the trash: the group disappears for
+  good together with its history, while its member batteries and their own history are
+  not touched;
 - group history is **not stored separately**: charts, `/api/history` and CSV export are
   rebuilt from the current members' history and the group `mode`. Two groups with the
   same members (for example a fork and its source) therefore return the same history, and
@@ -424,6 +449,7 @@ on first start and is not part of the template.
 | `ui.colors.cellMax` / `cellMin` / `cellNormal` / `cellCritical` | cell colors |
 | `ui.colors.chartPalette` | chart line colors |
 | `ui.colors.chartNegative` | negative current color (bars go down from zero; shared by both themes) |
+| `ui.colors.offline` | offline status dot color (header and group/battery cards) |
 | `ui.cells.scaleMinV` / `scaleMaxV` | cell bar scale |
 | `ui.cells.criticalMv` | critically low threshold, mV |
 | `ui.thresholds.cellDeltaOkMv` / `cellDeltaWarnMv` | cell delta thresholds |
@@ -433,11 +459,12 @@ on first start and is not part of the template.
 | `ui.scan.onlyBatteries` | "show only batteries" in the scan dialog |
 | `ui.hiddenDevices` | local batteries hidden from the dashboard; they keep being monitored and counted in groups |
 | `server.pollIntervalSec` | BLE poll interval (after restart) |
-| `server.logIntervalSec` | CSV row interval (after restart) |
+| `server.logIntervalSec` | CSV row interval; `0` disables periodic logging (after restart) |
 | `server.historyHours` | history preloaded on start |
 | `server.host` / `server.port` | local HTTP bind address (default `127.0.0.1:8791`); `--host`/`--port` override |
 | `server.token` | access token for API requests from other hosts; auto-generated on first start |
 | `servers.pollIntervalSec` | how often remote servers are polled |
+| `servers.syncIntervalSec` | background history sync, s (15..3600; never more often than the poll) |
 | `servers.autoSyncHistory` | fill the missed remote measurement period after a reconnect |
 | `servers.backfillDays` | automatic measurement window in days (1..3650) |
 | `servers.autoScanHistory` | also refresh the remote air history in the background |
@@ -458,7 +485,7 @@ CLI options (`--interval`, `--log-interval`, `--history-hours`) override `server
 ## Structure
 
 ```
-scripts/pq_monitor.py    # BLE orchestration, HTTP server and remote-server federation
+scripts/pp_monitor.py    # BLE orchestration, HTTP server and remote-server federation
 scripts/bms_ble.py       # generic BLE reader and protocol probe
 scripts/protocols/       # BMS drivers (pq.py) and the registry
 assets/ui/               # dashboard (HTML/JS/CSS), served from disk
@@ -489,7 +516,10 @@ Prebuilt Windows builds are on the
 
 - `PowerPeasant-<version>-win64-setup.exe` - installer: defaults to
   `C:\Program Files\PowerPeasant`, creates Start-menu and desktop shortcuts and an
-  uninstaller (asks for administrator rights);
+  uninstaller (asks for administrator rights). It has a checked **Automatically
+  close the running Power Peasant** option before an in-place upgrade
+  (`/NOCLOSEAPP` opts out) and offers to launch it on the finish page; silent
+  installs use `/RUN` for that;
 
 Building from source: [packaging/BUILD.md](../packaging/BUILD.md). The installer keeps
 everything in its folder: history, `config.json` and the WebView2 cache live in
@@ -501,7 +531,7 @@ permission does it fall back to `%LOCALAPPDATA%\PowerPeasant`.
 ## How it works
 
 - PID `data/monitor.pid`; logs `data/monitor.log` (rotated to `.prev` on Windows starts);
-- scripts stop only `pq_monitor.py` processes;
+- scripts stop only `pp_monitor.py` processes;
 - one BLE connection per battery: that the phone app cannot be connected at the same time;
 - if a battery stops advertising, the monitor still retries a direct connection to
   its MAC address; each attempt and the full exception are written to

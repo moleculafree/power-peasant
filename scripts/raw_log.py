@@ -1,20 +1,30 @@
 """Binary journal of raw BMS frames.
 
 Every successfully decoded notification frame can be stored next to the decoded
-CSV.  The journal is diagnostic data: it allows re-decoding history after a
+CSV. The journal is diagnostic data: it allows re-decoding history after a
 protocol fix and inspecting exactly what the BMS reported.
 
-Record layout (little-endian), stored after each other without a file header::
+A file starts with the ``PPR2`` marker; each following record is written
+little-endian::
 
-    <double timestamp><uint16 frame length><uint8 protocol index><frame bytes>
+    <double timestamp><uint16 frame length><uint8 id length><protocol id><frame>
+
+The protocol id is the stable driver id from ``protocols.registry`` (``"pq"``,
+``"jbd"``), so a record names its driver instead of a position in a list.
+
+Files written by older builds have no marker and carry a one-byte protocol
+index instead::
+
+    <double timestamp><uint16 frame length><uint8 protocol index><frame>
+
+They are rewritten in the current format when read or appended to; the frozen
+``LEGACY_INDEX_IDS`` table maps the only indices those builds ever wrote. A
+compressed archive may hold such legacy records, or a legacy part followed by
+``PPR2`` sections appended by newer builds; the reader handles both.
 
 Files are rolled per local day and per device base name::
 
     data/raw/<base>-YYYY-MM-DD.bin
-
-`protocol index` is the 1-based position of the driver in
-`protocols.registry.PROTOCOLS` (see `registry.index_of` / `registry.by_index`),
-so the file can be decoded without guessing which driver produced it.
 """
 
 from __future__ import annotations
@@ -27,10 +37,23 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterator
 
-HEADER = struct.Struct("<dHB")
+MAGIC = b"PPR2"
+HEAD = struct.Struct("<dHB")          # ts, frame length, id length / legacy index
 MAX_FRAME = 0xFFFF
+MAX_ID = 0xFF
 _SUFFIX = ".bin"
 ARCHIVE_DIR = "archive"
+
+# Protocol indices written by builds before the PPR2 format. This table is
+# frozen: it is only used to read old files and must never grow (a current
+# driver writes its id, not an index).
+LEGACY_INDEX_IDS = ("pq", "jbd")
+
+
+def legacy_protocol_id(index: int) -> str:
+    if 1 <= index <= len(LEGACY_INDEX_IDS):
+        return LEGACY_INDEX_IDS[index - 1]
+    return "unknown"
 
 
 def _day_start(ts: float) -> float:
@@ -62,6 +85,111 @@ def base_of(path: Path) -> str:
     return _DATE_TAIL.sub("", stem)
 
 
+def _opener(path: Path):
+    return gzip.open if str(path).endswith(".gz") else open
+
+
+def _is_current(path: Path) -> bool:
+    """Whether the file starts with the PPR2 marker."""
+    try:
+        with _opener(path)(path, "rb") as fh:
+            return fh.read(len(MAGIC)) == MAGIC
+    except (OSError, EOFError):
+        return False
+
+
+def _iter_records(fh) -> Iterator[tuple[float, str, bytes]]:
+    """Records of one journal stream: current sections and legacy records.
+
+    A record boundary may start with ``PPR2``: that is a section marker (file
+    start, an archive part appended by a newer build, or an empty file), not a
+    record. Data bytes are only read after a length check, so the marker is
+    never searched inside a frame.
+    """
+    buf = b""
+    current = False
+
+    def fill(size: int) -> bool:
+        nonlocal buf
+        while len(buf) < size:
+            chunk = fh.read(max(size - len(buf), 4096))
+            if not chunk:
+                return False
+            buf += chunk
+        return True
+
+    while True:
+        if not fill(len(MAGIC)):
+            return
+        if buf[:len(MAGIC)] == MAGIC:
+            buf = buf[len(MAGIC):]
+            current = True
+            continue
+        if not fill(HEAD.size):
+            return
+        ts, length, extra = HEAD.unpack(buf[:HEAD.size])
+        if length > MAX_FRAME:
+            return
+        if current:
+            need = HEAD.size + extra + length
+            if not fill(need):
+                return
+            ident = buf[HEAD.size:HEAD.size + extra]
+            frame = buf[HEAD.size + extra:need]
+            buf = buf[need:]
+            yield ts, ident.decode("utf-8", "replace"), frame
+        else:
+            need = HEAD.size + length
+            if not fill(need):
+                return
+            frame = buf[HEAD.size:need]
+            buf = buf[need:]
+            yield ts, legacy_protocol_id(extra), frame
+
+
+def _write_records(fh, records) -> None:
+    fh.write(MAGIC)
+    for ts, protocol_id, frame in records:
+        ident = (protocol_id or "unknown").encode("utf-8")[:MAX_ID]
+        fh.write(HEAD.pack(float(ts), len(frame), len(ident)) + ident + bytes(frame))
+
+
+def _migrate(path: Path) -> bool:
+    """Rewrite a day file in the current format; archives are left alone."""
+    if str(path).endswith(".gz"):
+        return False
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return False
+    records = list(_read_all(path))
+    if size and not records:
+        # never replace an unreadable capture with an empty file
+        print(f"[-] raw migrate {path.name}: no readable records")
+        return False
+    tmp = path.with_name(path.name + ".migrate")
+    try:
+        with open(tmp, "wb") as fh:
+            _write_records(fh, records)
+        tmp.replace(path)
+        return True
+    except OSError as exc:
+        print(f"[-] raw migrate {path.name}: {exc}")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def _read_all(path: Path) -> Iterator[tuple[float, str, bytes]]:
+    try:
+        with _opener(path)(path, "rb") as fh:
+            yield from _iter_records(fh)
+    except (OSError, EOFError):
+        return
+
+
 class RawJournal:
     """Append-only store of raw frames, one file per device and day."""
 
@@ -74,14 +202,25 @@ class RawJournal:
         day = datetime.fromtimestamp(ts if ts is not None else time.time()).strftime("%Y-%m-%d")
         return self.dir / f"{base}-{day}{_SUFFIX}"
 
-    def append(self, base: str, ts: float, protocol_index: int,
+    def append(self, base: str, ts: float, protocol_id: str,
                frame: bytes) -> bool:
         frame = bytes(frame or b"")
-        if not base or not frame or len(frame) > MAX_FRAME:
+        ident = (protocol_id or "").strip().encode("utf-8")
+        if not base or not frame or not ident or len(ident) > MAX_ID:
             return False
-        record = HEADER.pack(float(ts), len(frame), int(protocol_index) & 0xFF) + frame
+        if len(frame) > MAX_FRAME:
+            return False
+        path = self.path_for(base, ts)
+        record = HEAD.pack(float(ts), len(frame), len(ident)) + ident + frame
         try:
-            with open(self.path_for(base, ts), "ab") as fh:
+            if path.exists() and path.stat().st_size and not _is_current(path):
+                if not _migrate(path):
+                    print(f"[-] raw {base}: cannot migrate {path.name}")
+                    return False
+            new = not path.exists() or path.stat().st_size == 0
+            with open(path, "ab") as fh:
+                if new:
+                    fh.write(MAGIC)
                 fh.write(record)
             return True
         except OSError as exc:
@@ -110,24 +249,12 @@ class RawJournal:
         return self.files(base) + self.archived_files(base)
 
     @staticmethod
-    def records(path: Path) -> Iterator[tuple[float, int, bytes]]:
-        """Yield (timestamp, protocol index, frame); stops at a truncated tail."""
-        opener = gzip.open if str(path).endswith(".gz") else open
-        try:
-            with opener(path, "rb") as fh:
-                while True:
-                    head = fh.read(HEADER.size)
-                    if len(head) < HEADER.size:
-                        return
-                    ts, length, protocol_index = HEADER.unpack(head)
-                    if length > MAX_FRAME:
-                        return
-                    frame = fh.read(length)
-                    if len(frame) < length:
-                        return
-                    yield ts, protocol_index, frame
-        except (OSError, EOFError):
-            return
+    def records(path: Path) -> Iterator[tuple[float, str, bytes]]:
+        """Yield (timestamp, protocol id, frame); migrates legacy day files."""
+        path = Path(path)
+        if not str(path).endswith(".gz") and not _is_current(path):
+            _migrate(path)
+        yield from _read_all(path)
 
     def maintain(self, days: int, mode: str = "archive") -> dict:
         """Archive or delete day files older than `days`.
@@ -163,41 +290,17 @@ class RawJournal:
         return removed
 
     def _purge_file(self, path: Path, start: float, end: float) -> int:
+        records = list(_read_all(path))
+        kept = [record for record in records if not (start <= record[0] <= end)]
+        removed = len(records) - len(kept)
+        if not removed:
+            return 0
         compressed = str(path).endswith(".gz")
         tmp = path.with_name(path.name + ".purge")
-        removed = kept = 0
         try:
             opener = gzip.open if compressed else open
-            with opener(path, "rb") as src, opener(tmp, "wb") as dst:
-                while True:
-                    head = src.read(HEADER.size)
-                    if len(head) < HEADER.size:
-                        break
-                    ts, length, protocol_index = HEADER.unpack(head)
-                    if length > MAX_FRAME:
-                        break
-                    frame = src.read(length)
-                    if len(frame) < length:
-                        break
-                    if start <= ts <= end:
-                        removed += 1
-                    else:
-                        dst.write(head)
-                        dst.write(frame)
-                        kept += 1
-        except (OSError, EOFError):
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-            return 0
-        if not removed:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-            return 0
-        try:
+            with opener(tmp, "wb") as dst:
+                _write_records(dst, kept)
             if kept:
                 tmp.replace(path)
             else:
@@ -207,6 +310,10 @@ class RawJournal:
                 except OSError:
                     pass
         except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
             return 0
         return removed
 
@@ -217,6 +324,8 @@ class RawJournal:
         target = self.archive_dir / f"{base}-{month}.bin.gz"
         try:
             self.archive_dir.mkdir(parents=True, exist_ok=True)
+            if not _is_current(path):
+                _migrate(path)          # archives only ever get PPR2 sections
             data = path.read_bytes()
             if data:
                 with gzip.open(target, "ab") as gz:

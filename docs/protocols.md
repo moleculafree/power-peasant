@@ -1,16 +1,17 @@
 # Adding a BMS protocol
 
-`scripts/pq_monitor.py` contains no protocol bytes. All BMS-specific logic lives in
+`scripts/pp_monitor.py` contains no protocol bytes. All BMS-specific logic lives in
 `scripts/protocols/`:
 
 ```
 scripts/
-  pq_monitor.py        discovery, workers, groups, CSV history, HTTP API, UI
+  pp_monitor.py        discovery, workers, groups, CSV history, HTTP API, UI
   bms_ble.py           generic BLE reader, probe and error helpers
   protocols/
     base.py            BmsProtocol contract, Advertisement, RequestKind, ProbeResult
-    registry.py        registered drivers, name/service matching, probe candidates
+    registry.py        auto-discovered drivers, name/service matching, probe candidates
     pq.py              Power Queen / Redodo / LiTime driver
+    jbd.py             JBD / Jiabaida driver (DD A5, read-only subset)
 ```
 
 ## Driver contract
@@ -19,12 +20,13 @@ Every driver subclasses `BmsProtocol` ([`protocols/base.py`](../scripts/protocol
 
 ```python
 class BmsProtocol(ABC):
-    id: str                 # stable id, stored in devices.json
+    id: str                 # stable id, stored in devices.json and raw frames
     label: str              # short badge, e.g. "PQ", "JBD"
     service_uuids: tuple[str, ...]
     notify_uuid: str
     write_uuid: str
     supports_version: bool
+    supports_cells: bool    # cells arrive in a separate CELLS answer
     max_cells: int
 
     def matches_name(self, name: str) -> bool: ...
@@ -33,6 +35,7 @@ class BmsProtocol(ABC):
     def request(self, kind: RequestKind) -> bytes: ...
     def frame_size(self, buf: bytes, kind: RequestKind) -> int | None: ...
     def parse_data(self, frame: bytes) -> dict | None: ...
+    def parse_cells(self, frame: bytes) -> list[int] | None: ...
     def parse_version(self, frame: bytes) -> dict: ...
     def capabilities(self) -> dict: ...
 ```
@@ -61,21 +64,36 @@ full frame length once `buf` contains one complete response, or `None` while mor
 notifications are expected. This works for fixed-size frames (PQ) and for protocols
 with a length byte or fragmented frames.
 
+Most drivers return the cell voltages inside the data frame. When cells arrive in
+their own answer (JBD `0x04`), the driver sets `supports_cells = True`,
+implements `request(CELLS)` / `parse_cells()` and the generic reader
+([`bms_ble.py`](../scripts/bms_ble.py) `attach_cells()`) merges `cells_mv` and
+`delta_mv` into the payload after the data read.
+
 ## Register a driver
 
-Add a module and one instance to `PROTOCOLS` in
-[`protocols/registry.py`](../scripts/protocols/registry.py):
+Drop a module into `scripts/protocols/` that defines a concrete `BmsProtocol`
+subclass with an `id`. The registry
+([`protocols/registry.py`](../scripts/protocols/registry.py)) imports every
+module of the package, instantiates the drivers and orders them by `id` — there
+is no list to edit:
 
 ```python
-from .jbd import JbdProtocol
-
-PROTOCOLS = (
-    PqProtocol(),
-    JbdProtocol(),
-)
+# scripts/protocols/mybms.py
+class MyBmsProtocol(BmsProtocol):
+    id = "mybms"
+    label = "MYBMS"
+    ...
 ```
 
-No change is needed in `pq_monitor.py`, the workers, the API or the UI.
+Nothing else changes in `pp_monitor.py`, the workers, the API or the UI.
+
+Raw frames name their driver by this `id` (`PPR2` journal records and the
+`protocol` column of `raw_frames.db`), so an old capture is always decoded by
+the same driver, whatever order the registry uses. The frozen desktop build
+ships the package sources and imports every driver module
+(`packaging/PowerPeasant.spec`); the registry refuses to start if it finds no
+drivers instead of running blind.
 
 ## Detection flow
 
@@ -95,6 +113,9 @@ An unknown `FFE0` device is never auto-enrolled: it has to answer the probe firs
 Protocol tests use recorded frames and do not need Bluetooth:
 
 - [`tests/test_protocol.py`](../tests/test_protocol.py) — PQ frames, decoder, version parser, names.
+- [`tests/test_jbd.py`](../tests/test_jbd.py) — JBD `DD A5` frames from the ubms vector file: checksum, resync, basic/cells/hardware decoders, names, registry and the cell merge.
+- [`tests/test_registry_discovery.py`](../tests/test_registry_discovery.py) — a dropped driver module registers itself, duplicate ids are rejected.
+- [`tests/test_raw_log.py`](../tests/test_raw_log.py) — journal format, migration of pre-`PPR2` files, raw rebuild.
 - [`tests/test_offline_data.py`](../tests/test_offline_data.py) — probe contract and archived values.
 - [`tests/test_scan.py`](../tests/test_scan.py) — advertisement matching and discovery filters.
 

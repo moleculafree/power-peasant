@@ -4,7 +4,8 @@
 
 
 **power-peasant** is monitor for LiFePO4 SMART BMS batteries: per-cell voltages, current,
-power, SOC, temperature, charge/discharge time, groups and charts. The BMS is read
+power, SOC, temperature, charge/discharge time, groups, charts and a built-in event
+journal for diagnostics. The BMS is read
 directly over Bluetooth. Several Power Peasant servers (a local one plus remote
 instances on other hosts or ports) can be aggregated into one dashboard. Remote
 access uses an access token; batteries and groups are shared explicitly. Remote
@@ -41,16 +42,6 @@ Likely compatible, but not tested yet:
 - **Starry Sea** batteries with `S-…` / `SS-…` names;
 - 36 V and 48 V packs.
 
-Batteries from other brands may use a different Bluetooth protocol and are not
-supported. The monitor only reads data and never changes battery settings or
-switches.
-
-## Windows Installation
-Windows users can download the installer
-`PowerPeasant-<version>-win64-setup.exe` (defaults to `C:\Program Files\PowerPeasant`)
-from [Releases](https://github.com/moleculafree/power-peasant/releases) (Windows
-10/11 x64).
-
 
 ## Quick start from sources (linux/windows)
 
@@ -59,10 +50,20 @@ git clone https://github.com/moleculafree/power-peasant
 cd power-peasant
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python scripts/pq_monitor.py
+python scripts/pp_monitor.py
 ```
 
 Open **http://127.0.0.1:8791/**
+
+
+
+## Windows desktop installation
+Windows users can download the installer
+`PowerPeasant-<version>-win64-setup.exe` (defaults to `C:\Program Files\PowerPeasant`)
+from [Releases](https://github.com/moleculafree/power-peasant/releases) (Windows
+10/11 x64). The installer has a checked **Automatically close the running Power
+Peasant** option before an in-place upgrade (`/NOCLOSEAPP` opts out) and the finish
+page offers to launch the app; silent installs launch it only with `/RUN`.
 
 
 ## Documentation

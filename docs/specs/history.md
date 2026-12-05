@@ -27,7 +27,9 @@ current group members' battery history and the group's `mode`. Consequently:
   devices. Group history always merges every stored source of a canonical BLE
   address (local first), so a remote group and a local group with the same
   batteries see the same history bounds; the `data.mergeSameDevice` switch only
-  controls device charts. Remote members are read from the local `remote_*`
+  controls device charts. Member resolution and canonical grouping live in
+  [`HistoryService.group_history_sources()`](../../scripts/history_service.py)
+  and use the same resolver as device history. Remote members are read from the local `remote_*`
   tables; an uncached range becomes a gap/partial frame instead of invented
   data. If the derived view has no points at all, the hub asks the owner
   directly;
@@ -239,6 +241,14 @@ Notes:
 - `step = 0` means raw points; a positive `step` is the bucket width in seconds.
 - `bounds` is the whole stored range of the owner, not the returned range.
 - At most **700** points are returned; larger ranges are averaged into buckets.
+- Bucket timestamps are anchored to an **epoch** multiple of `step`, never to
+  the requested `from`. The same rows therefore always land on the same
+  timestamps however far the window has slid, which is what stops a chart that
+  polls a sliding window from reshaping itself on every refresh. Every reader
+  shares that rule: `_collect_history()` for CSV, `memory_payload()` for the
+  in-memory tail, and [`chart_rows()`](storage.md) for the SQLite/group path.
+  The dashboard folds its incremental tail onto the same grid in
+  `rebucketTail()` so one response never mixes two point densities.
 - `from`/`to` describe the returned points.
 - An empty series still returns `bounds` when the owner has data, otherwise
   `bounds` is `null`.
@@ -322,6 +332,19 @@ Group rows are synthesized from the current members' battery rows with the same
 `aggregate()` formulas and grid as the group chart; `from`/`to`/`after`/`limit`
 pagination is unchanged.
 
+### Response — merged device rows
+
+With `data.mergeSameDevice`, either alias of the same physical battery (local
+address or `serverId/address`) returns the merged stream. Rows are read from
+every stored source, local first; a duplicate `ts` keeps the local value, and
+`after`/`limit` paginate the merged result. `merged`, `sources`,
+`missing_sources` and `partial` appear as in the merged chart response.
+`scope=shared` never merges — it returns only the local owner's rows.
+Implementation: [`HistoryExportService`](../../scripts/history_service.py)
+(`source_idents`, `_merged_rows_payload`, `_merged_export`) and
+[`HistoryService.device_sources()`](../../scripts/history_service.py).
+
+
 ```http
 GET /api/history/rows?id=47e53427c98d414dad9bc176ff4be207&kind=group&from=0&to=1796310000&after=0&limit=5000&scope=shared HTTP/1.1
 Host: 192.168.2.133:8791
@@ -400,10 +423,59 @@ must therefore return `200` (empty or error body) or `400` for unknown IDs, not
 
 ---
 
+## `GET /api/history/point`
+
+Returns the raw row nearest to a chart tap. The dashboard uses it to fill the
+metric grid, cell table, readings block and remaining-time estimate with an
+archive snapshot instead of live values.
+
+Query parameters:
+
+| Name | Required | Meaning |
+|---|---|---|
+| `id` | yes | device id (`server/address` for a remote) |
+| `ts` | yes | timestamp selected on the chart |
+| `radius` | no | search window in seconds, default `60` |
+
+```http
+GET /api/history/point?id=C8:47:80:3F:7B:25&ts=1796310000&radius=60 HTTP/1.1
+Host: 127.0.0.1:8791
+```
+
+### Response
+
+```json
+{
+  "ok": true,
+  "id": "C8:47:80:3F:7B:25",
+  "ts": 1796310000.0,
+  "data": {
+    "pack_mv": 13200,
+    "current_a": -5.0,
+    "soc": 87,
+    "cells_mv": [3300, 3301, 3299, 3302]
+  }
+}
+```
+
+`ok: false` with `error` means the window has no row. Groups are supported too:
+the returned `data` is the derived group snapshot for that timestamp (no
+per-cell measurements). A double-click on the chart returns to live data.
+
+With `data.mergeSameDevice`, `point` searches every stored source of the
+canonical BLE address (local first) and returns the nearest raw row. A local chip
+therefore shows an archive snapshot that exists only in a remote archive, and a
+remote chip can fall back to local rows.
+
 ## `GET /api/history/export`
 
 Streams the history as CSV. This is a desktop-only endpoint; Android 0.1.15 does
 not implement it.
+
+With `data.mergeSameDevice`, a device export streams the merged raw rows from
+every stored source in timestamp order (local wins duplicate timestamps); the
+same keys (`merged`, `sources`, `missing_sources`, `partial`) describe the
+stream in the rows endpoint. `scope=shared` stays on the local source only.
 
 Query parameters:
 

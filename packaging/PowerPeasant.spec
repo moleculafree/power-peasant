@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import glob
 import os
 import sys
 
@@ -13,6 +14,17 @@ for package in ("bleak", "winrt", "webview", "pystray", "PIL"):
     binaries += pkg_binaries
     hiddenimports += pkg_hidden
 
+# Protocol drivers are discovered at runtime from the package directory, which
+# PyInstaller cannot see through dynamic imports: ship the sources as data and
+# import every driver module explicitly. Adding a driver file is enough here.
+proto_dir = os.path.join(ROOT, "scripts", "protocols")
+proto_modules = [f"protocols.{os.path.splitext(os.path.basename(path))[0]}"
+                 for path in sorted(glob.glob(os.path.join(proto_dir, "*.py")))
+                 if not os.path.basename(path).startswith("_")
+                 and os.path.basename(path) not in ("base.py", "registry.py")]
+hiddenimports += proto_modules
+datas.append((proto_dir, "protocols"))
+
 if sys.platform == "win32":
     # The radio-state watcher imports this lazily, so PyInstaller cannot see it.
     hiddenimports += ["winrt.windows.devices.radios"]
@@ -20,7 +32,7 @@ if sys.platform == "win32":
 version_file = os.environ.get("PP_VERSION_FILE") or os.path.join(SPECPATH, "version_info.txt")
 
 a = Analysis(
-    [os.path.join(ROOT, "scripts", "pq_monitor.py")],
+    [os.path.join(ROOT, "scripts", "pp_monitor.py")],
     pathex=[ROOT],
     binaries=binaries,
     datas=datas,

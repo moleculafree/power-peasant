@@ -21,9 +21,10 @@ packs are untested).
 The device must advertise service `FFE0` and expose `FFE1` (notifications) and
 `FFE2` (writes), and must answer the `Inquire` request with a valid 105-byte
 frame. A **BMS** badge in the scan list only means `FFE0` was advertised; it
-does not prove the device speaks this protocol. Batteries that use JBD/Xiaoxiang
-(`DD A5 …`), JK (`AA 55 90 EB`), Daly, Seplos and similar protocols may appear
-in the scan but will not return valid frames.
+does not prove the device speaks this protocol. Batteries that use JK
+(`AA 55 90 EB`), Daly, Seplos and similar protocols may appear in the scan but
+will not return valid frames. The JBD/Xiaoxiang `DD A5` family is handled by
+the separate [JBD driver](protocol-jbd.md).
 
 Before an advertising battery is added manually, the monitor performs this check
 on the real device (one `Inquire` request plus the firmware `0x16` request) and

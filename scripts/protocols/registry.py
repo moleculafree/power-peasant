@@ -1,13 +1,72 @@
-"""Protocol registry and advertisement matching."""
+"""Protocol registry: self-registered drivers and advertisement matching.
+
+A driver is any module of this package that defines a concrete
+``BmsProtocol`` subclass with an ``id``. Dropping a new module into
+``scripts/protocols/`` is enough: it is discovered on import, no list to edit
+here. Drivers are ordered by id, which is deterministic and independent of the
+file system.
+
+The frozen desktop build scans the packaged sources (see
+``packaging/PowerPeasant.spec``); when the directory is missing or empty the
+registry refuses to start instead of silently running without drivers.
+"""
 
 from __future__ import annotations
 
-from .base import Advertisement, BmsProtocol
-from .pq import PqProtocol
+import importlib
+import inspect
+from pathlib import Path
 
-PROTOCOLS: tuple[BmsProtocol, ...] = (
-    PqProtocol(),
-)
+from .base import Advertisement, BmsProtocol
+
+# Modules of this package that are infrastructure, not drivers.
+_SKIP = {"base", "registry"}
+
+
+def _package_dir() -> Path:
+    return Path(__file__).resolve().parent
+
+
+def _driver_modules(directory: Path) -> list[str]:
+    """Module stems in `directory` that may define a driver."""
+    return sorted(path.stem for path in Path(directory).glob("*.py")
+                  if path.stem not in _SKIP and not path.stem.startswith("_"))
+
+
+def _drivers_from_module(module) -> list[BmsProtocol]:
+    """Concrete ``BmsProtocol`` subclasses defined by one module instance each."""
+    drivers: list[BmsProtocol] = []
+    for value in vars(module).values():
+        if (not isinstance(value, type) or value is BmsProtocol
+                or not issubclass(value, BmsProtocol)
+                or inspect.isabstract(value) or not getattr(value, "id", None)):
+            continue
+        drivers.append(value())
+    return drivers
+
+
+def _collect(found: dict[str, BmsProtocol], module) -> None:
+    for driver in _drivers_from_module(module):
+        if driver.id in found:
+            raise RuntimeError(
+                f"duplicate protocol id {driver.id!r} in {module.__name__}")
+        found[driver.id] = driver
+
+
+def _discover() -> tuple[BmsProtocol, ...]:
+    names = _driver_modules(_package_dir())
+    if not names:
+        raise RuntimeError(
+            "no BMS protocol drivers found in "
+            f"{_package_dir()}; the frozen build must ship the sources "
+            "(packaging/PowerPeasant.spec)")
+    found: dict[str, BmsProtocol] = {}
+    for name in names:
+        _collect(found, importlib.import_module(f"{__package__}.{name}"))
+    return tuple(sorted(found.values(), key=lambda driver: driver.id))
+
+
+PROTOCOLS: tuple[BmsProtocol, ...] = _discover()
 
 
 def all_protocols() -> tuple[BmsProtocol, ...]:
@@ -19,22 +78,6 @@ def by_id(protocol_id: str | None) -> BmsProtocol | None:
         if protocol.id == protocol_id:
             return protocol
     return None
-
-
-# The raw journal stores this 1-based index, so new drivers must be appended to
-# PROTOCOLS (never reordered) to keep older journals decodable.
-def index_of(protocol_id: str | None) -> int:
-    for index, protocol in enumerate(PROTOCOLS, 1):
-        if protocol.id == protocol_id:
-            return index
-    return 0
-
-
-def by_index(index: int) -> BmsProtocol | None:
-    try:
-        return PROTOCOLS[int(index) - 1] if int(index) >= 1 else None
-    except (TypeError, ValueError, IndexError):
-        return None
 
 
 def label(protocol_id: str | None) -> str | None:

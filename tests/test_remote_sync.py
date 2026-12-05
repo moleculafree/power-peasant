@@ -73,13 +73,50 @@ class SyncTest(unittest.TestCase):
         self.store.close()
         self.tmp.cleanup()
 
-    def service(self, auto_sync=True, auto_scan=False):
+    def service(self, auto_sync=True, auto_scan=False, log=None, **net):
+        config = {"backfillDays": 30, "autoSyncHistory": auto_sync,
+                  "autoScanHistory": auto_scan, **net}
         return RemoteSyncService(
             self.store, lambda: self.servers, lambda: self.state,
             self.http, lambda srv: srv["url"],
-            lambda: {"servers": {"backfillDays": 30,
-                                 "autoSyncHistory": auto_sync,
-                                 "autoScanHistory": auto_scan}})
+            lambda: {"servers": config}, log_fn=log)
+
+    def test_sync_interval_reads_config_and_respects_the_poll(self):
+        self.assertEqual(self.service()._sync_interval(), 300)
+        self.assertEqual(self.service(syncIntervalSec=120)._sync_interval(), 120)
+        self.assertEqual(self.service(syncIntervalSec=15, pollIntervalSec=40)
+                         ._sync_interval(), 40)
+        self.assertEqual(self.service(syncIntervalSec=99999)._sync_interval(),
+                         3600)
+
+    def test_auto_job_records_its_origin_and_mode(self):
+        service = self.service()
+        service._run_job("pi", "auto", None, None, False, False)
+        job = service.status()["job"]
+        self.assertEqual(job["mode"], "auto")
+        self.assertEqual(job["origin"], "periodic")
+
+    def test_scan_mode_skips_measurement_history(self):
+        service = self.service(auto_scan=True)
+        service._run_job("pi", "scan", None, None, False, False)
+        job = service.status()["job"]
+        self.assertEqual(job["mode"], "scan")
+        self.assertEqual(job["devices_total"], 1)
+        self.assertEqual(self.store.read_rows("pi", "aa", "device", 0, 100),
+                         [])
+        self.assertEqual(len(self.store.scan_rows("pi")), 3)
+
+    def test_chart_origin_logs_a_started_event(self):
+        logs = []
+        service = self.service(log=lambda message, level: logs.append(
+            (message, level)))
+        service._run_job("pi", "auto", None, None, False, False, "chart")
+        self.assertTrue(any("sync started (chart)" in message and level == "misc"
+                            for message, level in logs))
+        logs.clear()
+        service._run_job("pi", "auto", None, None, False, False, "periodic")
+        self.assertFalse(any("sync started" in message
+                             for message, _ in logs))
 
     def test_ensure_range_pages_and_records_coverage(self):
         service = self.service()

@@ -479,6 +479,10 @@ Content-Type: application/json
 
 Body fields: `server` (required), `from`, `to`, `all`, `scan`.
 
+The job also carries `mode` (`manual`, `auto`, `scan`) and `origin`
+(`manual`, `chart`, `reconnect`, `periodic`). The dashboard shows the periodic
+progress toast only when a pass has rows/errors or runs longer than 10 s.
+
 ### Response — queued
 
 ```json
@@ -487,6 +491,8 @@ Body fields: `server` (required), `from`, `to`, `all`, `scan`.
   "job": {
     "state": "queued",
     "server": "b187bf55",
+    "mode": "manual",
+    "origin": "manual",
     "started": null,
     "finished": null,
     "devices_total": 0,
@@ -536,6 +542,8 @@ Host: 127.0.0.1:8791
   "job": {
     "state": "running",
     "server": "b187bf55",
+    "mode": "auto",
+    "origin": "periodic",
     "started": 1796310253.9,
     "finished": null,
     "devices_total": 3,

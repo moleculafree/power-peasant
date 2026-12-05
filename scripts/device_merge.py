@@ -7,48 +7,72 @@ remote `REMOTE` cache are turned into `DeviceSource` values, then a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import threading
 import time
 
 
-@dataclass(frozen=True)
-class DeviceSource:
-    """One stored source for a physical battery (local or a remote hub)."""
+class DeviceSource(dict):
+    """One stored source for a physical battery.
 
-    kind: str
-    server: str
-    server_name: str
-    source_id: str
-    name: str
-    original_name: str
-    data: dict
-    updated: float | None
-    connected: bool
-    paused: bool
-    shared: bool
+    Mapping-compatible: live merge code uses attributes, while derived-history
+    views (groups) use the same object through ``get()``/``[]``. This keeps one
+    source model instead of a separate history dict.
+    """
+
+    def __init__(self, *, kind, server, server_name, source_id, name,
+                 original_name, data, updated, connected, paused, shared,
+                 canonical: str | None = None, logger=None, memory=None,
+                 parts=None):
+        ident = "" if source_id is None else str(source_id)
+        canonical = (canonical or ident.split("/")[-1]).strip().upper()
+        super().__init__(
+            canonical=canonical, id=ident, source_id=ident, kind=kind,
+            server=server, server_name=server_name, name=name,
+            original_name=original_name, data=dict(data or {}),
+            updated=updated, connected=bool(connected), paused=bool(paused),
+            shared=bool(shared), logger=logger, memory=list(memory or []),
+            parts=list(parts or []))
+
+    canonical = property(lambda self: self["canonical"])
+    source_id = property(lambda self: self["source_id"])
+    kind = property(lambda self: self["kind"])
+    server = property(lambda self: self["server"])
+    server_name = property(lambda self: self["server_name"])
+    name = property(lambda self: self["name"])
+    original_name = property(lambda self: self["original_name"])
+    data = property(lambda self: self["data"])
+    updated = property(lambda self: self["updated"])
+    connected = property(lambda self: self["connected"])
+    paused = property(lambda self: self["paused"])
+    shared = property(lambda self: self["shared"])
+    logger = property(lambda self: self["logger"])
+    memory = property(lambda self: self["memory"])
+    parts = property(lambda self: self["parts"])
 
     @classmethod
     def from_entry(cls, entry: dict, kind: str, server: str,
                    server_name: str, source_id=None,
                    connected: bool | None = None,
-                   shared: bool | None = None) -> "DeviceSource":
+                   shared: bool | None = None,
+                   canonical: str | None = None, logger=None,
+                   memory=None) -> "DeviceSource":
         data = entry.get("data") or {}
-        return cls(kind=kind, server=server, server_name=server_name,
-                   source_id=str(source_id or entry.get("id") or ""),
-                   name=str(entry.get("name") or ""),
-                   original_name=str(entry.get("original_name")
-                                     or entry.get("name") or ""),
-                   data=data,
-                   updated=entry.get("updated"),
-                   connected=(bool(entry.get("connected"))
-                              if connected is None else bool(connected)),
-                   paused=bool(entry.get("paused")),
-                   shared=(bool(entry.get("shared"))
-                           if shared is None else bool(shared)))
+        return cls(
+            kind=kind, server=server, server_name=server_name,
+            source_id=(source_id or entry.get("id") or ""),
+            name=str(entry.get("name") or ""),
+            original_name=str(entry.get("original_name")
+                              or entry.get("name") or ""),
+            data=data, updated=entry.get("updated"),
+            connected=(bool(entry.get("connected"))
+                       if connected is None else bool(connected)),
+            paused=bool(entry.get("paused")),
+            shared=(bool(entry.get("shared"))
+                    if shared is None else bool(shared)),
+            canonical=canonical, logger=logger, memory=memory)
 
     def meta(self) -> dict:
-        return {"id": self.source_id, "kind": self.kind,
+        return {"id": self["id"], "kind": self.kind,
                 "server": self.server, "server_name": self.server_name,
                 "name": self.name, "original_name": self.original_name,
                 "connected": self.connected, "updated": self.updated,

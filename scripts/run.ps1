@@ -36,7 +36,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Root     = Split-Path -Parent $PSScriptRoot
-$Entry    = Join-Path $Root 'scripts\pq_monitor.py'
+$Entry    = Join-Path $Root 'scripts\pp_monitor.py'
 $DataDir  = Join-Path $Root 'data'
 $PidFile  = Join-Path $DataDir 'monitor.pid'
 $LogFile  = Join-Path $DataDir 'monitor.log'
@@ -70,7 +70,7 @@ function Resolve-Python {
 function Get-MonitorProcesses {
     $found = @()
     Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -and $_.CommandLine -match 'pq_monitor\.py' } |
+        Where-Object { $_.CommandLine -and $_.CommandLine -match 'pp_monitor\.py' } |
         ForEach-Object {
             $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
             if ($p) { $found += $p }

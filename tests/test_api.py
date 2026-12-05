@@ -4,6 +4,7 @@
 starts the real handler on loopback and checks that the endpoint actually
 persists the change (see AGENTS.md, "no business-process stubs").
 """
+import csv
 import json
 import gzip
 import http.client
@@ -21,7 +22,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import pq_monitor as pq
+import pp_monitor as pq
 import raw_log
 
 
@@ -39,20 +40,30 @@ class ApiTestCase(unittest.TestCase):
             "SEEN_FILE": root / "scan_history.json",
             "LAST_VALUES_FILE": root / "last_values.json",
             "IGNORED_FILE": root / "ignored.json",
-            "DEVICES": {},
-            "SAVED_DEVICES": {},
-            "GROUPS": [],
-            "SEEN": {},
-            "REMOTE": {},
             "CLIENTS": pq.ClientRegistry(),
-            "SCAN": {"ts": 0, "items": []},
-            "BT_STATUS": {"ok": True, "reason": None, "message": None,
-                          "checked": 1.0},
             "MAIN_LOOP": None,
         }
         for name, value in replacements.items():
             self._saved[name] = getattr(pq, name)
             setattr(pq, name, value)
+        # Services own the fresh test state; no module aliases are needed.
+        self._saved_scan = (pq.SCAN_SERVICE.scan, pq.SCAN_SERVICE.seen,
+                            pq.SCAN_SERVICE.bt_status)
+        self._saved_groups = pq.GROUPS_SERVICE.groups
+        self._saved_remote = pq.FEDERATION.remote
+        self._saved_registry = (pq.REGISTRY.devices, pq.REGISTRY.saved,
+                                pq.REGISTRY.last_values, pq.REGISTRY.ignored)
+        pq.REGISTRY.devices = {}
+        pq.REGISTRY.saved = {}
+        pq.REGISTRY.last_values = {}
+        pq.REGISTRY.ignored = set()
+        pq.SCAN_SERVICE.scan = {"ts": 0, "items": []}
+        pq.SCAN_SERVICE.seen = {}
+        pq.SCAN_SERVICE.bt_status = {"ok": True, "reason": None,
+                                     "message": None, "checked": 1.0}
+        pq.GROUPS_SERVICE.groups = []
+        pq.FEDERATION.remote = {}
+        pq.reset_app()
         self._saved_cache = dict(pq._cfg_cache)
         pq._cfg_cache["mtime"] = None
         pq._cfg_cache["data"] = None
@@ -70,6 +81,13 @@ class ApiTestCase(unittest.TestCase):
         self.thread.join(timeout=5)
         for name, value in self._saved.items():
             setattr(pq, name, value)
+        pq.SCAN_SERVICE.scan, pq.SCAN_SERVICE.seen, pq.SCAN_SERVICE.bt_status = \
+            self._saved_scan
+        pq.GROUPS_SERVICE.groups = self._saved_groups
+        pq.FEDERATION.remote = self._saved_remote
+        (pq.REGISTRY.devices, pq.REGISTRY.saved, pq.REGISTRY.last_values,
+         pq.REGISTRY.ignored) = self._saved_registry
+        pq.reset_app()
         pq._cfg_cache.update(self._saved_cache)
 
     def _write_config(self, ui=None):
@@ -90,6 +108,10 @@ class ApiTestCase(unittest.TestCase):
     def get(self, path: str):
         with urlopen(self.base + path, timeout=5) as response:
             return response.status, json.loads(response.read() or b"{}")
+
+    def _text(self, path):
+        with urlopen(self.base + path, timeout=5) as response:
+            return response.status, response.headers, response.read().decode()
 
     def post(self, path: str, payload=None):
         body = json.dumps(payload if payload is not None else {}).encode()
@@ -121,7 +143,7 @@ class ScanPayloadApiTest(ApiTestCase):
         self.assertIn("devices", data)
 
     def test_api_data_is_gzipped_when_requested(self):
-        pq.DEVICES["AA:BB"] = {
+        pq.REGISTRY.devices["AA:BB"] = {
             "name": "P-12345", "connected": True, "updated": 1.0,
             "data": {"pack_mv": 13200, "current_a": 1.0, "power_w": 13.2,
                      "soc": 80, "cells_mv": [3300, 3301, 3299, 3302],
@@ -142,7 +164,7 @@ class ScanPayloadApiTest(ApiTestCase):
     def test_scan_preview_is_capped(self):
         for i in range(150):
             addr = f"AA:BB:CC:DD:{i // 256:02X}:{i % 256:02X}"
-            pq.SEEN[addr] = {"address": addr, "name": f"P-12100-{i:04d}",
+            pq.SCAN_SERVICE.seen[addr] = {"address": addr, "name": f"P-12100-{i:04d}",
                              "last_seen": float(i), "count": 1, "last_rssi": -60}
         status, data = self.get("/api/data?scan=1")
         self.assertEqual(status, 200)
@@ -150,7 +172,7 @@ class ScanPayloadApiTest(ApiTestCase):
         self.assertEqual(data["scan"]["seen_total"], 150)
 
     def test_scan_history_is_opt_in(self):
-        pq.SEEN["AA:BB"] = {"address": "AA:BB", "name": "P-12345",
+        pq.SCAN_SERVICE.seen["AA:BB"] = {"address": "AA:BB", "name": "P-12345",
                             "last_seen": 1.0, "count": 1, "last_rssi": -50}
         status, data = self.get("/api/data")
         self.assertEqual(status, 200)
@@ -266,7 +288,7 @@ class ServerRegistryApiTest(ApiTestCase):
 
 class DeviceApiTest(ApiTestCase):
     def _device(self, shared=False):
-        pq.DEVICES["aa"] = {"name": "A", "original_name": "BMS-1", "manual": True,
+        pq.REGISTRY.devices["aa"] = {"name": "A", "original_name": "BMS-1", "manual": True,
                             "updated": 1.0, "shared": shared}
 
     def test_share_is_persisted_to_devices_json(self):
@@ -275,7 +297,7 @@ class DeviceApiTest(ApiTestCase):
                                  {"address": "aa", "shared": True})
 
         self.assertEqual(status, 200)
-        self.assertTrue(pq.DEVICES["aa"]["shared"])
+        self.assertTrue(pq.REGISTRY.devices["aa"]["shared"])
         disk = json.loads(pq.DEVICES_FILE.read_text(encoding="utf-8"))
         self.assertTrue(disk[0]["shared"])
 
@@ -285,9 +307,9 @@ class DeviceApiTest(ApiTestCase):
             "address": "aa", "name": "New", "shared": True, "hidden": True})
 
         self.assertEqual(status, 200)
-        self.assertEqual(pq.DEVICES["aa"]["name"], "New")
-        self.assertEqual(pq.DEVICES["aa"]["original_name"], "BMS-1")
-        self.assertTrue(pq.DEVICES["aa"]["shared"])
+        self.assertEqual(pq.REGISTRY.devices["aa"]["name"], "New")
+        self.assertEqual(pq.REGISTRY.devices["aa"]["original_name"], "BMS-1")
+        self.assertTrue(pq.REGISTRY.devices["aa"]["shared"])
         self.assertIn("aa", pq.get_config()["ui"]["hiddenDevices"])
 
     def test_remove_hides_but_keeps_the_device(self):
@@ -296,7 +318,7 @@ class DeviceApiTest(ApiTestCase):
 
         self.assertEqual(status, 200)
         self.assertTrue(data["hidden"])
-        self.assertIn("aa", pq.DEVICES)
+        self.assertIn("aa", pq.REGISTRY.devices)
         self.assertIn("aa", pq.get_config()["ui"]["hiddenDevices"])
 
     def test_add_registers_the_scanned_device(self):
@@ -320,22 +342,52 @@ class DeviceApiTest(ApiTestCase):
         self.assertTrue(data["added"])
 
     def test_rebuild_refreshes_the_history_rows(self):
-        pq.DEVICES["aa"] = {"name": "A", "logger": mock.Mock(base="A")}
+        pq.REGISTRY.devices["aa"] = {"name": "A", "logger": mock.Mock(base="A")}
         with mock.patch.object(pq, "rebuild_history_from_raw",
                                return_value={"ok": True, "rows": 1}) as rebuild, \
                 mock.patch.object(pq, "refresh_after_rebuild") as refresh:
             status, data = self.post("/api/devices/rebuild",
-                                     {"address": "aa"})
+                                     {"address": "aa", "from": 100, "to": 200})
 
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
-        rebuild.assert_called_once_with("A")
-        refresh.assert_called_once_with("aa", pq.DEVICES["aa"]["logger"])
+        args, kwargs = rebuild.call_args
+        self.assertEqual(args, ("A", 100.0, 200.0))
+        self.assertIn("progress", kwargs)
+        refresh.assert_called_once_with("aa", pq.REGISTRY.devices["aa"]["logger"])
+
+    def test_rebuild_rejects_an_invalid_period(self):
+        pq.REGISTRY.devices["aa"] = {"name": "A", "logger": mock.Mock(base="A")}
+        with mock.patch.object(pq, "rebuild_history_from_raw") as rebuild:
+            status, data = self.post("/api/devices/rebuild",
+                                     {"address": "aa", "from": 300, "to": 100})
+
+        self.assertEqual(status, 400)
+        self.assertEqual(data["error"], "invalid period")
+        rebuild.assert_not_called()
+
+    def test_rebuild_failure_maps_to_conflict(self):
+        pq.REGISTRY.devices["aa"] = {"name": "A", "logger": mock.Mock(base="A")}
+        with mock.patch.object(pq, "rebuild_history_from_raw",
+                               return_value={"ok": False,
+                                             "error": "no raw frames"}):
+            status, data = self.post("/api/devices/rebuild", {"address": "aa"})
+
+        self.assertEqual(status, 409)
+        self.assertEqual(data["error"], "no raw frames")
+
+    def test_rebuild_reports_a_busy_store(self):
+        pq.REGISTRY.devices["aa"] = {"name": "A", "logger": mock.Mock(base="A")}
+        with mock.patch.object(pq.STORAGE_JOB, "begin", return_value=False):
+            status, data = self.post("/api/devices/rebuild", {"address": "aa"})
+
+        self.assertEqual(status, 409)
+        self.assertEqual(data["error"], "busy")
 
 
 class GroupApiTest(ApiTestCase):
     def _group(self, shared=False):
-        pq.GROUPS[:] = [pq.make_group({"id": "g1", "name": "G",
+        pq.GROUPS_SERVICE.groups[:] = [pq.make_group({"id": "g1", "name": "G",
                                        "members": [], "shared": shared})]
 
     def test_share_is_persisted_to_groups_json(self):
@@ -344,7 +396,7 @@ class GroupApiTest(ApiTestCase):
                                  {"id": "g1", "shared": True})
 
         self.assertEqual(status, 200)
-        self.assertTrue(pq.GROUPS[0]["shared"])
+        self.assertTrue(pq.GROUPS_SERVICE.groups[0]["shared"])
         disk = json.loads(pq.GROUPS_FILE.read_text(encoding="utf-8"))
         self.assertTrue(disk[0]["shared"])
 
@@ -354,17 +406,35 @@ class GroupApiTest(ApiTestCase):
             "id": "g1", "name": "New", "mode": "series",
             "members": ["aa"], "shared": True})
         self.assertEqual(status, 200)
-        self.assertEqual(pq.GROUPS[0]["name"], "New")
-        self.assertEqual(pq.GROUPS[0]["mode"], "series")
-        self.assertTrue(pq.GROUPS[0]["shared"])
+        self.assertEqual(pq.GROUPS_SERVICE.groups[0]["name"], "New")
+        self.assertEqual(pq.GROUPS_SERVICE.groups[0]["mode"], "series")
+        self.assertTrue(pq.GROUPS_SERVICE.groups[0]["shared"])
 
         status, data = self.post("/api/groups/delete", {"id": "g1"})
         self.assertEqual(status, 200)
-        self.assertTrue(pq.GROUPS[0]["hidden"])
+        self.assertTrue(pq.GROUPS_SERVICE.groups[0]["hidden"])
 
         status, data = self.post("/api/groups/restore", {"id": "g1"})
         self.assertEqual(status, 200)
-        self.assertFalse(pq.GROUPS[0]["hidden"])
+        self.assertFalse(pq.GROUPS_SERVICE.groups[0]["hidden"])
+
+    def test_permanent_delete_via_the_api_drops_the_group_and_history(self):
+        self._group()
+        csv_dir = Path(pq.DATA_DIR) / "csv"
+        csv_dir.mkdir()
+        legacy = csv_dir / "group-g1-2026-12.csv"
+        legacy.write_text("ts,pack_mv\n", encoding="utf-8")
+
+        status, data = self.post("/api/groups/delete",
+                                 {"id": "g1", "permanent": True})
+
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["permanent"])
+        self.assertEqual(pq.GROUPS_SERVICE.groups, [])
+        self.assertFalse(legacy.exists())
+        disk = json.loads(pq.GROUPS_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(disk, [])
 
     def test_bulk_save_creates_groups(self):
         status, data = self.post("/api/groups", {"groups": [
@@ -372,8 +442,8 @@ class GroupApiTest(ApiTestCase):
 
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
-        self.assertEqual([g["id"] for g in pq.GROUPS], ["g1"])
-        self.assertTrue(pq.GROUPS[0]["shared"])
+        self.assertEqual([g["id"] for g in pq.GROUPS_SERVICE.groups], ["g1"])
+        self.assertTrue(pq.GROUPS_SERVICE.groups[0]["shared"])
         disk = json.loads(pq.GROUPS_FILE.read_text(encoding="utf-8"))
         self.assertEqual([g["id"] for g in disk], ["g1"])
 
@@ -385,7 +455,7 @@ class GroupApiTest(ApiTestCase):
 
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
-        fork = next(g for g in pq.GROUPS if g["id"] == data["group"]["id"])
+        fork = next(g for g in pq.GROUPS_SERVICE.groups if g["id"] == data["group"]["id"])
         self.assertEqual(fork["members"], ["pi/aa"])
         self.assertEqual(fork["mode"], "series")
         self.assertTrue(fork["shared"])
@@ -394,15 +464,15 @@ class GroupApiTest(ApiTestCase):
 
 class ScanClearApiTest(ApiTestCase):
     def test_clear_local_history(self):
-        pq.SEEN["aa"] = {"address": "aa", "name": "A", "last_seen": 1}
+        pq.SCAN_SERVICE.seen["aa"] = {"address": "aa", "name": "A", "last_seen": 1}
         status, data = self.post("/api/scan/clear", {"server": "local"})
 
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
-        self.assertEqual(pq.SEEN, {})
+        self.assertEqual(pq.SCAN_SERVICE.seen, {})
 
     def test_clear_all_reports_a_failed_remote_instead_of_ok(self):
-        pq.SEEN["aa"] = {"address": "aa", "name": "A", "last_seen": 1}
+        pq.SCAN_SERVICE.seen["aa"] = {"address": "aa", "name": "A", "last_seen": 1}
         with mock.patch.object(pq, "http_json",
                                side_effect=RuntimeError("boom")):
             status, data = self.post("/api/scan/clear", {"server": "all"})
@@ -412,7 +482,7 @@ class ScanClearApiTest(ApiTestCase):
         self.assertTrue(data["servers"]["local"]["ok"])
         self.assertFalse(data["servers"]["pi"]["ok"])
         self.assertTrue(data["errors"])
-        self.assertEqual(pq.SEEN, {})
+        self.assertEqual(pq.SCAN_SERVICE.seen, {})
 
     def test_clear_one_remote_propagates_its_failure(self):
         with mock.patch.object(pq, "http_json",
@@ -432,9 +502,9 @@ class RemoteScanHistoryApiTest(ApiTestCase):
         cfg = pq.get_config()
         cfg["server"]["token"] = "tok"
         pq.save_config(pq._clean_config(cfg))
-        pq.SEEN["aa"] = {"address": "aa", "name": "TV in the kitchen",
+        pq.SCAN_SERVICE.seen["aa"] = {"address": "aa", "name": "TV in the kitchen",
                          "last_seen": 5.0, "count": 1, "last_rssi": -70}
-        pq.DEVICES.clear()
+        pq.REGISTRY.devices.clear()
 
     def _get_authed(self, path):
         request = Request(self.base + path,
@@ -453,7 +523,7 @@ class RemoteScanHistoryApiTest(ApiTestCase):
         self.assertEqual(data["items"][0]["address"], "aa")
 
     def test_local_history_is_available_without_bluetooth(self):
-        pq.BT_STATUS["ok"] = False
+        pq.SCAN_SERVICE.bt_status["ok"] = False
         status, data = self._get_authed(
             "/api/scan/history?server=local&offset=0&limit=50")
 
@@ -465,7 +535,7 @@ class RemoteScanHistoryApiTest(ApiTestCase):
     def test_shared_data_reports_the_full_history_size(self):
         # a cached remote's seen_total must not leak into this server's own
         # history count: /api/scan/history?server=local only pages local rows
-        pq.REMOTE["pi"] = {
+        pq.FEDERATION.remote["pi"] = {
             "id": "pi", "name": "Pi", "status": "online",
             "data": {"devices": [], "groups": [],
                      "scan": {"ts": 0, "items": [], "seen": [],
@@ -595,7 +665,7 @@ class StorageApiTest(ApiTestCase):
     def test_raw_transfer_is_idempotent_and_reports_progress(self):
         journal = raw_log.RawJournal(Path(pq.DATA_DIR) / "raw")
         for ts, frame in ((100, b"abc"), (200, b"def")):
-            self.assertTrue(journal.append("BAT", ts, 1, frame))
+            self.assertTrue(journal.append("BAT", ts, "pq", frame))
         with mock.patch.object(pq, "raw_journal", return_value=journal):
             status, data = self.post("/api/storage/raw-transfer",
                                      {"backend": "sqlite"})
@@ -614,7 +684,7 @@ class StorageApiTest(ApiTestCase):
     def test_purge_clears_files_raw_frames(self):
         journal = raw_log.RawJournal(Path(pq.DATA_DIR) / "raw")
         for ts in (100, 200):
-            journal.append("BAT", ts, 1, b"frame")
+            journal.append("BAT", ts, "pq", b"frame")
         with mock.patch.object(pq, "raw_journal", return_value=journal), \
                 mock.patch.object(pq, "_REMOTE_ARCHIVE", None):
             status, data = self.post("/api/storage/purge", {
@@ -654,7 +724,7 @@ class HistoryRowsApiTest(ApiTestCase):
                                 "power_w": 13.2, "soc": soc,
                                 "remaining_ah": 50, "fcc_ah": 100,
                                 "cells_mv": [3300, 3301, 3299, 3302]}, ts)
-        pq.DEVICES["aa"] = {"id": "aa", "name": "A", "logger": self.logger,
+        pq.REGISTRY.devices["aa"] = {"id": "aa", "name": "A", "logger": self.logger,
                             "data": {}, "updated": 300, "connected": True}
         self.store = pq.RemoteHistoryStore(Path(self.tmp.name) / "remote.db")
         self.store.append("pi", "bb", "device", [
@@ -669,10 +739,6 @@ class HistoryRowsApiTest(ApiTestCase):
         pq._REMOTE_SYNC = None
         self.store.close_all()
 
-    def _text(self, path):
-        with urlopen(self.base + path, timeout=5) as response:
-            return response.status, response.headers, response.read().decode()
-
     def test_local_rows_are_paged(self):
         status, data = self.get("/api/history/rows?id=aa&from=0&to=400&limit=2")
         self.assertEqual(status, 200)
@@ -683,6 +749,19 @@ class HistoryRowsApiTest(ApiTestCase):
             "/api/history/rows?id=aa&from=0&to=400&limit=2&after=200")
         self.assertEqual([row[0] for row in data["rows"]], [300.0])
         self.assertFalse(data["has_more"])
+
+    def test_history_point_returns_the_nearest_raw_row(self):
+        status, data = self.get(
+            "/api/history/point?id=aa&ts=190&radius=40")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["ts"], 200.0)
+        self.assertEqual(data["data"]["pack_mv"], 13200)
+        self.assertEqual(data["data"]["cells_mv"], [3300, 3301, 3299, 3302])
+        status, data = self.get(
+            "/api/history/point?id=aa&ts=9999&radius=10")
+        self.assertEqual(status, 200)
+        self.assertFalse(data["ok"])
 
     def test_remote_rows_come_from_the_archive(self):
         status, data = self.get("/api/history/rows?id=pi/bb&from=0&to=400")
@@ -798,7 +877,7 @@ class MergedHistoryApiTest(ApiTestCase):
         ]
         pq.save_config(pq._clean_config(cfg))
         now = time.time()
-        pq.DEVICES[self.MAC] = {
+        pq.REGISTRY.devices[self.MAC] = {
             "id": self.MAC, "name": "Local", "original_name": "Local",
             "connected": True, "updated": now,
             "data": {"pack_mv": 13000, "current_a": -1.0, "soc": 80,
@@ -806,7 +885,7 @@ class MergedHistoryApiTest(ApiTestCase):
             "history": [[now - 20, 13.0, -1.0, 80]],
             "logger": None, "paused": False, "shared": False,
         }
-        pq.REMOTE["pi"] = {
+        pq.FEDERATION.remote["pi"] = {
             "id": "pi", "name": "Pi", "url": "http://pi:8791",
             "status": "online",
             "data": {"devices": [{
@@ -832,6 +911,133 @@ class MergedHistoryApiTest(ApiTestCase):
         self.assertTrue(data["merged"])
         self.assertFalse(data["partial"])
         self.assertEqual(len(data["points"]), 2)
+
+
+class MergedHistoryDataApiTest(ApiTestCase):
+    """A merged battery reads point/rows/export from every stored source."""
+
+    MAC = "AA:BB:CC:DD:EE:02"
+
+    def setUp(self):
+        super().setUp()
+        cfg = pq.get_config()
+        cfg["data"] = dict(cfg.get("data") or {}, mergeSameDevice=True)
+        pq.save_config(pq._clean_config(cfg))
+        root = Path(pq.DATA_DIR)
+        self.logger = pq.CsvLog(root / "local.csv")
+        for ts, pack in ((100, 13000), (150, 13050)):
+            self.logger.append({"pack_mv": pack, "current_a": 1.0,
+                                "power_w": 13.0, "soc": 50,
+                                "remaining_ah": 50, "fcc_ah": 100,
+                                "cells_mv": [3250, 3251, 3249, 3250]}, ts)
+        pq.REGISTRY.devices[self.MAC] = {
+            "id": self.MAC, "name": "Local", "original_name": "Local",
+            "logger": self.logger, "data": {}, "updated": 300,
+            "connected": False, "history": [], "paused": False,
+            "shared": False}
+        pq.FEDERATION.remote["pi"] = {
+            "id": "pi", "name": "Pi", "url": "http://pi:8791",
+            "status": "online",
+            "data": {"devices": [{
+                "id": self.MAC, "name": "Remote", "connected": True,
+                "updated": 300, "data": {}}], "groups": []}}
+        self.store = pq.RemoteHistoryStore(Path(self.tmp.name) / "remote.db")
+        self.store.append("pi", self.MAC, "device", [
+            {"ts": ts, "pack_v": 13.2, "current_a": -1.0, "soc": 80,
+             "cell1": 3.3, "cell2": 3.301}
+            for ts in (100, 150, 200, 300)])
+        pq._REMOTE_ARCHIVE = self.store
+        pq._REMOTE_SYNC = None
+        pq.merge_service().history_cache.clear()
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        pq._REMOTE_ARCHIVE = None
+        pq._REMOTE_SYNC = None
+        self.store.close_all()
+
+    def ident(self):
+        return quote(self.MAC, safe="")
+
+    def test_point_falls_back_to_a_remote_row(self):
+        status, data = self.get(
+            f"/api/history/point?id={self.ident()}&ts=200&radius=40")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["ts"], 200.0)
+        self.assertEqual(data["data"]["pack_mv"], 13200)
+
+    def test_point_prefers_the_local_row_on_the_same_ts(self):
+        status, data = self.get(
+            f"/api/history/point?id={self.ident()}&ts=100&radius=40")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["data"]["pack_mv"], 13000)
+
+    def test_point_agrees_with_the_merged_rows(self):
+        status, point = self.get(
+            f"/api/history/point?id={self.ident()}&ts=200&radius=40")
+        self.assertTrue(point["ok"])
+        status, page = self.get(
+            f"/api/history/rows?id={self.ident()}&from=0&to=400&limit=100")
+        nearest = min(page["rows"], key=lambda row: abs(row[0] - 200.0))
+        self.assertEqual(point["ts"], nearest[0])
+        self.assertEqual(point["data"]["pack_mv"], round(nearest[1] * 1000))
+
+    def test_rows_merge_sources_and_prefer_local_on_the_same_ts(self):
+        status, data = self.get(
+            f"/api/history/rows?id={self.ident()}&from=0&to=400")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["merged"])
+        self.assertEqual([row[0] for row in data["rows"]],
+                         [100.0, 150.0, 200.0, 300.0])
+        self.assertEqual(data["rows"][0][1], 13.0)
+        self.assertEqual(data["rows"][2][1], 13.2)
+
+    def test_rows_merge_paginates_across_sources(self):
+        status, data = self.get(
+            f"/api/history/rows?id={self.ident()}&from=0&to=400&limit=2")
+        self.assertEqual(status, 200)
+        self.assertEqual([row[0] for row in data["rows"]], [100.0, 150.0])
+        self.assertTrue(data["has_more"])
+        self.assertEqual(data["next"], 150.0)
+        status, data = self.get(
+            f"/api/history/rows?id={self.ident()}&from=0&to=400"
+            "&limit=2&after=150")
+        self.assertEqual([row[0] for row in data["rows"]], [200.0, 300.0])
+        self.assertFalse(data["has_more"])
+
+    def test_export_contains_rows_from_both_sources(self):
+        status, headers, text = self._text(
+            f"/api/history/export?id={self.ident()}&from=0&to=400")
+        self.assertEqual(status, 200)
+        self.assertIn("text/csv", headers.get("Content-Type"))
+        rows = list(csv.reader(text.strip().splitlines()))
+        self.assertEqual([row[0] for row in rows[1:]],
+                         ["100.0", "150.0", "200.0", "300.0"])
+        self.assertTrue(rows[3][0] == "200.0")
+
+    def test_shared_scope_stays_on_the_local_source(self):
+        status, data = self.get(
+            f"/api/history/rows?id={self.ident()}&from=0&to=400&scope=shared")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["error"], "not shared")
+        with mock.patch.object(pq, "shared_history_allowed",
+                               return_value=True):
+            status, data = self.get(
+                f"/api/history/rows?id={self.ident()}&from=0&to=400"
+                "&scope=shared")
+        self.assertEqual([row[0] for row in data["rows"]], [100.0, 150.0])
+        self.assertFalse(data.get("merged", False))
+
+    def test_disabled_merge_keeps_the_local_source(self):
+        with mock.patch.object(pq, "merge_same_device", return_value=False):
+            status, data = self.get(
+                f"/api/history/point?id={self.ident()}&ts=200&radius=40")
+            self.assertFalse(data["ok"])
+            status, data = self.get(
+                f"/api/history/rows?id={self.ident()}&from=0&to=400")
+        self.assertEqual([row[0] for row in data["rows"]], [100.0, 150.0])
 
 
 class SettingsApiTest(ApiTestCase):
@@ -862,6 +1068,59 @@ class SettingsApiTest(ApiTestCase):
                           "windowSec": 3600})
         self.assertEqual(pq.get_config()["ui"]["view"]["charts"],
                          data["view"]["charts"])
+
+
+class PreviouslyUntestedRoutesApiTest(ApiTestCase):
+    """Explicit coverage for the four routes the old suite only used indirectly."""
+
+    def test_meta_route_offers_ui_windows_and_styles(self):
+        status, data = self.get("/api/meta")
+
+        self.assertEqual(status, 200)
+        self.assertIn("windows", data)
+        self.assertIn("styles", data)
+        self.assertIn("metrics", data)
+
+    def test_about_route_returns_version_and_repository(self):
+        status, data = self.get("/api/about")
+
+        self.assertEqual(status, 200)
+        self.assertIn("version", data)
+        self.assertIn("repo", data)
+
+    def test_update_route_can_be_checked_without_network(self):
+        with mock.patch.object(
+                pq, "check_for_update",
+                return_value={"ok": True, "version": "9.9.9",
+                              "url": "https://example.test/release"}):
+            status, data = self.get("/api/update?force=1")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["version"], "9.9.9")
+
+    def test_server_catalog_lists_remote_devices_and_groups(self):
+        pq.FEDERATION.remote["pi"] = {
+            "id": "pi", "name": "Pi", "status": "online",
+            "data": {
+                "devices": [{
+                    "id": "AA:BB", "name": "Remote", "connected": True,
+                    "shared": True,
+                }],
+                "groups": [{
+                    "id": "g1", "name": "Remote group",
+                    "members": ["AA:BB"],
+                    "data": {"members_total": 1, "online": 1},
+                }],
+            },
+        }
+
+        status, data = self.get("/api/servers/catalog?server=pi")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["devices"][0]["id"], "AA:BB")
+        self.assertEqual(data["groups"][0]["id"], "g1")
 
 
 if __name__ == "__main__":

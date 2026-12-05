@@ -31,6 +31,7 @@ Host: 127.0.0.1:8791
       "cellNormal": "#58a6ff",
       "cellCritical": "#ef5b5b",
       "chartNegative": "#4dd0e1",
+      "offline": "#ef5b5b",
       "chartPalette": ["#58a6ff", "#35d07f", "#f2a33c"]
     },
     "cells": {
@@ -44,7 +45,17 @@ Host: 127.0.0.1:8791
       "packSpreadOkMv": 60,
       "packSpreadBadMv": 200
     },
-    "chart": {"defaultWindowSec": 600},
+    "chart": {
+      "defaultWindowSec": 600,
+      "axis": {
+        "cellsMinV": 2.5,
+        "cellsMaxV": 3.65,
+        "currentMinA": -100,
+        "currentMaxA": 100,
+        "socMinPct": 0,
+        "socMaxPct": 100
+      }
+    },
     "view": {
       "metric": "soc",
       "chartStyle": "line",
@@ -58,7 +69,8 @@ Host: 127.0.0.1:8791
         }
       }
     },
-    "tray": {"showSoc": false, "showState": false},
+    "tray": {"showSoc": false, "showState": false, "closeToTray": true,
+             "lazyWindow": true},
     "hiddenDevices": [],
     "scan": {"onlyBatteries": true},
     "about": {
@@ -92,6 +104,7 @@ Host: 127.0.0.1:8791
   },
   "servers": {
     "pollIntervalSec": 2.0,
+    "syncIntervalSec": 300,
     "autoSyncHistory": true,
     "backfillDays": 30,
     "autoScanHistory": false,
@@ -144,7 +157,8 @@ Content-Type: application/json
   },
   "ui": {
     "chart": {"defaultWindowSec": 1800},
-    "tray": {"showSoc": true, "showState": true}
+    "tray": {"showSoc": true, "showState": true, "closeToTray": false,
+             "lazyWindow": true}
   }
 }
 ```
@@ -170,10 +184,31 @@ Content-Type: application/json
 The real response contains the complete configuration, with all tokens blanked.
 `verified` is `true` only after the file was written and read back identically.
 
+`ui.chart.axis` sets the fixed Y-axis ranges used by the dashboard's
+"fixed scale" mode: `cellsMinV`/`cellsMaxV` are per-cell volts (the pack range
+is their product with the cell count), `currentMinA`/`currentMaxA` are amps and
+`socMinPct`/`socMaxPct` are percent. Values are clamped; an inverted pair falls
+back to the shipped defaults.
+
 `ui.tray.showSoc` and `ui.tray.showState` control the desktop window's system
 tray tooltip: it shows the SOC and/or charge state of the item selected in
 `ui.view.selected` (a group or a battery). They have no effect in headless
 server mode.
+
+`ui.tray.closeToTray` (default `true`) makes the window's close button hide the
+app to the tray and keep monitoring. When it is `false`, closing the window
+quits the app. It has no effect in headless server mode, nor while
+`ui.tray.lazyWindow` is enabled.
+
+`ui.tray.lazyWindow` (default `true`) keeps the desktop window in a separate
+`--ui-only` process that only attaches to the running server. Closing the window
+terminates that process and releases every `msedgewebview2.exe`; monitoring and
+the tray continue in the light server process. With `false` the window stays in
+the main process and is only hidden on close (the classic behaviour). It has no
+effect in headless server mode. Implementation:
+[`DesktopShell`](../../scripts/desktop.py) and the `--ui-only` branch in
+[`runtime.py`](../../scripts/runtime.py); settings UI — [`index.html`](../../assets/ui/index.html)
+and `settings.js`.
 
 Status codes:
 

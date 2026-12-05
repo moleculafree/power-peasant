@@ -6,7 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import pq_monitor as pq
+import pp_monitor as pq
 
 FUNDING_YML = """\
 # sponsor links

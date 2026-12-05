@@ -174,7 +174,8 @@ Notes:
 
 ## `POST /api/devices/rebuild`
 
-Rebuilds the local history from captured raw BMS frames.
+Rebuilds the local history from captured raw BMS frames. Both fields are
+optional and only the matching period is recalculated.
 
 ### Request — local device
 
@@ -184,9 +185,27 @@ Host: 127.0.0.1:8791
 Content-Type: application/json
 
 {
-  "address": "C8:47:80:3F:7B:25"
+  "address": "C8:47:80:3F:7B:25",
+  "from": 1795705274.0,
+  "to": 1796310136.1
 }
 ```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `address` | — | local battery address (required) |
+| `from` | start of raw data | first timestamp (epoch seconds) to re-decode and replace |
+| `to` | end of raw data | last timestamp (epoch seconds) to re-decode and replace |
+
+Only raw frames inside `[from, to]` are decoded and only stored rows inside
+that window are replaced. Rows outside the window keep their values. `from > to`
+is rejected with `400 invalid period`. Omitting both fields keeps the previous
+behaviour: every row covered by raw frames is refreshed.
+
+The local action runs through the shared storage-progress tracker, so
+`GET /api/storage/progress` reports the stages `rebuild_read`,
+`rebuild_decode`, `rebuild_match` and `rebuild_write` while the request is in
+flight. See [`storage.md`](storage.md).
 
 ### Response
 
@@ -209,19 +228,21 @@ Host: 127.0.0.1:8791
 Content-Type: application/json
 
 {
-  "id": "b187bf55/C8:47:80:3F:7B:25"
+  "id": "b187bf55/C8:47:80:3F:7B:25",
+  "from": 1795705274.0,
+  "to": 1796310136.1
 }
 ```
 
-The hub proxies the request to the owner server. Remote rebuild must be allowed
-by the owner (`server.allowRemoteRebuild`).
+The hub proxies the request (including `from`/`to`) to the owner server. Remote
+rebuild must be allowed by the owner (`server.allowRemoteRebuild`).
 
 Status codes:
 
 | Code | Meaning |
 |---|---|
 | `200` | rebuilt |
-| `400` | invalid request or no history logger |
+| `400` | invalid request, invalid period or no history logger |
 | `401` | token missing or invalid |
 | `403` | remote rebuild disabled |
 | `404` | unknown device/server |

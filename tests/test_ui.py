@@ -6,11 +6,20 @@ added after the page was loaded. These tests keep that class of bug out.
 """
 import json
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = (ROOT / "assets" / "ui" / "index.html").read_text(encoding="utf-8")
+INDEX = (ROOT / "assets" / "ui" / "index.html").read_text(encoding="utf-8")
+JS_FILES = ("core.js", "charts.js", "servers.js", "scan.js", "journal.js",
+            "groups.js", "devices.js", "settings.js", "boot.js", "render.js",
+            "app.js", "interactions.js")
+APP_JS = "\n".join(
+    (ROOT / "assets" / "ui" / name).read_text(encoding="utf-8")
+    for name in JS_FILES)
+HTML = INDEX + "\n" + APP_JS
 I18N = {code: json.loads(
     (ROOT / "assets" / "ui" / "i18n" / f"{code}.json").read_text(encoding="utf-8"))
     for code in ("uk", "en", "de")}
@@ -143,6 +152,51 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertIn("restoreGroup", HTML)
         self.assertIn("groupHidden", HTML)
 
+    def test_deleting_a_group_can_skip_the_trash(self):
+        body = function_body("deleteGroup")
+        self.assertIn("askConfirmExtra", body)
+        self.assertIn("t('deletePermanently')", body)
+        self.assertIn("permanent", body)
+        self.assertIn("groupDeletedPermanently", body)
+        for code, table in I18N.items():
+            for key in ("deletePermanently", "confirmDeleteGroupPermanent",
+                        "groupDeletedPermanently"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
+    def test_chip_block_switches_style_and_mouse_height(self):
+        body = function_body("renderChips")
+        for token in ("CHIP_STYLE_KEY", "CHIP_HEIGHT_KEY", "chipResizing",
+                      "style-", "CHIP_STYLE_ICONS", "chipMode", "chipSwitchHint",
+                      "localStorage.setItem(CHIP_STYLE_KEY"):
+            self.assertIn(token, body, f"{token} is missing from renderChips")
+        self.assertIn('id="chipresize"', HTML)
+        self.assertIn(".chipresize{", CSS)
+        chip = function_body("chip")
+        for token in ("cardmetrics", "cardtime", "socStateClass", "srvline"):
+            self.assertIn(token, chip, f"{token} is missing from chip()")
+        soc_state = function_body("socStateClass")
+        for token in ("soc-charge", "soc-discharge", "soc-idle"):
+            self.assertIn(token, soc_state, f"{token} is missing from socStateClass()")
+        self.assertIn('id="chipmenu"', HTML)
+        self.assertIn('class="jicon"', HTML)
+        self.assertNotIn('id="chipstyleitem"', HTML)
+        self.assertNotIn('id="chipmenu-list"', HTML)
+        self.assertNotIn('aria-haspopup="menu"', HTML[HTML.index('id="chipmenu"'):HTML.index('id="chipmenu"')+200])
+        self.assertNotIn('id="chipscrollitem"', HTML)
+        self.assertIn("overflow-x:auto", CSS)
+        self.assertIn(".chips #chipitems{display:flex;flex-direction:column;flex-wrap:wrap", CSS)
+        self.assertIn("--soc-charge", CSS)
+        self.assertIn("@keyframes pp-spin", CSS)
+        self.assertIn(".dot.orbit-discharge::after", CSS)
+        self.assertIn("prefers-reduced-motion", CSS)
+        self.assertIn("scrollbar-color:var(--sb-thumb) var(--sb-track)", CSS)
+        self.assertIn(".chips.style-cards .chip .chipdel{position:absolute;top:5px;right:6px", CSS)
+        for code, table in I18N.items():
+            for key in ("chipResize", "chipModeCards", "chipModeChips",
+                        "chipSwitchHint", "colSocCharge", "colSocDischarge",
+                        "colSocIdle"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
     def test_deleting_a_battery_hides_instead_of_removing(self):
         body = function_body("deleteDevice")
         self.assertIn("'/api/devices/update'", body)
@@ -174,6 +228,55 @@ class ChipLayoutTest(unittest.TestCase):
                      ".chip .dot{flex:none}",
                      ".srvbadge{flex:none;white-space:nowrap;"):
             self.assertIn(rule, CSS)
+
+    def test_chip_status_dot_and_card_server_row(self):
+        for rule in (".dot.off{background:var(--offline)}",
+                     ".dot.orbit-charge::after",
+                     ".dot.orbit-idle::after",
+                     ".dot.orbit-idle::after{border-color:var(--soc-idle)",
+                     ".chips.style-cards .chip .srvline{display:block",
+                     '"dot name soc" "dot metrics soc" ". srvline acts"',
+                     "height:104px", "h1{display:flex;align-items:center;gap:8px"):
+            self.assertIn(rule, CSS)
+        body = function_body("chip")
+        self.assertIn("srvline", body)
+        self.assertIn("dotMotionClass(x, on)", body)
+        self.assertIn("dotMotionClass(x, on)", function_body("render"))
+        self.assertIn("return 'soc-charge'", function_body("socStateClass"))
+        self.assertIn("' orbit-idle'", function_body("dotMotionClass"))
+
+    def test_default_colours_follow_the_active_theme(self):
+        # built-in light palette must stay reachable: default config values are
+        # left to CSS instead of being pinned inline on the document root
+        for rule in ("--soc-charge:#0f7a48", "--soc-discharge:#a35b00",
+                     "--soc-idle:#697386", "--offline:#c22a2a", "--neg:#0e7490"):
+            self.assertIn(rule, CSS)
+        body = function_body("applyConfig")
+        self.assertIn("COLOR_DEFAULTS", body)
+        self.assertIn("removeProperty", body)
+        for prop, key in (("--soc-charge", "socCharge"),
+                          ("--soc-discharge", "socDischarge"),
+                          ("--soc-idle", "socIdle"),
+                          ("--offline", "offline"),
+                          ("--neg", "chartNegative")):
+            self.assertIn(f"'{prop}', '{key}'", body)
+        self.assertIn("COLOR_DEFAULTS = {", HTML)
+
+    def test_offline_status_color_is_wired(self):
+        self.assertIn('id="cfgOfflineColor"', HTML)
+        self.assertIn("offline: $('cfgOfflineColor').value",
+                      function_body("settingsBody"))
+        for code, table in I18N.items():
+            self.assertIn("colOffline", table, f"colOffline missing in {code}")
+
+    def test_chip_helpers_harness_runs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "chip_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
     def test_add_button_sits_left_of_the_menu_button(self):
         self.assertLess(HTML.index('id="addmenu"'), HTML.index('id="menubtn"'))
@@ -369,7 +472,8 @@ class StorageUiTest(unittest.TestCase):
 
     def test_dialogs_stack_above_settings(self):
         self.assertIn("#purgemodal,#amodal{z-index:30}", CSS)
-        self.assertIn("#qmodal,#infomodal,#offlinemodal{z-index:40}", CSS)
+        self.assertIn("#qmodal,#infomodal,#offlinemodal,#restartmodal{z-index:40}",
+                      CSS)
         self.assertIn("#storageop{z-index:45}", CSS)
 
     def test_storage_actions_use_the_progress_dialog(self):
@@ -417,10 +521,12 @@ class StorageUiTest(unittest.TestCase):
 class RemoteArchiveUiTest(unittest.TestCase):
     def test_settings_and_sync_dialog_are_wired(self):
         for control in ("cfgAutoSync", "cfgBackfillDays", "cfgAutoScan",
-                        "syncmodal", "syncstart", "synccancel"):
+                        "cfgSyncInterval", "syncmodal", "syncstart",
+                        "synccancel"):
             self.assertIn(f'id="{control}"', HTML)
         body = function_body("settingsBody")
-        for key in ("autoSyncHistory:", "backfillDays:", "autoScanHistory:"):
+        for key in ("syncIntervalSec:", "autoSyncHistory:", "backfillDays:",
+                    "autoScanHistory:"):
             self.assertIn(key, body)
         self.assertIn("postJson('/api/servers/sync'", function_body("startSync"))
         self.assertIn("/api/servers/sync/status", function_body("pollSyncStatus"))
@@ -429,8 +535,9 @@ class RemoteArchiveUiTest(unittest.TestCase):
     def test_archive_settings_are_localised(self):
         for code, table in I18N.items():
             for key in ("autoSyncHistory", "backfillDays", "autoScanHistory",
-                        "autoSyncHint", "autoScanHint", "syncNow", "syncTitle",
-                        "syncStart", "syncStop", "syncDone", "downloadCsv"):
+                        "autoSyncHint", "autoScanHint", "srvSyncInterval",
+                        "srvSyncHint", "syncNow", "syncTitle", "syncStart",
+                        "syncStop", "syncDone", "downloadCsv"):
                 self.assertIn(key, table, f"{key} missing in {code}")
 
     def test_export_uses_the_range_endpoint(self):
@@ -456,8 +563,63 @@ class RemoteArchiveUiTest(unittest.TestCase):
         body = function_body("pollSyncToast")
         self.assertIn("/api/servers/sync/status", body)
         self.assertIn("syncToastDismissed", body)
+        self.assertIn("origin === 'periodic'", body)
+        self.assertIn("$('journalmodal').classList.contains('show')", body)
         self.assertNotIn("/api/servers/sync/cancel", body)
         self.assertIn(".synctoast{", CSS)
+
+    def test_clicking_the_sync_toast_opens_a_filtered_journal(self):
+        self.assertIn('id="journalsearch"', HTML)
+        self.assertIn("openJournal({query: 'sync', levels:", HTML)
+        body = function_body("openJournal")
+        self.assertIn("opts", body)
+        self.assertIn("o.query", body)
+        self.assertIn("o.levels", body)
+        render = function_body("renderJournal")
+        self.assertIn("journalQuery", render)
+        self.assertIn("toLowerCase().includes(q)", render)
+        for code, table in I18N.items():
+            for key in ("journalSearchPh", "journalNoMatch", "syncOpenJournal"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
+    def test_tooltips_leave_raw_diagnostics_in_the_journal(self):
+        meta = function_body("deviceMeta")
+        self.assertIn("tooltip(", meta)
+        self.assertIn("hardwareLabel(", meta)
+        self.assertNotIn("error_detail", meta)
+        self.assertIn("serverIssueText", function_body("serverStatusBadge"))
+        self.assertIn("hardwareLabel", function_body("openDevice"))
+        for code, table in I18N.items():
+            self.assertIn("srvIncompatible", table,
+                          f"srvIncompatible missing in {code}")
+
+    def test_journal_toolbar_actions_are_icons(self):
+        for control in ("journaladd", "journalrefresh", "journalclear"):
+            self.assertIn(f'id="{control}"', HTML)
+        self.assertIn('class="journalfilter"', HTML)
+        self.assertIn('data-i18n-title="journalAddFilter"', HTML)
+        self.assertIn('data-i18n-title="journalRefresh"', HTML)
+        self.assertIn('data-i18n-title="journalClear"', HTML)
+        refresh = HTML[HTML.index('id="journalrefresh"'):]
+        refresh = refresh[:refresh.index("</button>") + 9]
+        clear = HTML[HTML.index('id="journalclear"'):]
+        clear = clear[:clear.index("</button>") + 9]
+        self.assertNotIn('data-i18n="journalRefresh"', refresh)
+        self.assertNotIn('data-i18n="journalClear"', clear)
+        self.assertIn(".journalfilter{", CSS)
+        self.assertIn(".jicon{", CSS)
+        self.assertIn("#journaladd{position:absolute", CSS)
+        self.assertIn("btn.innerHTML = original",
+                      function_body("refreshJournal"))
+
+    def test_tooltip_helpers_harness_runs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "tooltip_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
 
 class LocalConnectionsUiTest(unittest.TestCase):
@@ -582,18 +744,91 @@ class TranslationsTest(unittest.TestCase):
 
 class TraySettingsUiTest(unittest.TestCase):
     def test_settings_block_is_wired(self):
-        for control in ("cfgTraySoc", "cfgTrayState"):
+        for control in ("cfgTraySoc", "cfgTrayState", "cfgCloseToTray",
+                        "cfgLazyWindow"):
             self.assertIn(f'id="{control}"', HTML)
         body = function_body("settingsBody")
         self.assertIn("tray: { showSoc:", body)
         self.assertIn("showState:", body)
+        self.assertIn("closeToTray:", body)
+        self.assertIn("lazyWindow:", body)
         self.assertIn("$('cfgTraySoc').checked", HTML)
         self.assertIn("$('cfgTrayState').checked", HTML)
+        self.assertIn("$('cfgCloseToTray').checked", HTML)
+        self.assertIn("$('cfgLazyWindow').checked", HTML)
 
     def test_settings_block_is_localised(self):
         for code, table in I18N.items():
-            for key in ("secTray", "trayShowSoc", "trayShowState"):
+            for key in ("secTrayWindow", "trayShowSoc", "trayShowState",
+                        "trayCloseToTray", "trayLazyWindow"):
                 self.assertIn(key, table, f"{key} missing in {code}")
+
+    def test_close_to_tray_is_first_and_archive_fields_are_full_rows(self):
+        self.assertIn('data-i18n="secTrayWindow"', HTML)
+        self.assertLess(HTML.index('id="cfgCloseToTray"'),
+                        HTML.index('id="cfgTraySoc"'))
+        self.assertLess(HTML.index('data-i18n="secTrayWindow"'),
+                        HTML.index('data-i18n="secLocalServer"'))
+        self.assertIn('<div class="field full"><label data-i18n="srvSyncInterval"',
+                      HTML)
+        self.assertLess(HTML.index('id="cfgAutoSync"'),
+                        HTML.index('id="cfgSyncInterval"'))
+        self.assertLess(HTML.index('id="cfgSyncInterval"'),
+                        HTML.index('id="cfgBackfillDays"'))
+        for code, table in I18N.items():
+            for key in ("secNetworkAccess", "secRemoteLink", "secArchive",
+                        "secAirHistory"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+        self.assertEqual(I18N["uk"]["tabData"], "Графік")
+
+
+class SettingsTooltipUiTest(unittest.TestCase):
+    def test_every_settings_hint_is_wired_and_localised(self):
+        keys = (
+            "trayCloseHint", "traySocHint", "trayStateHint", "trayLazyHint",
+            "srvPollHint", "srvLogHint", "srvHistHint",
+            "allowRemoteScanHint", "allowRemoteRebuildHint",
+            "srvRemotePollHint", "backfillDaysHint",
+            "rawLogSaveHint", "rawLogDaysHint", "rawArchiveHint",
+            "scaleHint", "critMvHint", "cellDeltaHint", "packSpreadHint",
+            "defWindowHint", "axisCellsHint", "axisCurrentHint", "axisSocHint",
+            "colMaxHint", "colMinHint", "colNormalHint", "colCriticalHint",
+            "colNegativeHint", "colOfflineHint", "colSocChargeHint",
+            "colSocDischargeHint", "colSocIdleHint",
+        )
+        for code, table in I18N.items():
+            for key in keys:
+                self.assertIn(key, table, f"{key} missing in {code}")
+        for key in keys:
+            self.assertIn(f'data-i18n-title="{key}"', HTML,
+                          f"{key} is not attached to a setting")
+
+
+class RestartSettingsUiTest(unittest.TestCase):
+    def test_restart_dialog_is_wired_after_saved_restart_fields(self):
+        for control in ("cfgRestart", "restartmodal", "restartnow",
+                        "restartlater"):
+            self.assertIn(f'id="{control}"', HTML)
+        apply = function_body("applySettings")
+        self.assertIn("restartSnapshot(cfg)", apply)
+        self.assertIn("restartFieldsChanged(beforeRestart, saved)", apply)
+        close = function_body("closeSettings")
+        self.assertIn("result.ok && result.restartRequired", close)
+        self.assertIn("openRestartDialog()", close)
+        self.assertIn("$('restartnow').onclick = restartNow", HTML)
+        self.assertIn("$('restartlater').onclick = restartLater", HTML)
+        self.assertIn("$('cfgRestart').onclick = openRestartDialog", HTML)
+        for code, table in I18N.items():
+            for key in ("restartHint", "restartTitle", "restartMessage",
+                        "restartNow", "restartLater"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
+    def test_restart_button_is_hidden_until_postponed(self):
+        self.assertIn('id="cfgRestart" type="button" hidden', HTML)
+        self.assertIn("setRestartPending(restartPending())",
+                      function_body("openSettings"))
+        self.assertIn("setRestartPending(true)", function_body("restartLater"))
+        self.assertIn("setRestartPending(false)", function_body("restartNow"))
 
 
 class BluetoothRecoveryUiTest(unittest.TestCase):
@@ -612,6 +847,366 @@ class BluetoothRecoveryUiTest(unittest.TestCase):
         self.assertIn("canScanTarget", HTML)
         body = function_body("applyData")
         self.assertIn("syncScanButtons()", body)
+
+
+class ValueFormatUiTest(unittest.TestCase):
+    """Dashboard precision has one named source (mirrored by Android)."""
+
+    def test_numeric_formatting_goes_through_value_format(self):
+        self.assertIn("const ValueFormat", HTML)
+        for name in JS_FILES:
+            if name == "core.js":
+                continue
+            source = (ROOT / "assets" / "ui" / name).read_text(encoding="utf-8")
+            self.assertNotIn(".toFixed(", source, name)
+            self.assertNotIn("fmt(", source, name)
+
+    def test_value_format_harness_runs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "value_format_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("ALL VALUE FORMAT CHECKS PASSED", proc.stdout)
+
+
+class ChartScaleTest(unittest.TestCase):
+    """The chart used to rescale on every refresh.
+
+    Each of these pins one part of the fix: a nice, hysteretic Y scale that
+    glides instead of snapping, a scale taken from what is painted, a fixed
+    X window, and a tail refresh that keeps one point density.
+    """
+
+    def test_axis_is_nice_and_hysteretic(self):
+        body = function_body("axisScale")
+        self.assertIn("axisBounds(dataLo, dataHi)", body)
+        self.assertIn("AXIS_SHRINK_AFTER", body)
+        # a range request in flight must not resize the chart to stale data
+        self.assertIn("histLoading[sel] > 0", body)
+        self.assertIn("axisFrozen", body)
+        bounds = function_body("axisBounds")
+        self.assertIn("niceStep", bounds)
+        self.assertIn("metric === 'soc'", bounds)
+
+    def test_axis_glides_instead_of_snapping(self):
+        self.assertIn("AXIS_ANIM_MS = 280", HTML)
+        body = function_body("axisPaint")
+        self.assertIn("requestAnimationFrame(axisTick)", body)
+        self.assertIn("axisReduced()", body)
+        # gestures stay 1:1: no easing while dragging or panning
+        self.assertIn("dragSel || panning", body)
+
+    def test_axis_range_covers_what_the_chart_paints(self):
+        body = function_body("drawChart")
+        # bars are averaged, so their scale comes from the bins: raw spikes
+        # that never reach the canvas used to move the whole plot
+        bins = body.index("const barGroups = chartStyle === 'bars' "
+                          "? binBars() : null;")
+        scale = body.index("const axis = axisScale(dataLo, dataHi);")
+        self.assertLess(bins, scale)
+        self.assertIn("barGroups.forEach(g => g.vals.forEach(eat))", body)
+        self.assertNotIn("const pad = (hi-lo)*0.12", body)
+
+    def test_x_axis_is_the_requested_window(self):
+        rng = function_body("xAxisRange")
+        self.assertIn("last - winSec", rng)
+        # the window never starts before the stored data: an empty strip would
+        # let a drag highlight a range the zoom then clamped onto the first
+        # sample, landing on a different area than the one selected
+        self.assertIn("meta.bounds.from", rng)
+        self.assertIn("Math.min(stored, last)", rng)
+        draw = function_body("drawChart")
+        self.assertIn("xAxisRange(pts, meta, zoom, winSec)", draw)
+        self.assertNotIn("const t0 = pts[0][0];", draw)
+
+    def test_quiet_refresh_folds_the_tail_onto_the_window_grid(self):
+        body = function_body("loadHistory")
+        self.assertIn("rebucketTail(h.points || []", body)
+        # a head bucket the tail only partially covers keeps its average
+        self.assertIn("ts - headStep * 0.5 < quietFrom", body)
+        tail = function_body("rebucketTail")
+        # both sides anchor the grid at an epoch multiple of the step
+        self.assertIn("Math.floor(first / step) * step", tail)
+        self.assertIn("grid0 + (idx + 0.5) * step", tail)
+
+    def test_status_line_cannot_grow_into_a_layout_jump(self):
+        status = CSS.split(".chart-status{", 1)[1].split("}", 1)[0]
+        self.assertNotIn("flex-wrap", status)
+        self.assertIn("#rangeinfo{min-width:0", CSS)
+
+    def test_busy_message_never_covers_plotted_data(self):
+        self.assertIn("busy.classList.toggle('chip', has)",
+                      function_body("updateBusy"))
+        self.assertIn(".chart-busy.chip{", CSS)
+
+    def test_axis_paint_carries_the_tick_step(self):
+        # A step lost on the way out turned the Y grid loop's bounds into NaN:
+        # `i <= NaN` is false, so neither grid nor labels were drawn at all.
+        paint = function_body("axisPaint")
+        self.assertIn("axisCur.step = target.step", paint)
+        self.assertIn("step: target.step", paint)
+        self.assertIn("step: a.to.step", function_body("axisTick"))
+        # drawChart still falls back if a future path forgets the step
+        self.assertIn("axis.step > 0 ? axis.step : niceStep(hi - lo)",
+                      function_body("drawChart"))
+
+    def test_hover_paints_a_horizontal_crosshair_with_a_value(self):
+        body = function_body("drawChart")
+        # a horizontal line across the plot...
+        self.assertIn("ctx.lineTo(W - P.r, hy)", body)
+        # ...with a value pocket next to the scale, painted after the Y labels
+        self.assertIn("ctx.fillText(label, bx + 5", body)
+        # bars agree with what is painted: the bin average, not the raw sample
+        self.assertIn("hoverBin(barGroups, pts[hover][0])", body)
+        # the series closest to the cursor drives both the line and the pocket
+        self.assertIn("hoverSeries(hvals, Y, cursorY)", body)
+
+    def test_freshness_badge_switches_between_live_and_archive(self):
+        self.assertIn('<button class="freshness" id="freshness" type="button">',
+                      HTML)
+        self.assertNotIn('id="livelink"', HTML)
+        body = function_body("renderRange")
+        self.assertIn("selectedHistory", body)
+        self.assertIn("selectedArchive", body)
+        self.assertIn("freshArchive", body)
+        self.assertIn("freshLive", body)
+        self.assertIn("clickable", body)
+        self.assertIn("$('freshness').onclick", HTML)
+        self.assertIn(".freshness.live i{background:var(--grn);animation:pp-pulse",
+                      CSS)
+        self.assertIn("@keyframes pp-pulse", CSS)
+        for code, table in I18N.items():
+            self.assertIn("backToLive", table, f"backToLive missing in {code}")
+
+    def test_legend_follows_hover_and_archive_points(self):
+        body = function_body("drawChart")
+        self.assertIn("legendVals", body)
+        self.assertIn("selectedLegendValues(series)", body)
+        selected = function_body("selectedLegendValues")
+        self.assertIn("selectedHistory.id === sel", selected)
+        self.assertIn("data.cells_mv", selected)
+        self.assertIn("data.pack_mv", selected)
+        self.assertIn("data.current_a", selected)
+        self.assertIn("data.soc", selected)
+
+    def test_chart_axis_harness_runs(self):
+        # Executes the real helpers: static checks cannot see NaN bounds.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "chart_axis_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("ALL AXIS CHECKS PASSED", proc.stdout)
+
+    def test_drag_zoom_harness_runs(self):
+        # Executes plotTime/setZoom/xAxisRange: a drag must zoom the exact
+        # area it highlighted, not a clamped neighbour of it.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "zoom_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("ALL ZOOM CHECKS PASSED", proc.stdout)
+
+    def test_canvas_helpers_have_a_fallback(self):
+        # roundRect is missing in the older WebKit builds the Windows exe
+        # bundle can end up with; the value pocket must still be drawn.
+        body = function_body("drawChart")
+        self.assertIn("if(ctx.roundRect)", body)
+        self.assertIn("else ctx.rect(bx, by, bw, bh)", body)
+
+    def test_chart_values_never_reach_html(self):
+        # Everything painted from a server value goes through fillText or
+        # toFixed; no server string is concatenated into innerHTML.
+        body = function_body("drawChart")
+        self.assertNotIn("label</", body)
+        self.assertNotIn("innerHTML = label", body)
+
+
+class ChartPeriodPillsTest(unittest.TestCase):
+    def test_every_pill_has_a_remove_button(self):
+        body = function_body("renderWindowPills")
+        self.assertIn('data-remove-win="${w}"', body)
+        self.assertNotIn("removable", body)
+
+    def test_all_is_no_longer_forced_into_the_pills(self):
+        body = function_body("syncWindowControls")
+        self.assertNotIn("windowPills.push(0)", body)
+        self.assertNotIn("includes(0)", body)
+
+    def test_removing_the_active_pill_uses_the_nearest_period(self):
+        body = function_body("removeWindowPill")
+        self.assertIn("Math.abs(Number(x) - w)", body)
+        self.assertIn("DEFAULT_PERIOD_FALLBACK", body)
+        self.assertIn("setWindow(DEFAULT_PERIOD_FALLBACK)", body)
+
+
+class AxisModeUiTest(unittest.TestCase):
+    def test_axis_button_and_menu_are_inside_the_chart(self):
+        card = HTML[HTML.index('id="chartcard"'):HTML.index('id="legend"')]
+        self.assertIn('id="axisbtn"', card)
+        self.assertIn('id="axismenu"', card)
+        self.assertIn(".axischip{position:absolute;left:10px;top:8px", CSS)
+        self.assertIn(".axismenu{position:absolute", CSS)
+
+    def test_axis_mode_helpers_exist(self):
+        for name in ("axisRangeFor", "axisFixedTarget", "axisPatchFor",
+                     "syncAxisMenu", "setAxisMode", "refitAxis"):
+            function_body(name)
+        scale = function_body("axisScale")
+        self.assertIn("axisMode === 'fixed'", scale)
+        self.assertIn("axisMode !== 'grow'", scale)
+
+    def test_axis_settings_are_wired(self):
+        body = function_body("settingsBody")
+        for key in ("cellsMinV", "cellsMaxV", "currentMinA", "currentMaxA",
+                    "socMinPct", "socMaxPct"):
+            self.assertIn(key, body)
+        for control in ("cfgAxisCellsMin", "cfgAxisCellsMax",
+                        "cfgAxisCurrentMin", "cfgAxisCurrentMax",
+                        "cfgAxisSocMin", "cfgAxisSocMax"):
+            self.assertIn(f'id="{control}"', HTML)
+        for code, table in I18N.items():
+            for key in ("secAxis", "axisMode", "axisAuto", "axisGrow",
+                        "axisFixed", "axisRefit", "axisRefitFailed",
+                        "axisCellsMin", "axisCellsMax", "axisCurrentMin",
+                        "axisCurrentMax", "axisSocMin", "axisSocMax",
+                        "axisPackHint"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
+
+class ChartToolbarUiTest(unittest.TestCase):
+    def test_toolbar_centers_the_style_block(self):
+        toolbar = HTML[HTML.index('<div class="toolbar">'):
+                       HTML.index('<div class="chart-status">')]
+        self.assertLess(toolbar.index('id="metrics"'),
+                        toolbar.index('id="chartstyle"'))
+        self.assertLess(toolbar.index('id="chartstyle"'),
+                        toolbar.index('class="toolbar-right"'))
+        self.assertIn("grid-template-columns:auto minmax(0,1fr) auto", CSS)
+        self.assertIn("#chartstyle{justify-self:center", CSS)
+
+    def test_export_button_sits_inside_the_chart(self):
+        card = HTML[HTML.index('id="chartcard"'):HTML.index('id="legend"')]
+        self.assertIn('id="exportcsv"', card)
+        self.assertIn('class="iconbtn mini chart-export"', card)
+        toolbar = HTML[HTML.index('<div class="toolbar">'):
+                       HTML.index('<div class="chart-status">')]
+        self.assertNotIn('id="exportcsv"', toolbar)
+        self.assertIn("#exportcsv{position:absolute", CSS)
+
+    def test_add_period_is_a_calendar_icon(self):
+        start = HTML.index('id="winadd"')
+        block = HTML[start:HTML.index('</span>', start)]
+        self.assertIn('<svg', block)
+        self.assertIn('id="winmore"', block)
+        self.assertIn('id="winmenu"', block)
+        self.assertIn("const add = $('winadd')",
+                      function_body("syncWindowControls"))
+        self.assertIn(".winaddbtn{display:inline-flex", CSS)
+        self.assertIn(".winmenu{position:absolute", CSS)
+
+    def test_period_menu_spells_units_in_full(self):
+        for code, table in I18N.items():
+            for key in ("unitSec", "unitMin", "unitHour", "unitDay",
+                        "unitYear"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+        self.assertIn("pluralUnit", function_body("windowFullLabel"))
+        menu = function_body("syncWindowControls")
+        self.assertIn("windowFullLabel", menu)
+        self.assertIn("data-win-add", menu)
+
+
+class RebuildUiTest(unittest.TestCase):
+    def test_actions_block_holds_both_buttons(self):
+        start = HTML.index('id="devactions"')
+        end = HTML.index("</div>", HTML.index('id="devdel"'))
+        block = HTML[start:end]
+        self.assertIn('id="devrebuild"', block)
+        self.assertIn('id="devdel"', block)
+        self.assertIn('data-i18n="devActions"', block)
+        self.assertNotIn('id="devdiag"', HTML)
+
+    def test_redundant_hints_were_removed(self):
+        for key in ("rebuildCsvHint", "monitorBatteryHint", "shareViaGroup",
+                    "shareDirectHint"):
+            self.assertNotIn(key, HTML)
+            for code, table in I18N.items():
+                self.assertNotIn(key, table, f"{key} still in {code}.json")
+        self.assertNotIn('id="devsharehint"', HTML)
+
+    def test_rebuild_dialog_selects_a_period(self):
+        self.assertIn('id="rebuildmodal"', HTML)
+        for control in ("rebuildperiod", "rebuildcustom", "rebuildfrom",
+                        "rebuildto", "rebuildapply", "rebuildcancel",
+                        "rebuildclose"):
+            self.assertIn(f'id="{control}"', HTML)
+        open_body = function_body("openRebuild")
+        self.assertIn("$('rebuildperiod').value = 'all'", open_body)
+        self.assertIn("$('rebuildcustom').hidden = true", open_body)
+        period_body = function_body("rebuildPeriod")
+        self.assertIn("fromLocalInput", period_body)
+        body = function_body("applyRebuild")
+        self.assertIn("'/api/devices/rebuild'", body)
+        self.assertIn("if(from !== null) body.from = from", body)
+        self.assertIn("if(to !== null) body.to = to", body)
+        self.assertIn("runStorageAction('rebuildTitle'", body)
+        self.assertIn("}, true);", body)
+
+    def test_progress_dialog_can_autostart(self):
+        body = function_body("runStorageAction")
+        self.assertIn("startStorageAction()", body)
+
+    def test_rebuild_keys_are_localised(self):
+        for code, table in I18N.items():
+            for key in ("devActions", "rebuildTitle", "rebuildPeriod",
+                        "rebuildHint", "rebuildInvalid", "rebuildApply",
+                        "storageFiles", "storageStage_rebuild_read",
+                        "storageStage_rebuild_decode",
+                        "storageStage_rebuild_match",
+                        "storageStage_rebuild_write"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
+
+class HiddenWindowPollerUiTest(unittest.TestCase):
+    """WebView2 does not fire visibilitychange; the host sends ppHidden."""
+
+    def test_hidden_flag_has_a_resume_poll(self):
+        body = function_body("ppSetHidden")
+        self.assertIn("ppHidden", body)
+        self.assertIn("poll()", body)
+        self.assertIn("resetAxisAnimation", body)
+
+    def test_pollers_check_the_hidden_flag(self):
+        for name in ("pollSyncToast", "startSyncPolling",
+                     "startStorageOpPolling", "axisPaint", "axisTick"):
+            self.assertIn("ppHidden", function_body(name), name)
+        self.assertIn("!ppHidden && document.visibilityState !== 'hidden') poll()",
+                      HTML)
+        self.assertIn("!ppHidden && document.visibilityState !== 'hidden' && sel",
+                      HTML)
+        self.assertIn("if(!ppHidden && !journalBusy)", HTML)
+
+    def test_axis_animation_is_reset_on_resume(self):
+        body = function_body("resetAxisAnimation")
+        self.assertIn("cancelAnimationFrame", body)
+        self.assertIn("axisAnim = null", body)
+        self.assertIn("axisCur = null", body)
+
+
+class CurrentDisplaySignTest(unittest.TestCase):
+    def test_positive_current_is_shown_without_a_plus(self):
+        self.assertIsNone(
+            re.search(r"current_a\s*>\s*0\s*\?\s*'\+'", HTML))
+        for name in ("render", "chip", "memberRow"):
+            self.assertNotIn("?'+'", function_body(name), name)
 
 
 if __name__ == "__main__":

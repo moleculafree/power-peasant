@@ -18,6 +18,7 @@ from enum import Enum
 class RequestKind(str, Enum):
     DATA = "data"
     VERSION = "version"
+    CELLS = "cells"
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ class Advertisement:
     rssi: int
     service_uuids: tuple[str, ...] = ()
     manufacturer_data: dict = field(default_factory=dict)
+    service_data: dict = field(default_factory=dict)
+    tx_power: int | None = None
 
 
 @dataclass
@@ -50,6 +53,7 @@ class BmsProtocol(ABC):
     notify_uuid: str
     write_uuid: str
     supports_version: bool = False
+    supports_cells: bool = False
     max_cells: int = 16
 
     def matches(self, adv: Advertisement) -> bool:
@@ -89,6 +93,14 @@ class BmsProtocol(ABC):
         soh, remaining_ah, fcc_ah, cell_temp_c, mos_temp_c, cycles,
         discharged_ah, protect, failure, balance_mask, balance_cells, state.
         """
+
+    def parse_cells(self, frame: bytes) -> list[int] | None:
+        """Cell voltages from a separate CELLS answer, or None.
+
+        Only drivers with ``supports_cells = True`` receive such a request;
+        the generic reader merges the result into the DATA payload.
+        """
+        return None
 
     def parse_version(self, frame: bytes) -> dict:
         """Firmware/hardware info, or {} when unsupported/invalid."""

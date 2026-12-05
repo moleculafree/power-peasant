@@ -1,6 +1,7 @@
 """System tray labels and tooltip content."""
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -8,7 +9,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import pq_monitor as pq
+import pp_monitor as pq
 
 
 def config(language="uk", selected="", **tray):
@@ -49,9 +50,9 @@ class TrayLabelsTest(unittest.TestCase):
 class TrayTooltipTest(unittest.TestCase):
     def tooltip(self, cfg, groups=None, devices=None, remote=None):
         with mock.patch.object(pq, "get_config", return_value=cfg), \
-             mock.patch.object(pq, "GROUPS", groups or []), \
-             mock.patch.object(pq, "DEVICES", devices or {}), \
-             mock.patch.object(pq, "REMOTE", remote or {}):
+             mock.patch.object(pq.GROUPS_SERVICE, "groups", groups or []), \
+             mock.patch.object(pq.REGISTRY, "devices", devices or {}), \
+             mock.patch.object(pq.FEDERATION, "remote", remote or {}):
             return pq.tray_tooltip()
 
     def test_both_flags_off_keep_the_plain_title(self):
@@ -123,7 +124,32 @@ class TrayTooltipTest(unittest.TestCase):
 class TrayConfigTest(unittest.TestCase):
     def test_defaults_from_the_assets_template(self):
         tray = pq.DEFAULT_CONFIG["ui"]["tray"]
-        self.assertEqual(tray, {"showSoc": False, "showState": False})
+        self.assertEqual(tray, {"showSoc": False, "showState": False,
+                                "closeToTray": True, "lazyWindow": True})
+
+    def test_close_to_tray_can_be_disabled(self):
+        cfg = pq._merge_cfg(pq.DEFAULT_CONFIG, {
+            "ui": {"tray": {"closeToTray": False}}})
+        cfg = pq._clean_config(cfg)
+        self.assertIs(cfg["ui"]["tray"]["closeToTray"], False)
+
+    def test_close_to_tray_falls_back_to_enabled(self):
+        cfg = pq._merge_cfg(pq.DEFAULT_CONFIG, {
+            "ui": {"tray": {"closeToTray": "no"}}})
+        cfg = pq._clean_config(cfg)
+        self.assertIs(cfg["ui"]["tray"]["closeToTray"], True)
+
+    def test_lazy_window_can_be_disabled(self):
+        cfg = pq._merge_cfg(pq.DEFAULT_CONFIG, {
+            "ui": {"tray": {"lazyWindow": False}}})
+        cfg = pq._clean_config(cfg)
+        self.assertIs(cfg["ui"]["tray"]["lazyWindow"], False)
+
+    def test_lazy_window_falls_back_to_enabled(self):
+        cfg = pq._merge_cfg(pq.DEFAULT_CONFIG, {
+            "ui": {"tray": {"lazyWindow": "no"}}})
+        cfg = pq._clean_config(cfg)
+        self.assertIs(cfg["ui"]["tray"]["lazyWindow"], True)
 
     def test_cleaning_keeps_booleans(self):
         cfg = pq._merge_cfg(pq.DEFAULT_CONFIG, {
@@ -143,8 +169,35 @@ class TrayConfigTest(unittest.TestCase):
         for code in ("uk", "en", "de"):
             data = json.loads((ROOT / "assets" / "ui" / "i18n" /
                                f"{code}.json").read_text(encoding="utf-8"))
-            for key in ("secTray", "trayShowSoc", "trayShowState"):
+            for key in ("secTrayWindow", "trayShowSoc", "trayShowState",
+                        "trayCloseToTray", "trayLazyWindow", "trayLazyHint"):
                 self.assertTrue(data.get(key), f"{code}: {key}")
+
+
+class DesktopDownloadsTest(unittest.TestCase):
+    """pywebview cancels downloads unless ALLOW_DOWNLOADS is enabled."""
+
+    def test_open_window_allows_file_downloads(self):
+        class Handlers(list):
+            def __iadd__(self, handler):
+                self.append(handler)
+                return self
+
+        fake = mock.Mock()
+        fake.settings = {"ALLOW_DOWNLOADS": False}
+        window = mock.Mock()
+        window.events = mock.Mock()
+        for name in ("closing", "minimized", "restored", "maximized"):
+            setattr(window.events, name, Handlers())
+        fake.create_window.return_value = window
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(sys.modules, {"webview": fake}), \
+                mock.patch.object(pq, "DATA_DIR", Path(tmp)):
+            pq.open_window("http://127.0.0.1:8791", tray=False)
+
+        self.assertTrue(fake.settings["ALLOW_DOWNLOADS"])
+        fake.create_window.assert_called_once()
+        fake.start.assert_called_once()
 
 
 if __name__ == "__main__":

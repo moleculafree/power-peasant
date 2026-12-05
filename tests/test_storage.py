@@ -1,6 +1,6 @@
 import sys
+import sqlite3
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -12,7 +12,7 @@ from unittest import mock
 import raw_log
 from storage import SqliteLogger, SqliteStorage, StorageManager, sample_row
 from raw_store import SqliteRawJournal
-import pq_monitor as pq
+import pp_monitor as pq
 
 
 def payload(ts, soc=50, current=1.0):
@@ -67,6 +67,19 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(set(chart[0]), {"ts", "pack_v", "current_a", "soc",
                                          "rem_ah", "fcc_ah"})
 
+    def test_chart_rows_bucket_grid_does_not_move_with_the_window(self):
+        # A group chart re-reads a sliding window every 2 s: the same rows must
+        # land on the same bucket timestamps whatever the requested start is.
+        logger = SqliteLogger(self.store, "P-1")
+        rows = [sample_row(payload(1000 + index * 10), 1000 + index * 10)
+                for index in range(200)]
+        self.store.append_rows(logger.series_id, rows)
+        base = logger.chart_rows(1000, 2990, max_points=10)
+        slid = logger.chart_rows(1030, 3020, max_points=10)
+        self.assertTrue(base and slid)
+        self.assertEqual([row["ts"] for row in base],
+                         [row["ts"] for row in slid])
+
     def test_purge_removes_only_the_range(self):
         logger = SqliteLogger(self.store, "P-1")
         for ts in (100, 200, 300):
@@ -95,6 +108,14 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.store.find_series("P-1"), logger.series_id)
         self.assertIsNone(self.store.find_series("missing"))
 
+    def test_drop_series_removes_the_series_and_its_samples(self):
+        logger = SqliteLogger(self.store, "P-1")
+        logger.append(payload(100), 100)
+        self.assertTrue(self.store.drop_series("P-1"))
+        self.assertIsNone(self.store.find_series("P-1"))
+        self.assertEqual(self.store.rows(logger.series_id, 0, 400), [])
+        self.assertFalse(self.store.drop_series("P-1"))
+
 
 class StorageManagerContractTest(unittest.TestCase):
     def test_sqlite_and_memory_share_the_contract(self):
@@ -119,12 +140,47 @@ class RawStoreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             journal = SqliteRawJournal(Path(tmp) / "raw.db")
             try:
-                journal.append("P-1", 100, 1, b"abc")
-                journal.append("P-1", 200, 1, b"def")
+                journal.append("P-1", 100, "pq", b"abc")
+                journal.append("P-1", 200, "pq", b"def")
                 self.assertEqual(list(journal.records_for("P-1")),
-                                 [(100.0, 1, b"abc"), (200.0, 1, b"def")])
+                                 [(100.0, "pq", b"abc"), (200.0, "pq", b"def")])
                 journal.purge("P-1", 150, 250)
                 self.assertEqual(len(list(journal.records_for("P-1"))), 1)
+            finally:
+                journal.close()
+
+    def test_legacy_protocol_index_is_migrated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "raw.db"
+            conn = sqlite3.connect(str(path))
+            try:
+                conn.executescript("""
+                    CREATE TABLE raw_frames (
+                        id INTEGER PRIMARY KEY,
+                        base TEXT NOT NULL,
+                        ts REAL NOT NULL,
+                        protocol_index INTEGER NOT NULL,
+                        frame BLOB NOT NULL,
+                        archived INTEGER NOT NULL DEFAULT 0
+                    );
+                """)
+                conn.execute(
+                    "INSERT INTO raw_frames (base, ts, protocol_index, frame) "
+                    "VALUES (?, ?, ?, ?)", ("P-1", 100, 1, b"old"))
+                conn.commit()
+            finally:
+                conn.close()
+            journal = SqliteRawJournal(path)
+            try:
+                records = list(journal.records_for("P-1"))
+                self.assertEqual(records, [(100.0, "pq", b"old")])
+                columns = {row[1] for row in
+                           journal._conn.execute("PRAGMA table_info(raw_frames)")}
+                self.assertIn("protocol", columns)
+                self.assertNotIn("protocol_index", columns)
+                journal.append("P-1", 200, "jbd", b"new")
+                self.assertEqual([record[1] for record in
+                                  journal.records_for("P-1")], ["pq", "jbd"])
             finally:
                 journal.close()
 
@@ -155,9 +211,9 @@ class MonitorStorageIntegrationTest(unittest.TestCase):
         self.assertIsInstance(logger, SqliteLogger)
         logger.append({"pack_mv": 13200, "current_a": 1.0, "soc": 70,
                        "cells_mv": [3300, 3301]}, 100)
-        with mock.patch.object(pq, "DEVICES", {"aa": {
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": {
                 "id": "aa", "logger": logger, "history": []}}), \
-                mock.patch.object(pq, "GROUPS", []):
+                mock.patch.object(pq.GROUPS_SERVICE, "groups", []):
             payload = pq.get_history("aa", 0)
         self.assertEqual(payload["points"][0][0], 100.0)
         self.assertEqual(payload["bounds"], {"from": 100.0, "to": 100.0})
@@ -165,9 +221,9 @@ class MonitorStorageIntegrationTest(unittest.TestCase):
     def test_metadata_is_read_from_sqlite(self):
         pq.storage_meta_set("devices", [{"address": "aa", "name": "A",
                                          "manual": True}])
-        with mock.patch.object(pq, "SAVED_DEVICES", {}):
+        with mock.patch.object(pq.REGISTRY, "saved", {}):
             pq.load_known_devices()
-            self.assertIn("aa", pq.SAVED_DEVICES)
+            self.assertIn("aa", pq.REGISTRY.saved)
 
 
 class RestartCommandTest(unittest.TestCase):
@@ -240,7 +296,7 @@ class StorageSandbox(unittest.TestCase):
 class TransferRawStorageTest(StorageSandbox):
     def _seed_files(self):
         for ts, frame in ((100, b"abc"), (200, b"def")):
-            self.assertTrue(pq.RAW_JOURNAL.append("BAT", ts, 1, frame))
+            self.assertTrue(pq.RAW_JOURNAL.append("BAT", ts, "pq", frame))
 
     def _sqlite_records(self):
         journal = SqliteRawJournal(pq.sqlite_dir() / "raw_frames.db")
@@ -290,7 +346,7 @@ class TransferRawStorageTest(StorageSandbox):
 class PurgeHistoryStorageTest(StorageSandbox):
     def test_files_raw_is_actually_purged(self):
         for ts in (100, 200):
-            pq.RAW_JOURNAL.append("BAT", ts, 1, b"frame")
+            pq.RAW_JOURNAL.append("BAT", ts, "pq", b"frame")
         seen = []
         result = pq.purge_history(
             {"from": 150, "to": 250, "local": False,
@@ -310,7 +366,7 @@ class PurgeHistoryStorageTest(StorageSandbox):
                                          return_value=self.config())
         self.patcher.start()
         journal = pq.raw_journal()
-        journal.append("BAT", 200, 1, b"frame")
+        journal.append("BAT", 200, "pq", b"frame")
         result = pq.purge_history(
             {"from": 150, "to": 250, "local": False,
              "remote": False, "raw": True})
@@ -351,16 +407,16 @@ class RemoteArchivePathTest(StorageSandbox):
         self.assertEqual(captured["path"], pq.local_database_path())
 
     def test_rebind_local_loggers_recreates_the_backend_objects(self):
-        old = pq.DEVICES
-        pq.DEVICES = {"aa": {"logger": mock.Mock(base="P-1", kind="device")}}
+        old = pq.REGISTRY.devices
+        pq.REGISTRY.devices = {"aa": {"logger": mock.Mock(base="P-1", kind="device")}}
         try:
             with mock.patch.object(pq, "make_logger",
                                    return_value="new") as factory:
                 pq.rebind_local_loggers()
             factory.assert_called_once_with("P-1", "device")
-            self.assertEqual(pq.DEVICES["aa"]["logger"], "new")
+            self.assertEqual(pq.REGISTRY.devices["aa"]["logger"], "new")
         finally:
-            pq.DEVICES = old
+            pq.REGISTRY.devices = old
 
 
 class SwitchStorageTest(StorageSandbox):

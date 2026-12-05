@@ -44,6 +44,14 @@ def looks_not_found(exc: BaseException) -> bool:
     return any(hint in low for hint in _NOT_FOUND_HINTS)
 
 
+def attach_cells(data: dict, cells: list[int] | None) -> dict:
+    """Merge a separate CELLS answer into the DATA payload."""
+    if cells:
+        data["cells_mv"] = cells
+        data["delta_mv"] = max(cells) - min(cells)
+    return data
+
+
 class BleReader:
     """Collect notifications until the protocol says a frame is complete."""
 
@@ -106,6 +114,17 @@ class BleReader:
             frame = await self.request(client, RequestKind.DATA, timeout)
             data = self.protocol.parse_data(frame) if frame else None
             if data is not None:
+                if self.protocol.supports_cells:
+                    cells_frame = await self.request(client, RequestKind.CELLS,
+                                                     timeout)
+                    cells = (self.protocol.parse_cells(cells_frame)
+                             if cells_frame else None)
+                    data = attach_cells(data, cells)
+                    if cells_frame and self.on_frame is not None:
+                        try:
+                            self.on_frame(cells_frame, None)
+                        except Exception as exc:   # diagnostics must never break polling
+                            print(f"[-] raw frame hook: {exc}")
                 if self.on_frame is not None:
                     try:
                         self.on_frame(frame, data)

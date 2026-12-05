@@ -14,7 +14,7 @@ DATA="$ROOT/data"
 PID_FILE="$DATA/monitor.pid"
 LOG="$DATA/monitor.log"
 ERR="$DATA/monitor.err"
-ENTRY="$ROOT/scripts/pq_monitor.py"
+ENTRY="$ROOT/scripts/pp_monitor.py"
 
 ACTION="${1:-start}"
 shift || true

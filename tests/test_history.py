@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import pq_monitor as pq
+import pp_monitor as pq
 from storage import SqliteLogger, SqliteStorage
 
 
@@ -52,6 +52,27 @@ class CollectHistoryTest(unittest.TestCase):
         pts, _, first, last = pq._collect_history(lines, 40, 80, max_points=10)
         self.assertEqual(len(pts), 1)
         self.assertEqual((first, last), (50, 50))
+
+    def test_bucket_grid_does_not_move_with_the_window(self):
+        # The chart polls a sliding window every 2 s. Bucket timestamps must
+        # come from an epoch-aligned origin, otherwise every refresh lands on
+        # a different grid and the whole curve reshapes itself.
+        rows = [f"{ts},x,13.1,1.0,0,50" for ts in range(0, 3000, 10)]
+        base, base_step, _, _ = pq._collect_history(rows, 0, 3000, max_points=10)
+        slid, slid_step, _, _ = pq._collect_history(rows, 30, 3030, max_points=10)
+        self.assertGreater(base_step, 0)
+        self.assertEqual(base_step, slid_step)
+        self.assertTrue(base and slid)
+        self.assertEqual([point[0] for point in base],
+                         [point[0] for point in slid])
+
+    def test_bucket_values_still_average_their_window(self):
+        rows = [f"{ts},x,13.1,{ts % 100},0,50" for ts in range(0, 1000, 10)]
+        pts, step, _, _ = pq._collect_history(rows, 0, 1000, max_points=5)
+        self.assertGreater(step, 0)
+        self.assertEqual(len(pts), len({point[0] for point in pts}))
+        for point in pts:
+            self.assertGreaterEqual(len(point), 4)
 
 
 class CsvHistoryTest(unittest.TestCase):
@@ -208,12 +229,12 @@ class CsvHistoryTest(unittest.TestCase):
 
 class AnchorCacheTest(unittest.TestCase):
     def test_anchor_cache_is_bounded(self):
-        pq.GROUP_ANCHOR_CACHE.clear()
+        pq.GROUPS_SERVICE.anchor_cache.clear()
         for index in range(1000):
             pq._anchor_cache_put(("device", str(index), 600), index)
-        self.assertLessEqual(len(pq.GROUP_ANCHOR_CACHE),
-                             pq.GROUP_ANCHOR_CACHE_MAX)
-        pq.GROUP_ANCHOR_CACHE.clear()
+        self.assertLessEqual(len(pq.GROUPS_SERVICE.anchor_cache),
+                             pq.GROUPS_SERVICE._anchor_max)
+        pq.GROUPS_SERVICE.anchor_cache.clear()
 
 
 class GetHistoryTest(unittest.TestCase):
@@ -229,7 +250,7 @@ class GetHistoryTest(unittest.TestCase):
         now = time.time()
         mem = [[now - 120 + i, 13.0, 1.0, 50] for i in range(60)]
         entry = {"history": mem, "logger": pq.CsvLog(self.path)}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 300)
         self.assertEqual(len(payload["points"]), 60)
         self.assertIsNotNone(payload["from"])
@@ -241,7 +262,7 @@ class GetHistoryTest(unittest.TestCase):
         write_csv(logger.path, rows)
         mem = [[now - 60 + i, 13.1, 1.0, 50] for i in range(10)]
         entry = {"history": mem, "logger": logger}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 21600)
         # CSV rows plus the newest memory tail that has not been logged yet
         self.assertGreaterEqual(len(payload["points"]), 100)
@@ -257,7 +278,7 @@ class GetHistoryTest(unittest.TestCase):
         logger = pq.CsvLog(self.path)
         write_csv_cells(logger.path, rows)
         entry = {"history": [], "logger": logger}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 21600)
         self.assertEqual(len(payload["points"][0]), 8)
         self.assertEqual(payload["points"][0][4:], cells)
@@ -269,7 +290,7 @@ class GetHistoryTest(unittest.TestCase):
         logger = pq.CsvLog(self.path)
         write_csv(logger.path, rows)
         entry = {"history": [], "logger": logger}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 600)
         self.assertGreater(len(payload["points"]), 1)
         self.assertLess(payload["points"][-1][0], now)
@@ -282,7 +303,7 @@ class GetHistoryTest(unittest.TestCase):
             (last, 13.1, 1.1, 45, []),
         ])
         entry = {"history": [], "logger": logger}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 1800)
         self.assertEqual(len(payload["points"]), 2)
         self.assertAlmostEqual(payload["to"], last, delta=1)
@@ -293,7 +314,7 @@ class GetHistoryTest(unittest.TestCase):
         logger = pq.CsvLog(self.path)
         write_csv(logger.path, rows)
         entry = {"history": [[now, 13.0, 1.0, 50]], "logger": logger}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 0)
         self.assertGreaterEqual(len(payload["points"]), 10)
         self.assertAlmostEqual(payload["from"], rows[0][0], delta=1)
@@ -310,7 +331,7 @@ class GetHistoryTest(unittest.TestCase):
         write_csv(logger.path, rows)
         mem = [[now - 30 + i, 13.1, 1.0, 50] for i in range(10)]
         entry = {"history": mem, "logger": logger}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 0, now - 7000, now - 6010)
         self.assertTrue(payload["points"])
         self.assertTrue(all(now - 7000 <= p[0] <= now - 6010
@@ -320,7 +341,7 @@ class GetHistoryTest(unittest.TestCase):
         now = time.time()
         mem = [[now - 600 + i, 13.0, 1.0, 50] for i in range(100)]
         entry = {"history": mem, "logger": None}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 0, now - 550, now - 510)
         self.assertTrue(payload["points"])
         self.assertTrue(all(now - 550 <= p[0] <= now - 510
@@ -351,7 +372,7 @@ class GetHistorySqliteTest(unittest.TestCase):
             }, ts)
         mem = [[now - 5, 13.2, 1.0, 52], [now, 13.2, 1.0, 53]]
         entry = {"history": mem, "logger": self.logger}
-        with mock.patch.object(pq, "DEVICES", {"a": entry}):
+        with mock.patch.object(pq.REGISTRY, "devices", {"a": entry}):
             payload = pq.get_history("a", 300)
         self.assertEqual(len(payload["points"]), 4)
         self.assertAlmostEqual(payload["points"][-1][0], now, delta=1)

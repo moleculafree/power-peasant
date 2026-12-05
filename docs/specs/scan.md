@@ -103,6 +103,10 @@ to `local`.
           "protocol_label": "PQ",
           "bms_version": "1.4.0",
           "bms_hardware": "T12100-V1.2T12100-V1.4",
+          "manufacturer_data": {"76": "0215"},
+          "service_data": {},
+          "tx_power": 4,
+          "raw_hex": null,
           "server": "local",
           "server_name": "Local",
           "uid": "C8:47:80:3F:7B:25"
@@ -256,6 +260,10 @@ Host: 127.0.0.1:8791
       "protocol_label": "PQ",
       "bms_version": "1.4.0",
       "bms_hardware": "T12100-V1.2T12100-V1.4",
+      "manufacturer_data": {"76": "0215"},
+      "service_data": {},
+      "tx_power": 4,
+      "raw_hex": null,
       "paused": false,
       "ignored": false,
       "server": "local",
@@ -284,3 +292,13 @@ Notes:
   server;
 - Android 0.1.15+ implements `/api/scan`, `/api/scan/clear` and
   `/api/scan/history`.
+
+## Raw advertisement data
+
+Scan items and history rows carry the newest payload of each advertisement:
+`manufacturer_data` (`{company_id: hex}`), `service_data` (`{uuid: hex}`),
+`tx_power` and `raw_hex`. Bleak does not expose the raw AD structure on every
+platform, so desktop `raw_hex` is `null`; Android fills it from
+`ScanRecord.bytes`. The `data/adv/YYYY-MM-DD.jsonl` journal keeps every changed
+payload for later protocol work; see
+[`storage.md`](storage.md#get-apistorageraw).

@@ -7,7 +7,18 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import pq_monitor as pq
+import pp_monitor as pq
+from ble_service import history_log_due
+
+
+class HistoryLogIntervalTest(unittest.TestCase):
+    def test_zero_interval_disables_periodic_history(self):
+        self.assertFalse(history_log_due(0.0, 100.0, 0.0))
+        self.assertFalse(history_log_due(99.0, 100.0, 0.0))
+
+    def test_positive_interval_waits_for_the_next_slot(self):
+        self.assertFalse(history_log_due(95.0, 100.0, 10.0))
+        self.assertTrue(history_log_due(90.0, 100.0, 10.0))
 
 
 def _discover_result():
@@ -21,38 +32,38 @@ class ScanTargetTest(unittest.TestCase):
 
     def setUp(self):
         with pq.LOCK:
-            self._scan = list(pq.SCAN["items"])
-            self._seen = dict(pq.SEEN)
-            pq.SCAN["items"] = []
-            pq.SEEN.clear()
+            self._scan = list(pq.SCAN_SERVICE.scan["items"])
+            self._seen = dict(pq.SCAN_SERVICE.seen)
+            pq.SCAN_SERVICE.scan["items"] = []
+            pq.SCAN_SERVICE.seen.clear()
 
     def tearDown(self):
         with pq.LOCK:
-            pq.SCAN["items"] = self._scan
-            pq.SEEN.clear()
-            pq.SEEN.update(self._seen)
+            pq.SCAN_SERVICE.scan["items"] = self._scan
+            pq.SCAN_SERVICE.seen.clear()
+            pq.SCAN_SERVICE.seen.update(self._seen)
 
     def test_live_item_is_found_case_insensitively(self):
-        pq.SCAN["items"] = [{"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345", "rssi": -55}]
+        pq.SCAN_SERVICE.scan["items"] = [{"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345", "rssi": -55}]
         got = pq.scan_target("aa:bb:cc:dd:ee:ff")
         self.assertEqual(got, {"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345",
                                "rssi": -55, "services": [], "protocol": "pq"})
 
     def test_live_scan_wins_over_history(self):
-        pq.SCAN["items"] = [{"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345", "rssi": -55}]
-        pq.SEEN["AA:BB:CC:DD:EE:FF"] = {"address": "AA:BB:CC:DD:EE:FF",
+        pq.SCAN_SERVICE.scan["items"] = [{"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345", "rssi": -55}]
+        pq.SCAN_SERVICE.seen["AA:BB:CC:DD:EE:FF"] = {"address": "AA:BB:CC:DD:EE:FF",
                                         "name": "old", "last_rssi": -90}
         self.assertEqual(pq.scan_target("AA:BB:CC:DD:EE:FF")["rssi"], -55)
 
     def test_history_is_found_when_not_in_air(self):
-        pq.SEEN["AA:BB:CC:DD:EE:FF"] = {"address": "AA:BB:CC:DD:EE:FF",
+        pq.SCAN_SERVICE.seen["AA:BB:CC:DD:EE:FF"] = {"address": "AA:BB:CC:DD:EE:FF",
                                         "name": "P-12345", "last_rssi": -90}
         got = pq.scan_target("AA:BB:CC:DD:EE:FF")
         self.assertEqual(got, {"address": "AA:BB:CC:DD:EE:FF", "name": "P-12345",
                                "rssi": -90, "services": [], "protocol": "pq"})
 
     def test_history_lookup_ignores_case(self):
-        pq.SEEN["AA:BB:CC:DD:EE:FF"] = {"address": "AA:BB:CC:DD:EE:FF",
+        pq.SCAN_SERVICE.seen["AA:BB:CC:DD:EE:FF"] = {"address": "AA:BB:CC:DD:EE:FF",
                                         "name": "P-12345", "last_rssi": -90}
         self.assertEqual(pq.scan_target("aa:bb:cc:dd:ee:ff")["address"], "AA:BB:CC:DD:EE:FF")
 
@@ -94,17 +105,17 @@ class ScanLockTest(unittest.IsolatedAsyncioTestCase):
         self._lock = pq.SCAN_LOCK
         pq.SCAN_LOCK = asyncio.Lock()
         with pq.LOCK:
-            self._scan = dict(pq.SCAN)
-            self._seen = dict(pq.SEEN)
-            pq.SCAN.update(ts=0.0, items=[])
-            pq.SEEN.clear()
+            self._scan = dict(pq.SCAN_SERVICE.scan)
+            self._seen = dict(pq.SCAN_SERVICE.seen)
+            pq.SCAN_SERVICE.scan.update(ts=0.0, items=[])
+            pq.SCAN_SERVICE.seen.clear()
 
     def tearDown(self):
         pq.SCAN_LOCK = self._lock
         with pq.LOCK:
-            pq.SCAN.update(self._scan)
-            pq.SEEN.clear()
-            pq.SEEN.update(self._seen)
+            pq.SCAN_SERVICE.scan.update(self._scan)
+            pq.SCAN_SERVICE.seen.clear()
+            pq.SCAN_SERVICE.seen.update(self._seen)
 
     def _patch_radio(self, calls):
         async def fake(timeout, return_adv):
@@ -123,12 +134,52 @@ class ScanLockTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first[0]["name"], "P-12345")
         self.assertTrue(first[0]["bms"])
 
+    async def test_raw_advertisement_is_kept_in_history_and_journal(self):
+        import tempfile
+        import advert_log
+
+        adv = SimpleNamespace(
+            rssi=-59,
+            service_uuids=["0000ffe0-0000-1000-8000-00805f9b34fb"],
+            manufacturer_data={76: b"\x02\x15"},
+            service_data={"0000ffe1-0000-1000-8000-00805f9b34fb": b"\xaa\xbb"},
+            tx_power=4,
+        )
+
+        async def fake(timeout, return_adv):
+            return {"AA:BB:CC:DD:EE:FF": (SimpleNamespace(name="P-12345"), adv)}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            journal = advert_log.AdvertJournal(Path(tmp))
+            previous = pq.SCAN_SERVICE._adv_journal
+            pq.SCAN_SERVICE._adv_journal = journal
+            pq.SCAN_SERVICE._adv_sig.clear()
+            try:
+                with mock.patch.object(pq.BleakScanner, "discover", fake), \
+                        mock.patch.object(pq, "save_seen"):
+                    item = (await pq.scan_all())[0]
+                row = pq.SCAN_SERVICE.seen["AA:BB:CC:DD:EE:FF"]
+            finally:
+                pq.SCAN_SERVICE._adv_journal = previous
+                pq.SCAN_SERVICE._adv_sig.clear()
+
+            self.assertEqual(item["manufacturer_data"], {"76": "0215"})
+            self.assertEqual(item["service_data"],
+                             {"0000ffe1-0000-1000-8000-00805f9b34fb": "aabb"})
+            self.assertEqual(item["tx_power"], 4)
+            self.assertEqual(row["manufacturer_data"], {"76": "0215"})
+            files = journal.files()
+            self.assertEqual(len(files), 1)
+            records = list(journal.records(files[0]))
+            self.assertEqual(records[0]["address"], "AA:BB:CC:DD:EE:FF")
+            self.assertEqual(records[0]["manufacturer_data"], {"76": "0215"})
+
     async def test_stale_result_triggers_a_new_scan(self):
         calls = []
         radio, save = self._patch_radio(calls)
         with radio, save:
             await pq.scan_all()
-            pq.SCAN["ts"] = 0.0
+            pq.SCAN_SERVICE.scan["ts"] = 0.0
             await pq.scan_all()
         self.assertEqual(len(calls), 2)
 

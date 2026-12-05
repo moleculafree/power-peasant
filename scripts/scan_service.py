@@ -1,0 +1,385 @@
+"""Scan history and radio-result presentation.
+
+``SCAN``, ``SEEN`` and ``BT_STATUS`` used to be module globals in
+``pp_monitor``.  They live in this service now; callbacks keep the remaining
+global aliases working while the rest of the application is migrated.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+
+from bleak import BleakScanner
+
+import advert_log
+from protocols import registry
+from protocols.base import Advertisement
+
+# Latest raw advertisement payload copied into a SEEN row and the scan item.
+ADV_FIELDS = ("manufacturer_data", "service_data", "tx_power", "raw_hex")
+
+
+def _tag_scan(sid: str, sname: str, item: dict) -> dict:
+    row = dict(item)
+    addr = str(row.get("address") or "")
+    row.update(server=sid, server_name=sname,
+               uid=addr if sid == "local" else f"{sid}/{addr}")
+    return row
+
+
+def _remote_added(devices, visible, hidden) -> dict:
+    """Devices of one remote that are actually added on this hub."""
+    out = {}
+    for d in devices or []:
+        if not isinstance(d, dict):
+            continue
+        addr = str(d.get("id") or d.get("address") or "")
+        if not addr:
+            continue
+        if visible is not None and addr not in visible:
+            continue
+        if addr in hidden:
+            continue
+        out[addr] = d
+    return out
+
+
+def _tag_remote_scan(sid, sname, item, added, online):
+    row = _tag_scan(sid, sname, item)
+    dev = added.get(str(row.get("address") or ""))
+    row["known"] = dev is not None
+    if dev is not None:
+        row["connected"] = bool(dev.get("connected")) and online
+        row["label"] = dev.get("name") or row.get("label")
+    return row
+
+
+class ScanService:
+    """Last radio scan, air history and Bluetooth status."""
+
+    def __init__(self, devices_fn, ignored_fn, remote_fn, server_label_fn,
+                 visibility_fn, visibility_parts_fn,
+                 protocol_registry=registry, storage_meta_get=None,
+                 storage_meta_set=None, seen_file=None, save_interval=20.0,
+                 lock=None, bt_failure=None, show_all=None, scan_lock=None,
+                 scan_all_fn=None, adv_journal=None):
+        self.scan = {"ts": 0.0, "items": []}
+        self.seen: dict[str, dict] = {}
+        self.bt_status = {"ok": None, "reason": None, "message": None,
+                          "checked": 0}
+        self.seen_max = 5000
+        self.seen_preview = 100
+        self.min_gap = 3.0
+        self._storage_meta_get = storage_meta_get or (lambda name: None)
+        self._storage_meta_set = storage_meta_set or (lambda name, data: False)
+        self._seen_file = seen_file or (lambda: None)
+        self._save_interval = save_interval
+        self._lock = lock or threading.Lock()
+        self.last_seen_save = 0.0
+        self._bt_failure = bt_failure or (lambda exc: ("unknown", str(exc)))
+        self._show_all = show_all or (lambda: False)
+        self._scan_lock = scan_lock
+        self._scan_all_fn = scan_all_fn
+        self._adv_journal = adv_journal
+        self._adv_sig: dict[str, str] = {}
+        self._devices_fn = devices_fn
+        self._ignored_fn = ignored_fn
+        self._remote_fn = remote_fn
+        self._server_label_fn = server_label_fn
+        self._visibility_fn = visibility_fn
+        self._visibility_parts_fn = visibility_parts_fn
+        self._registry = protocol_registry
+
+    def load_seen(self) -> None:
+        data = self._storage_meta_get("seen")
+        path = self._seen_file()
+        if data is None:
+            if path is None or not path.exists():
+                return
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                print(f"[-] scan_history.json: {exc}")
+                return
+        if isinstance(data, list):
+            for rec in data:
+                if isinstance(rec, dict) and rec.get("address"):
+                    self.seen[rec["address"]] = rec
+
+    def save_seen(self, force: bool = False) -> None:
+        now = time.time()
+        if not force and now - self.last_seen_save < self._save_interval:
+            return
+        self.last_seen_save = now
+        with self._lock:
+            data = sorted(self.seen.values(),
+                          key=lambda r: -r.get("last_seen", 0))
+        if self._storage_meta_set("seen", data):
+            return
+        path = self._seen_file()
+        if path is None:
+            return
+        try:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=1),
+                            encoding="utf-8")
+        except OSError as exc:
+            print(f"[-] scan_history.json: {exc}")
+
+    def seen_rows(self):
+        """Local scan-history rows; the caller holds the application lock."""
+        devices = self._devices_fn()
+        ignored = self._ignored_fn()
+        air = {it["address"] for it in self.scan["items"]}
+        rows = []
+        for rec in self.seen.values():
+            e = devices.get(rec["address"])
+            matched = self._registry.match_name(rec.get("name"))
+            protocol = rec.get("protocol") or (matched.id if matched else None)
+            rows.append({**rec, "known": bool(e), "protocol": protocol,
+                         "display_name": self._registry.display_name(rec.get("name")),
+                         "protocol_label": self._registry.label(protocol),
+                         "bms_version": (rec.get("bms_version")
+                                         or (e.get("bms_version") if e else None)),
+                         "bms_hardware": (rec.get("bms_hardware")
+                                          or (e.get("bms_hardware") if e else None)),
+                         "paused": bool(rec.get("paused")
+                                        or (e.get("paused") if e else False)),
+                         "bms": bool(rec.get("bms") or protocol),
+                         "ignored": self._registry.display_name(rec.get("name")) in ignored,
+                         "connected": bool(e and e.get("connected")),
+                         "in_air": rec["address"] in air,
+                         "label": (e.get("name") if e else None)})
+        return rows
+
+    def air_items(self) -> list:
+        """Radio results plus connected batteries that no longer advertise.
+
+        A BMS stops advertising once the GATT link is up, so a scan cannot see
+        it. Such a battery still belongs to "In air" and reuses the RSSI
+        measured in the last advertisement before the connection.
+        """
+        devices = self._devices_fn()
+        items = [dict(it) for it in self.scan["items"]]
+        for it in items:
+            e = devices.get(it.get("address"))
+            if e:
+                it["bms_version"] = it.get("bms_version") or e.get("bms_version")
+                it["bms_hardware"] = it.get("bms_hardware") or e.get("bms_hardware")
+        in_air = {str(it.get("address") or "").lower() for it in items}
+        for addr, e in devices.items():
+            if not e.get("connected") or addr.lower() in in_air:
+                continue
+            rec = self.seen.get(addr) or {}
+            item = {
+                "address": addr,
+                "name": e.get("name") or "",
+                "display_name": e.get("name") or "",
+                "rssi": rec.get("last_rssi"),
+                "rssi_stale": rec.get("last_rssi") is not None,
+                "last_seen": rec.get("last_seen"),
+                "bms": True,
+                "protocol": e.get("protocol"),
+                "protocol_label": e.get("protocol_label"),
+                "bms_version": e.get("bms_version"),
+                "bms_hardware": e.get("bms_hardware"),
+                "connected": True,
+            }
+            for key in ADV_FIELDS:
+                if rec.get(key) is not None:
+                    item[key] = rec[key]
+            items.append(item)
+        return items
+
+    def history_rows(self, rows, sort="last", desc=True, only=False):
+        """Filter and sort scan-history rows for the server-side pager."""
+        if only:
+            rows = [r for r in rows
+                    if r.get("known") or self._registry.match_name(r.get("name"))]
+        if sort == "name":
+            key = lambda r: (str(r.get("name") or r.get("label") or "").lower(),
+                             str(r.get("address") or ""))
+        elif sort == "addr":
+            key = lambda r: str(r.get("address") or r.get("uid") or "").lower()
+        elif sort == "count":
+            key = lambda r: (int(r.get("count") or 0), str(r.get("address") or ""))
+        elif sort == "rssi":
+            key = lambda r: (int(r.get("last_rssi") or -999),
+                             str(r.get("address") or ""))
+        else:
+            key = lambda r: (float(r.get("last_seen") or 0),
+                             str(r.get("address") or ""))
+        rows.sort(key=key, reverse=bool(desc))
+        return rows
+
+    def merged(self, local_items, local_seen) -> dict:
+        """Local radio results plus cached scans of every remote."""
+        server_label = self._server_label_fn
+        local_name = server_label("local")
+        items = [_tag_scan("local", local_name, it) for it in local_items]
+        seen = [_tag_scan("local", local_name, rec) for rec in local_seen]
+        seen_total = len(seen)
+        ts = float(self.scan.get("ts") or 0)
+        visibility = self._visibility_fn()
+        for sid, st in self._remote_fn().items():
+            scan = (st.get("data") or {}).get("scan") or {}
+            sname = st.get("name") or server_label(sid)
+            online = st.get("status") == "online"
+            visible, _groups, hidden, _hidden_groups = \
+                self._visibility_parts_fn(visibility.get(sid))
+            added = _remote_added((st.get("data") or {}).get("devices"),
+                                  visible, hidden)
+            ts = max(ts, float(scan.get("ts") or 0))
+            for it in scan.get("items") or []:
+                if isinstance(it, dict):
+                    items.append(_tag_remote_scan(sid, sname, it, added, online))
+            remote_seen = [rec for rec in (scan.get("seen") or [])
+                           if isinstance(rec, dict)]
+            for rec in remote_seen:
+                seen.append(_tag_remote_scan(sid, sname, rec, added, online))
+            seen_total += max(len(remote_seen), int(scan.get("seen_total") or 0))
+        items.sort(key=lambda x: -(x.get("rssi") or -999))
+        seen.sort(key=lambda x: -float(x.get("last_seen") or 0))
+        return {"ts": ts, "items": items, "seen": seen,
+                "seen_total": seen_total}
+
+    async def scan_all(self) -> list:
+        """One radio scan; remembers everything seen so the UI can show it."""
+        lock = (self._scan_lock() if callable(self._scan_lock)
+                else self._scan_lock)
+        async with lock:
+            if (self.scan["items"]
+                    and time.time() - self.scan["ts"] < self.min_gap):
+                return list(self.scan["items"])
+            return await self.scan_once()
+
+    def _record_adv(self, item: dict, ts: float) -> None:
+        """Journal a changed advertisement payload; identical scans are dropped."""
+        if self._adv_journal is None:
+            return
+        addr = str(item.get("address") or "")
+        if not addr:
+            return
+        sig = json.dumps(
+            [item.get(key) for key in ("name", "services") + ADV_FIELDS],
+            sort_keys=True, default=str)
+        if self._adv_sig.get(addr) == sig:
+            return
+        self._adv_sig[addr] = sig
+        self._adv_journal.append(item, ts)
+
+    async def scan_once(self) -> list:
+        """Radio scan without locking; call it through scan_all()."""
+        try:
+            found = await BleakScanner.discover(timeout=8, return_adv=True)
+        except Exception as exc:
+            reason, message = self._bt_failure(exc)
+            with self._lock:
+                self.bt_status.update(ok=False, reason=reason,
+                                      message=message, checked=time.time())
+            raise
+        with self._lock:
+            self.bt_status.update(ok=True, reason=None, message=None,
+                                  checked=time.time())
+        items = []
+        for addr, (dev, adv) in found.items():
+            uuids = [str(u).lower() for u in (adv.service_uuids or [])]
+            name = (dev.name or "").strip()
+            manufacturer = advert_log.manufacturer_payload(
+                getattr(adv, "manufacturer_data", None))
+            service_data = advert_log.service_payload(
+                getattr(adv, "service_data", None))
+            proto_adv = Advertisement(
+                addr, name, adv.rssi, tuple(uuids),
+                manufacturer_data=dict(getattr(adv, "manufacturer_data", None) or {}),
+                service_data=dict(getattr(adv, "service_data", None) or {}),
+                tx_power=getattr(adv, "tx_power", None))
+            protocol = registry.match_adv(proto_adv)
+            items.append({
+                "address": addr,
+                "name": name,
+                "display_name": protocol.display_name(name) if protocol else name,
+                "rssi": adv.rssi,
+                "bms": registry.is_bms(proto_adv),
+                "services": uuids,
+                "protocol": protocol.id if protocol else None,
+                "protocol_label": protocol.label if protocol else None,
+                "manufacturer_data": manufacturer,
+                "service_data": service_data,
+                "tx_power": getattr(adv, "tx_power", None),
+                # Bleak does not expose the raw AD bytes on every platform.
+                "raw_hex": None,
+            })
+        items.sort(key=lambda x: -x["rssi"])
+        now = time.time()
+        devices = self._devices_fn()
+        with self._lock:
+            self.scan["ts"] = now
+            self.scan["items"] = items
+            for it in items:
+                e = devices.get(it["address"])
+                if e:
+                    it["bms_version"] = e.get("bms_version")
+                    it["bms_hardware"] = e.get("bms_hardware")
+                    it["paused"] = bool(e.get("paused"))
+                    it["protocol"] = it.get("protocol") or e.get("protocol")
+                    it["protocol_label"] = (it.get("protocol_label")
+                                            or e.get("protocol_label"))
+                self._record_adv(it, now)
+                rec = self.seen.get(it["address"])
+                if not rec:
+                    rec = {"address": it["address"], "first_seen": now,
+                           "count": 0, "best_rssi": it["rssi"]}
+                rec["name"] = it["name"] or rec.get("name", "")
+                rec["bms"] = it["bms"]
+                for key in ADV_FIELDS:
+                    value = it.get(key)
+                    if value is not None:
+                        rec[key] = value
+                rec["protocol"] = it.get("protocol") or rec.get("protocol")
+                rec["bms_version"] = (it.get("bms_version")
+                                      or rec.get("bms_version"))
+                rec["bms_hardware"] = (it.get("bms_hardware")
+                                       or rec.get("bms_hardware"))
+                rec["paused"] = bool(it.get("paused") or rec.get("paused"))
+                rec["last_seen"] = now
+                rec["last_rssi"] = it["rssi"]
+                rec["best_rssi"] = max(rec.get("best_rssi") or it["rssi"],
+                                       it["rssi"])
+                rec["count"] = rec.get("count", 0) + 1
+                self.seen[it["address"]] = rec
+            if len(self.seen) > self.seen_max:
+                keep = sorted(self.seen.values(),
+                              key=lambda r: -r.get("last_seen", 0))[:self.seen_max]
+                self.seen.clear()
+                self.seen.update({r["address"]: r for r in keep})
+        self.save_seen()
+        return items
+
+    async def discover(self, needles) -> list:
+        out = []
+        scan_all = self._scan_all_fn or self.scan_all
+        for it in await scan_all():
+            name = it["name"]
+            adv = Advertisement(it["address"], name, it["rssi"],
+                                tuple(it.get("services") or ()))
+            known = registry.match_name(name) if name else None
+            if not name:
+                if not (self._show_all() and it.get("bms")):
+                    continue
+                name = it["address"]
+            if registry.display_name(name) in self._ignored_fn():
+                continue
+            if needles:
+                if not any(n.upper() in name.upper() for n in needles):
+                    continue
+            elif not (it.get("bms") and (self._show_all() or known)):
+                continue
+            protocol = known or (registry.match_adv(adv)
+                                 if self._show_all() else None)
+            out.append({"address": it["address"],
+                        "name": registry.display_name(name),
+                        "rssi": it["rssi"],
+                        "protocol": protocol.id if protocol else None})
+        out.sort(key=lambda d: d["name"])
+        return out

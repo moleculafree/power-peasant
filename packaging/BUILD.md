@@ -48,8 +48,10 @@ Output:
   `README.txt`, `LICENSE.txt`, `data`);
 - with `-Installer` — `dist\release\PowerPeasant-<version>-win64-setup.exe` (NSIS
   installer, default folder `C:\Program Files\PowerPeasant`, Start-menu/desktop
-  shortcuts, uninstaller, admin rights required; close a running instance before
-  installing over it);
+  shortcuts, uninstaller, admin rights required). An options page has a checked
+  **Automatically close the running Power Peasant** box (`/NOCLOSEAPP` clears it
+  for command-line installs). The finish page offers to launch the app; silent
+  installs stay headless unless `/RUN` is passed;
 - with `-Installer` and no NSIS — `dist\release\PowerPeasant-<version>-win64.exe`
   (7-Zip SFX that asks for the target folder when run). The SFX is never built
   next to the installer; it is a fallback only.
@@ -76,7 +78,11 @@ Other details:
 
 - the icon is regenerated from `packaging/app-icon.png` into `packaging/app.ico`
   (also used by the installer);
-- `packaging/PowerPeasant.spec` is the single build configuration (PyInstaller);
+- `packaging/PowerPeasant.spec` is the single build configuration (PyInstaller).
+  Protocol drivers are discovered at runtime from `scripts/protocols/`, so the
+  spec ships that directory as data and imports every driver module
+  (`hiddenimports += proto_modules`); a new driver file is picked up by the next
+  build without editing the spec;
 - `packaging/installer.nsi` is the NSIS script; `build.ps1` passes the source folder,
   output path, version, icon and both license paths as defines, so no manual editing
   is needed. The wizard shows the short GPL notice from `packaging/license.txt`,
@@ -91,8 +97,13 @@ Other details:
 - `assets/config.json` is shipped next to the exe as the single source of default
   values; `data/config.json` is the runtime copy and is created on first start. The
   access token is generated in `data/config.json`, never shipped;
-- the installer does not start the app after installation (an elevated first run
-  would write into Program Files); start it from the shortcut;
+- the options page has a checked **Automatically close the running Power Peasant**
+  box. `/NOCLOSEAPP` leaves it running;
+- the finish page has a checked **Run Power Peasant** box; the user can uncheck
+  it. A silent install (`/S`) does not launch the app unless `/RUN` is also
+  passed. The first run from the finish page is elevated like the installer; the
+  `data\` ACL still lets a normal user write history and settings;
+- the uninstaller asks the running app to close before deleting files;
 - the uninstaller asks whether to delete `data\` (history and settings); silent
   uninstalls keep it;
 - `SetRegView 64` puts the uninstall entry in the 64-bit Apps & Features list;

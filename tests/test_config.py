@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import pq_monitor as pq
+import pp_monitor as pq
 
 
 class MergeConfigTest(unittest.TestCase):
@@ -75,6 +75,29 @@ class CleanConfigTest(unittest.TestCase):
         self.assertEqual(cfg["ui"]["colors"]["chartNegative"],
                          pq.DEFAULT_CONFIG["ui"]["colors"]["chartNegative"])
 
+    def test_soc_state_colors_are_validated(self):
+        cfg = self.clean({"ui": {"colors": {
+            "socCharge": "#0f0", "socDischarge": "nope", "socIdle": "#123456"}}})
+        self.assertEqual(cfg["ui"]["colors"]["socCharge"], "#0f0")
+        self.assertEqual(cfg["ui"]["colors"]["socDischarge"],
+                         pq.DEFAULT_CONFIG["ui"]["colors"]["socDischarge"])
+        self.assertEqual(cfg["ui"]["colors"]["socIdle"], "#123456")
+
+    def test_offline_status_color_is_validated(self):
+        cfg = self.clean({"ui": {"colors": {"offline": "#123456"}}})
+        self.assertEqual(cfg["ui"]["colors"]["offline"], "#123456")
+        cfg = self.clean({"ui": {"colors": {"offline": "nope"}}})
+        self.assertEqual(cfg["ui"]["colors"]["offline"],
+                         pq.DEFAULT_CONFIG["ui"]["colors"]["offline"])
+
+    def test_sync_interval_is_clamped(self):
+        cfg = self.clean({"servers": {"syncIntervalSec": 1}})
+        self.assertEqual(cfg["servers"]["syncIntervalSec"], 15)
+        cfg = self.clean({"servers": {"syncIntervalSec": 99999}})
+        self.assertEqual(cfg["servers"]["syncIntervalSec"], 3600)
+        cfg = self.clean({"servers": {"syncIntervalSec": 120}})
+        self.assertEqual(cfg["servers"]["syncIntervalSec"], 120)
+
     def test_invalid_palette_reset(self):
         cfg = self.clean({"ui": {"colors": {"chartPalette": ["nope"]}}})
         self.assertEqual(cfg["ui"]["colors"]["chartPalette"],
@@ -116,9 +139,44 @@ class CleanConfigTest(unittest.TestCase):
         cfg = self.clean({"ui": {"chart": {"defaultWindowSec": 63072000}}})
         self.assertEqual(cfg["ui"]["chart"]["defaultWindowSec"], 63072000)
 
+    def test_chart_axis_defaults(self):
+        cfg = pq._clean_config(pq._merge_cfg(pq.DEFAULT_CONFIG, {}))
+        axis = cfg["ui"]["chart"]["axis"]
+        self.assertEqual(axis["cellsMinV"], 2.5)
+        self.assertEqual(axis["cellsMaxV"], 3.65)
+        self.assertEqual(axis["currentMinA"], -100)
+        self.assertEqual(axis["currentMaxA"], 100)
+        self.assertEqual(axis["socMinPct"], 0)
+        self.assertEqual(axis["socMaxPct"], 100)
+
+    def test_chart_axis_custom_values_are_kept(self):
+        cfg = self.clean({"ui": {"chart": {"axis": {
+            "cellsMinV": 2.8, "cellsMaxV": 3.4,
+            "currentMinA": -50, "currentMaxA": 80,
+            "socMinPct": 10, "socMaxPct": 90}}}})
+        axis = cfg["ui"]["chart"]["axis"]
+        self.assertEqual(axis["cellsMinV"], 2.8)
+        self.assertEqual(axis["cellsMaxV"], 3.4)
+        self.assertEqual(axis["currentMinA"], -50)
+        self.assertEqual(axis["currentMaxA"], 80)
+        self.assertEqual(axis["socMinPct"], 10)
+        self.assertEqual(axis["socMaxPct"], 90)
+
+    def test_chart_axis_inverted_ranges_fall_back(self):
+        cfg = self.clean({"ui": {"chart": {"axis": {
+            "cellsMinV": 4.0, "cellsMaxV": 3.0,
+            "currentMinA": 50, "currentMaxA": -50,
+            "socMinPct": 120, "socMaxPct": -5}}}})
+        axis = cfg["ui"]["chart"]["axis"]
+        self.assertEqual((axis["cellsMinV"], axis["cellsMaxV"]), (2.5, 3.65))
+        self.assertEqual((axis["currentMinA"], axis["currentMaxA"]),
+                         (-100, 100))
+        self.assertEqual((axis["socMinPct"], axis["socMaxPct"]), (0, 100))
+
     def test_archive_defaults(self):
         cfg = pq._clean_config(pq._merge_cfg(pq.DEFAULT_CONFIG, {}))
         self.assertTrue(cfg["servers"]["autoSyncHistory"])
+        self.assertEqual(cfg["servers"]["syncIntervalSec"], 300)
         self.assertEqual(cfg["servers"]["backfillDays"], 30)
         self.assertFalse(cfg["servers"]["autoScanHistory"])
 

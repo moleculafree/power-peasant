@@ -1,0 +1,13 @@
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["build", "dist", "data", "assets"]
+
+[tool.ruff.lint]
+# PPQ P0: safe baseline only. Add I, UP, B, SIM as modules are extracted
+# (see todo/ppq/DECISIONS.md, ADR-004).
+select = ["E9", "F"]
+
+[tool.coverage.run]
+source = ["scripts"]
+omit = ["scripts/protocols/*"]

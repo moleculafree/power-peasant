@@ -2,7 +2,7 @@
 
 The application talks to a logger through one small contract: ``append``,
 ``history``, ``points``, ``bounds``, ``rows``, ``last_record``, ``files``,
-``replace_rows`` and ``base``.  :class:`CsvLog` in ``pq_monitor`` and
+``replace_rows`` and ``base``.  :class:`CsvLog` in ``pp_monitor`` and
 :class:`SqliteLogger` here both implement it, so callers never have to know
 which file format is active.  CSV/JSON remain the legacy backend and are
 selected from Settings; SQLite uses one file with a compact sample table plus
@@ -12,6 +12,7 @@ a JSON document table for metadata.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -223,6 +224,17 @@ class SqliteStorage:
             "SELECT id FROM series WHERE base=?", (base,)).fetchone()
         return str(row["id"]) if row else None
 
+    def drop_series(self, base: str) -> bool:
+        """Delete a stored series and every sample belonging to it."""
+        sid = self.find_series(base)
+        if not sid:
+            return False
+        conn = self._connect()
+        with conn:
+            conn.execute("DELETE FROM samples WHERE series_id=?", (sid,))
+            conn.execute("DELETE FROM series WHERE id=?", (sid,))
+        return True
+
     # ----------------------------------------------------------- samples ---
     @staticmethod
     def _row_values(series_id: str, row: dict):
@@ -339,14 +351,17 @@ class SqliteStorage:
                 "WHERE series_id=? AND ts>=? AND ts<=? ORDER BY ts", args)]
         limit = max(2, int(max_points))
         step = (end - start) / max(1, limit - 1)
+        # Epoch-aligned bucket origin: the same range buckets identically on
+        # every read, so a sliding window does not shift the whole grid.
+        grid0 = math.floor(start / step) * step if step > 0 else start
         sql = ("SELECT CAST((ts - ?) / ? AS INTEGER) AS bucket, "
                "AVG(pack_v), AVG(current_a), AVG(soc), AVG(rem_ah), "
                "AVG(fcc_ah) FROM samples WHERE series_id=? AND ts>=? "
                "AND ts<=? GROUP BY bucket ORDER BY bucket")
         out = []
-        for row in conn.execute(sql, (start, step, series_id, start, end)):
+        for row in conn.execute(sql, (grid0, step, series_id, start, end)):
             out.append({
-                "ts": round(start + (int(row[0]) + 0.5) * step, 1),
+                "ts": round(grid0 + (int(row[0]) + 0.5) * step, 1),
                 "pack_v": _num(row[1]) or 0.0,
                 "current_a": _num(row[2]) or 0.0,
                 "soc": _num(row[3]) or 0.0,
@@ -455,7 +470,7 @@ class SqliteStorage:
 class StorageManager:
     """Small factory used by tests and future backends.
 
-    CSV remains the legacy file backend managed by ``pq_monitor``; SQLite and
+    CSV remains the legacy file backend managed by ``pp_monitor``; SQLite and
     memory share this contract, so a new backend only has to implement it.
     """
 
@@ -503,6 +518,13 @@ class MemoryStorage:
 
     def find_series(self, base):
         return self._series.get(base)
+
+    def drop_series(self, base):
+        sid = self._series.pop(base, None)
+        if not sid:
+            return False
+        self._samples.pop(sid, None)
+        return True
 
     def append_rows(self, series_id, rows):
         bucket = self._samples.setdefault(series_id, {})

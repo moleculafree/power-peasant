@@ -7,6 +7,10 @@
       "cellNormal": "#58a6ff",
       "cellCritical": "#ef5b5b",
       "chartNegative": "#4dd0e1",
+      "offline": "#ef5b5b",
+      "socCharge": "#35d07f",
+      "socDischarge": "#f2a33c",
+      "socIdle": "#8b94a7",
       "chartPalette": [
         "#58a6ff",
         "#35d07f",
@@ -30,7 +34,15 @@
       "packSpreadBadMv": 200
     },
     "chart": {
-      "defaultWindowSec": 600
+      "defaultWindowSec": 600,
+      "axis": {
+        "cellsMinV": 2.5,
+        "cellsMaxV": 3.65,
+        "currentMinA": -100,
+        "currentMaxA": 100,
+        "socMinPct": 0,
+        "socMaxPct": 100
+      }
     },
     "view": {
       "metric": "cells",
@@ -41,7 +53,9 @@
     },
     "tray": {
       "showSoc": false,
-      "showState": false
+      "showState": false,
+      "closeToTray": true,
+      "lazyWindow": true
     },
     "hiddenDevices": [],
     "scan": {
@@ -77,6 +91,7 @@
   },
   "servers": {
     "pollIntervalSec": 2.0,
+    "syncIntervalSec": 300,
     "autoSyncHistory": true,
     "backfillDays": 30,
     "autoScanHistory": false,

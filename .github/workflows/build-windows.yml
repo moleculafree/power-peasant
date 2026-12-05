@@ -93,8 +93,11 @@ jobs:
 
             Normally this is the installer
             `PowerPeasant-<version>-win64-setup.exe`: it installs to
-            `C:\Program Files\PowerPeasant` (asks for administrator rights) and adds
-            Start-menu and desktop shortcuts plus an uninstaller.
+            `C:\Program Files\PowerPeasant` (asks for administrator rights), adds
+            Start-menu and desktop shortcuts plus an uninstaller. It has a checked
+            **Automatically close the running Power Peasant** option for an
+            in-place upgrade (`/NOCLOSEAPP` opts out) and offers to launch the app
+            on the finish page (`/RUN` for silent installs).
 
             If the build machine had no NSIS, the asset is the portable
             self-extracting archive `PowerPeasant-<version>-win64.exe` instead:

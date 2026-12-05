@@ -7,9 +7,9 @@ and the remote air history.  Both live in one SQLite file so a hub can answer
 arbitrary ranges after a reconnect without asking the remote again.
 
 ``open_remote_store()`` is the single seam that creates that archive, so a
-future backend only has to be wired there instead of inside ``pq_monitor``.
+future backend only has to be wired there instead of inside ``pp_monitor``.
 
-The module is deliberately independent of `pq_monitor`: the sync service takes
+The module is deliberately independent of `pp_monitor`: the sync service takes
 callbacks for the server registry, the live remote cache, HTTP and config.  That
 keeps the storage layer testable and prevents a second implementation of the
 remote protocol.
@@ -115,7 +115,8 @@ CREATE TABLE IF NOT EXISTS remote_scan_sync_state (
 EPS = 1e-6
 SYNC_CHUNK_SEC = 6 * 3600.0
 SYNC_PAGE_LIMIT = 5000
-SYNC_INTERVAL_SEC = 60.0
+SYNC_INTERVAL_SEC = 300.0
+SYNC_TICK_SEC = 5.0
 SCAN_PAGE_LIMIT = 5000
 SCAN_INTERVAL_SEC = 600.0
 ROWS_RETRY_SEC = 300.0
@@ -700,19 +701,22 @@ class RemoteSyncService:
     """Background and on-demand sync of one hub's remote archive."""
 
     def __init__(self, store: RemoteHistoryStore, servers_fn, state_fn,
-                 http_json_fn, base_fn, config_fn):
+                 http_json_fn, base_fn, config_fn, log_fn=None):
         self.store = store
         self._servers_fn = servers_fn
         self._state_fn = state_fn
         self._http_json = http_json_fn
         self._base_fn = base_fn
         self._config_fn = config_fn
+        self._log = log_fn or (lambda message, level="i": None)
         self._queue = queue.Queue()
         self._queued = set()
         self._queued_lock = threading.Lock()
         # Chart reads may discover an empty range every couple of seconds; a
         # short throttle keeps that from turning into a permanent sync loop.
         self._last_wake = {}
+        self._last_periodic = {}
+        self._last_scan_attempt = {}
         self._wake_lock = threading.Lock()
         self._status_lock = threading.Lock()
         self._job = None
@@ -735,7 +739,7 @@ class RemoteSyncService:
         threading.Thread(target=self._periodic_loop, name="remote-sync-tick",
                          daemon=True).start()
 
-    def wake(self, server_id: str):
+    def wake(self, server_id: str, origin: str = "reconnect"):
         if not (self._auto_enabled() or self._auto_scan_enabled()):
             return
         now = time.monotonic()
@@ -744,7 +748,7 @@ class RemoteSyncService:
             if last is not None and now - last < 5.0:
                 return
             self._last_wake[server_id] = now
-        self._enqueue(server_id, "auto")
+        self._enqueue(server_id, "auto", origin=origin)
 
     def start_manual(self, server_id: str, from_ts=None, to_ts=None,
                      all_history=False, include_scan=False):
@@ -754,14 +758,16 @@ class RemoteSyncService:
                 if job.get("server") == server_id:
                     return {"ok": True, "job": dict(job)}
                 return {"ok": False, "error": "busy", "job": dict(job)}
-        job = {"state": "queued", "server": server_id,
-               "started": None, "finished": None, "devices_total": 0,
-               "devices_done": 0, "current": None, "rows": 0,
-               "errors": [], "cancel": False, "include_scan": include_scan}
+        job = {"state": "queued", "server": server_id, "mode": "manual",
+               "origin": "manual", "started": None, "finished": None,
+               "devices_total": 0, "devices_done": 0, "current": None,
+               "rows": 0, "errors": [], "cancel": False,
+               "include_scan": include_scan}
         with self._status_lock:
             self._job = job
+        self._log(f"sync started: {self._server_label(server_id)}", "misc")
         self._queue.put((server_id, "manual", from_ts, to_ts, all_history,
-                         include_scan))
+                         include_scan, "manual"))
         return {"ok": True, "job": dict(job)}
 
     def cancel(self, server_id: str | None = None):
@@ -820,12 +826,14 @@ class RemoteSyncService:
             lock.release()
 
     # ------------------------------------------------------------ worker ---
-    def _enqueue(self, server_id: str, mode: str):
+    def _enqueue(self, server_id: str, mode: str,
+                 origin: str = "periodic") -> bool:
         with self._queued_lock:
             if server_id in self._queued:
-                return
+                return False
             self._queued.add(server_id)
-        self._queue.put((server_id, mode, None, None, False, False))
+        self._queue.put((server_id, mode, None, None, False, False, origin))
+        return True
 
     def _worker_loop(self):
         while not self._stop.is_set():
@@ -844,26 +852,43 @@ class RemoteSyncService:
 
     def _periodic_loop(self):
         while not self._stop.is_set():
-            self._stop.wait(SYNC_INTERVAL_SEC)
+            self._stop.wait(SYNC_TICK_SEC)
             if self._stop.is_set():
                 return
-            if not (self._auto_enabled() or self._auto_scan_enabled()):
+            auto = self._auto_enabled()
+            scan_enabled = self._auto_scan_enabled()
+            if not (auto or scan_enabled):
                 continue
+            now = time.monotonic()
+            interval = self._sync_interval()
             for srv in self._servers_fn():
-                if srv.get("id") == "local" or not srv.get("enabled", True):
+                sid = srv.get("id")
+                if sid == "local" or not srv.get("enabled", True):
                     continue
-                state = self._state_fn().get(srv["id"]) or {}
+                state = self._state_fn().get(sid) or {}
                 if state.get("status") != "online":
                     continue
-                if not self._auto_enabled():
-                    last = self.store.scan_state(srv["id"]).get(
+                due_sync = auto and now - self._last_periodic.get(sid, 0.0) >= interval
+                due_scan = False
+                if scan_enabled:
+                    last = self.store.scan_state(sid).get(
                         "last_success") or 0
-                    if time.time() - float(last) < SCAN_INTERVAL_SEC:
-                        continue
-                self._enqueue(srv["id"], "auto")
+                    last_attempt = self._last_scan_attempt.get(sid, 0.0)
+                    due_scan = (time.time() - float(last) >= SCAN_INTERVAL_SEC
+                                and time.time() - last_attempt >= SCAN_INTERVAL_SEC)
+                if not (due_sync or due_scan):
+                    continue
+                if not self._enqueue(sid, "auto" if due_sync else "scan",
+                                     origin="periodic"):
+                    continue
+                if due_sync:
+                    self._last_periodic[sid] = now
+                if due_scan:
+                    self._last_scan_attempt[sid] = time.time()
 
     def _run_job(self, server_id, mode, from_ts, to_ts, all_history,
-                 include_scan):
+                 include_scan, origin=None):
+        origin = origin or ("manual" if mode == "manual" else "periodic")
         srv = self._server(server_id)
         if not srv:
             self._finish_error(server_id, "unknown server")
@@ -872,6 +897,9 @@ class RemoteSyncService:
         if state.get("status") != "online":
             self._finish_error(server_id, "server offline")
             return
+        if origin in ("chart", "reconnect"):
+            self._log(f"sync started ({origin}): "
+                      f"{self._server_label(server_id)}", "misc")
         payload = state.get("data") or {}
         devices = [item for item in payload.get("devices") or []
                    if isinstance(item, dict) and item.get("id")]
@@ -887,7 +915,9 @@ class RemoteSyncService:
             days = self._backfill_days()
             start = (max(0.0, end - days * 86400.0) if days > 0 else None)
         scan = bool(include_scan)
-        if mode == "auto":
+        if mode == "scan":
+            devices, groups, scan = [], [], True
+        elif mode == "auto":
             scan = scan or self._auto_scan_enabled()
             if scan:
                 last_scan = self.store.scan_state(server_id).get(
@@ -899,6 +929,7 @@ class RemoteSyncService:
         with self._status_lock:
             cancelled = bool(self._job and self._job.get("cancel"))
             self._job = {"state": "running", "server": server_id,
+                         "mode": mode, "origin": origin,
                          "started": time.time(), "finished": None,
                          "devices_total": len(devices) + len(groups)
                          + (1 if scan else 0),
@@ -908,11 +939,16 @@ class RemoteSyncService:
             if cancelled:
                 self._job["state"] = "done"
                 self._job["finished"] = time.time()
+                self._log(f"sync cancelled: {self._server_label(server_id)}",
+                          "misc")
                 return
         for item, kind in ([(d, "device") for d in devices]
                            + [(g, "group") for g in groups]):
             with self._status_lock:
                 if not self._job or self._job.get("cancel"):
+                    if self._job and self._job.get("cancel"):
+                        self._log("sync cancelled: "
+                                  + self._server_label(server_id), "misc")
                     return
                 self._job["current"] = item.get("name") or item.get("id")
             item_start = start
@@ -945,11 +981,19 @@ class RemoteSyncService:
                 self._job["devices_done"] += 1
                 if not ok:
                     self._job["errors"].append("scan history")
+        job = None
         with self._status_lock:
             if self._job:
                 self._job["state"] = "done"
                 self._job["finished"] = time.time()
                 self._job["current"] = None
+                job = dict(self._job)
+        if job and (mode == "manual" or job.get("rows") or job.get("errors")):
+            details = f" +{job.get('rows') or 0} rows"
+            if job.get("errors"):
+                details += f", {len(job['errors'])} errors"
+            self._log(f"sync finished: {self._server_label(server_id)}{details}",
+                      "warning" if job.get("errors") else "misc")
 
     def _finish_error(self, server_id, error):
         with self._status_lock:
@@ -958,6 +1002,8 @@ class RemoteSyncService:
                 self._job["finished"] = time.time()
                 self._job["errors"].append(str(error))
                 self._job["current"] = None
+        self._log(f"sync failed: {self._server_label(server_id)}: {error}",
+                  "error")
 
     # ------------------------------------------------------------- fetch ---
     def _rows_supported(self, server_id: str) -> bool:
@@ -1184,6 +1230,10 @@ class RemoteSyncService:
                 continue
             rows.append(sample)
         self.store.append(srv["id"], device_id, kind, rows)
+        with self._status_lock:
+            if (self._job and self._job.get("server") == srv["id"]
+                    and self._job.get("state") == "running"):
+                self._job["rows"] += len(rows)
         self.store.record_coverage(srv["id"], device_id, kind, start_ts, end_ts)
         return True
 
@@ -1220,6 +1270,10 @@ class RemoteSyncService:
         return next((srv for srv in self._servers_fn()
                      if srv.get("id") == server_id), None)
 
+    def _server_label(self, server_id: str) -> str:
+        srv = self._server(server_id) or {}
+        return str(srv.get("name") or server_id)
+
     def _config(self) -> dict:
         try:
             return self._config_fn() or {}
@@ -1232,6 +1286,19 @@ class RemoteSyncService:
                 "backfillDays") or 30)
         except (TypeError, ValueError):
             return 30
+
+    def _sync_interval(self) -> float:
+        net = self._config().get("servers") or {}
+        try:
+            sync = float(net.get("syncIntervalSec") or SYNC_INTERVAL_SEC)
+        except (TypeError, ValueError):
+            sync = SYNC_INTERVAL_SEC
+        try:
+            poll = float(net.get("pollIntervalSec") or 0)
+        except (TypeError, ValueError):
+            poll = 0.0
+        # A background history pass is pointless more often than the live probe.
+        return max(15.0, min(3600.0, sync), poll)
 
     def _auto_enabled(self) -> bool:
         return bool((self._config().get("servers") or {}).get(
