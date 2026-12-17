@@ -75,6 +75,9 @@ let viewSelected = '', viewCharts = {}, viewTimer = null, viewSaving = false, vi
 const T = {critMv:3050, scaleMin:3.00, scaleMax:3.45, dOk:10, dWarn:30, pOk:60, pBad:200};
 // protocol drivers report a generic "bms" flag; ffe0 is kept for old saved rows
 const isBms = x => !!(x && (x.bms || x.ffe0));
+// A recognised but recognition-only protocol (e.g. BLUETTI) has `supported: false`:
+// it stays visible in Air but cannot be added or probed.
+const supportsData = x => !!(x && x.protocol && x.supported !== false);
 const verBadge = v => v ? ` <span class="badge ver" title="${esc(t('srvVersion'))} ${esc(v)}">v${esc(v)}</span>` : '';
 
 function cfgGet(path, fallback){

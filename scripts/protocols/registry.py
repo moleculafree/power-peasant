@@ -109,15 +109,21 @@ def is_bms(adv: Advertisement) -> bool:
 
 
 def candidates(adv: Advertisement | None = None) -> list[BmsProtocol]:
-    """Protocols worth probing for an advertisement (best first, no duplicates)."""
+    """Protocols worth probing for an advertisement (best first, no duplicates).
+
+    A recognition-only driver labels the device but is never probed and never
+    turns into a battery candidate.
+    """
     out: list[BmsProtocol] = []
     if adv is not None:
         matched = match_adv(adv)
         if matched:
+            if getattr(matched, "recognition_only", False):
+                return []
             out.append(matched)
     services = {u.lower() for u in (adv.service_uuids if adv else ())}
     for protocol in PROTOCOLS:
-        if protocol in out:
+        if protocol in out or getattr(protocol, "recognition_only", False):
             continue
         if not services or any(u.lower() in services for u in protocol.service_uuids):
             out.append(protocol)

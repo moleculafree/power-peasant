@@ -83,12 +83,13 @@ class DiscoveredRegistryTest(unittest.TestCase):
     def test_package_drivers_are_discovered(self):
         ids = [protocol.id for protocol in registry.PROTOCOLS]
         self.assertEqual(ids, sorted(ids))
-        self.assertEqual(set(ids), {"pq", "jbd", "jk"})
+        self.assertEqual(set(ids), {"pq", "jbd", "jk", "bluetti"})
 
     def test_known_drivers_resolve(self):
         self.assertIsNotNone(registry.by_id("pq"))
         self.assertIsNotNone(registry.by_id("jbd"))
         self.assertIsNotNone(registry.by_id("jk"))
+        self.assertIsNotNone(registry.by_id("bluetti"))
         self.assertIsNone(registry.by_id("nope"))
 
 

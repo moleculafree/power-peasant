@@ -55,6 +55,7 @@ class BmsProtocol(ABC):
     supports_version: bool = False
     supports_cells: bool = False
     max_cells: int = 16
+    recognition_only: bool = False
 
     def matches(self, adv: Advertisement) -> bool:
         """Whether this advertisement belongs to the protocol."""

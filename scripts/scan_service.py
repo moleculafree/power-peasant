@@ -136,6 +136,11 @@ class ScanService:
             e = devices.get(rec["address"])
             matched = self._registry.match_name(rec.get("name"))
             protocol = rec.get("protocol") or (matched.id if matched else None)
+            protocol_driver = self._registry.by_id(protocol) if protocol else None
+            supported = bool(
+                protocol_driver is not None
+                and not getattr(protocol_driver, "recognition_only", False)
+            )
             rows.append({**rec, "known": bool(e), "protocol": protocol,
                          "display_name": self._registry.display_name(rec.get("name")),
                          "protocol_label": self._registry.label(protocol),
@@ -146,6 +151,7 @@ class ScanService:
                          "paused": bool(rec.get("paused")
                                         or (e.get("paused") if e else False)),
                          "bms": bool(rec.get("bms") or protocol),
+                         "supported": supported,
                          "ignored": self._registry.display_name(rec.get("name")) in ignored,
                          "connected": bool(e and e.get("connected")),
                          "in_air": rec["address"] in air,
@@ -179,6 +185,7 @@ class ScanService:
                 "rssi_stale": rec.get("last_rssi") is not None,
                 "last_seen": rec.get("last_seen"),
                 "bms": True,
+                "supported": True,
                 "protocol": e.get("protocol"),
                 "protocol_label": e.get("protocol_label"),
                 "bms_version": e.get("bms_version"),
@@ -301,6 +308,10 @@ class ScanService:
                 "display_name": protocol.display_name(name) if protocol else name,
                 "rssi": adv.rssi,
                 "bms": registry.is_bms(proto_adv),
+                "supported": bool(
+                    protocol is not None
+                    and not getattr(protocol, "recognition_only", False)
+                ),
                 "services": uuids,
                 "protocol": protocol.id if protocol else None,
                 "protocol_label": protocol.label if protocol else None,

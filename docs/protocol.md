@@ -26,7 +26,9 @@ Seplos and similar protocols may appear in the scan but will not return valid
 frames. The JBD/Xiaoxiang `DD A5` family is handled by the separate
 [JBD driver](protocol-jbd.md), and the JK/Jikong BLE JK02 family
 (`AA 55 90 EB`) by the read-only `scripts/protocols/jk.py` driver (JK04 and
-RS485/UART variants are not covered).
+RS485/UART variants are not covered). BLUETTI power stations are recognised
+by name only (`scripts/protocols/bluetti.py`, recognition-only); their Modbus
+data/encrypted layer is not implemented yet.
 
 Before an advertising battery is added manually, the monitor performs this check
 on the real device (one `Inquire` request plus the firmware `0x16` request) and

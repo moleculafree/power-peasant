@@ -17,7 +17,7 @@ function renderHistory(){
           r.known ? `<span class="badge ok">${t('stAdded')}</span>` : '',
           r.ignored ? `<span class="badge">${t('stRemoved')}</span>` : ''
         ].filter(Boolean).join(' ');
-        const addBtn = (isBms(r) && (r.server || 'local') === 'local'
+        const addBtn = (supportsData(r) && (r.server || 'local') === 'local'
                         && (!r.known || r.ignored))
           ? ` <button class="iconbtn mini" data-add="${r.address}" data-server="local">${t('addDo')}</button>` : '';
         return `<div class="row seen ${r.known?'lnk':''}" data-id="${r.uid || r.address}" data-known="${r.known?1:0}">
@@ -123,8 +123,9 @@ function renderScan(){
     const status = i.connected ? `<span class="badge ok">${t('stConnected')}</span>`
       : i.known ? `<span class="badge bad">${t('stOffline')}</span>`
       : i.ignored ? `<span class="badge">${t('stRemoved')}</span>`
-      : (isBms(i) ? `<span class="badge warn">${t('stNew')}</span>` : '');
-    const action = (isBms(i) && (i.server || 'local') === 'local'
+      : (isBms(i) && !supportsData(i) ? `<span class="badge">${t('notSupported')}</span>`
+      : (isBms(i) ? `<span class="badge warn">${t('stNew')}</span>` : ''));
+    const action = (supportsData(i) && (i.server || 'local') === 'local'
                     && (!i.known || i.ignored))
       ? `<button class="iconbtn mini" data-add="${i.address}" data-server="local">${t('connect')}</button>`
       : status;
