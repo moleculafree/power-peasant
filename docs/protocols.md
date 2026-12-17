@@ -12,6 +12,7 @@ scripts/
     registry.py        auto-discovered drivers, name/service matching, probe candidates
     pq.py              Power Queen / Redodo / LiTime driver
     jbd.py             JBD / Jiabaida driver (DD A5, read-only subset)
+    jk.py              JK / Jikong BLE JK02 driver (read-only subset)
 ```
 
 ## Driver contract
@@ -113,8 +114,9 @@ An unknown `FFE0` device is never auto-enrolled: it has to answer the probe firs
 Protocol tests use recorded frames and do not need Bluetooth:
 
 - [`tests/test_protocol.py`](../tests/test_protocol.py) — PQ frames, decoder, version parser, names.
-- [`tests/test_jbd.py`](../tests/test_jbd.py) — JBD `DD A5` frames from the ubms vector file: checksum, resync, basic/cells/hardware decoders, names, registry and the cell merge.
-- [`tests/test_registry_discovery.py`](../tests/test_registry_discovery.py) — a dropped driver module registers itself, duplicate ids are rejected.
+- [`tests/test_jbd.py`](../tests/test_jbd.py) - JBD `DD A5` frames from the ubms vector file: checksum, resync, basic/cells/hardware decoders, names, registry and the cell merge.
+- [`tests/test_jk.py`](../tests/test_jk.py) - JK BLE JK02_24S / JK02_32S frames from the ubms vector file (`tests/jk_vectors.json`, MIT): requests, frame reassembly, cell info, device info, names and registry candidates.
+- [`tests/test_registry_discovery.py`](../tests/test_registry_discovery.py) - a dropped driver module registers itself, duplicate ids are rejected.
 - [`tests/test_raw_log.py`](../tests/test_raw_log.py) — journal format, migration of pre-`PPR2` files, raw rebuild.
 - [`tests/test_offline_data.py`](../tests/test_offline_data.py) — probe contract and archived values.
 - [`tests/test_scan.py`](../tests/test_scan.py) — advertisement matching and discovery filters.

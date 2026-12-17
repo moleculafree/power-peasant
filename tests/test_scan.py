@@ -87,7 +87,8 @@ class DiscoverFilterTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(pq, "scan_all", fake_scan), \
                 mock.patch.object(pq, "SHOW_ALL", False):
             out = await pq.discover([])
-        self.assertEqual([d["address"] for d in out], ["A1", "A2"])
+        # JK-BD4A20S4P is now a registered driver name; discover sorts by name.
+        self.assertEqual([d["address"] for d in out], ["A1", "A3", "A2"])
 
     async def test_show_all_accepts_named_ffe0_devices(self):
         async def fake_scan():

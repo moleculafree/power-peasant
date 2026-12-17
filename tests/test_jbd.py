@@ -259,7 +259,8 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual([p.id for p in registry.candidates(jbd)], ["jbd"])
         pq = Advertisement("CC:DD", "", -60,
                            ("0000ffe0-0000-1000-8000-00805f9b34fb",))
-        self.assertEqual([p.id for p in registry.candidates(pq)], ["pq"])
+        # JK also owns FFE0, so an unnamed FFE0 advertisement probes both.
+        self.assertEqual([p.id for p in registry.candidates(pq)], ["jk", "pq"])
 
 
 class AttachCellsTest(unittest.TestCase):
