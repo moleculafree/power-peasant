@@ -82,15 +82,14 @@ class DeviceRoutes:
                     bms_ble.probe_any(target["address"], candidates),
                     loop).result(timeout=35)
                 if not probe.ok:
+                    # Never enrol a device with guessed driver metadata: a
+                    # failed probe is retried by the user later, not persisted
+                    # as a wrong protocol forever.
                     error = probe.error or "unsupported BMS protocol"
-                    if "unsupported protocol" in error:
-                        self.log_event(f"{name}: add rejected - {error}",
-                                       self.log_error)
-                        handler._reply({"ok": False, "error": error})
-                        return
-                    self.log_event(f"{name}: protocol check deferred - {error}",
-                                   self.log_warning)
-                    probe = None
+                    self.log_event(f"{name}: add rejected - {error}",
+                                   self.log_error)
+                    handler._reply({"ok": False, "error": error})
+                    return
             else:
                 self.log_event(
                     f"{name}: not in air; protocol check deferred to connection")

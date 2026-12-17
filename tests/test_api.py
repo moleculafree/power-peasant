@@ -22,6 +22,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import bms_ble
 import pp_monitor as pq
 import raw_log
 
@@ -340,6 +341,31 @@ class DeviceApiTest(ApiTestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
         self.assertTrue(data["added"])
+
+    def test_add_rejects_a_failed_probe_without_persisting_a_guess(self):
+        target = {"address": "aa", "name": "POWER-0543", "rssi": -50,
+                  "services": [], "protocol": "pq"}
+        pq.SCAN_SERVICE.scan["items"] = [{"address": "aa", "name": "POWER-0543"}]
+
+        class FailedProbe:
+            def result(self, timeout=None):
+                return bms_ble.ProbeResult(
+                    False, protocol="pq", error="PQ service not found")
+
+        pq.MAIN_LOOP = object()
+        register = mock.Mock(return_value="coro")
+        with mock.patch.object(pq, "scan_target", return_value=target), \
+                mock.patch.object(bms_ble, "probe_any", return_value="coro"), \
+                mock.patch.object(pq.asyncio, "run_coroutine_threadsafe",
+                                  return_value=FailedProbe()), \
+                mock.patch.object(pq, "register_device", new=register):
+            status, data = self.post("/api/devices", {"address": "aa"})
+
+        self.assertEqual(status, 200)
+        self.assertFalse(data["ok"])
+        self.assertIn("not found", data["error"])
+        register.assert_not_called()
+        self.assertNotIn("aa", pq.REGISTRY.devices)
 
     def test_rebuild_refreshes_the_history_rows(self):
         pq.REGISTRY.devices["aa"] = {"name": "A", "logger": mock.Mock(base="A")}
