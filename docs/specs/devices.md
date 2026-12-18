@@ -118,6 +118,60 @@ Restore a hidden battery with `POST /api/devices/update` and
 
 ---
 
+## `POST /api/devices/forget`
+
+Permanently forgets a local battery: removes its registry, saved snapshot,
+last-value, hidden and scan-history entries, drops it from group membership,
+and marks its address and names as ignored so it is no longer offered in
+Available. It never deletes telemetry history or diagnostic journals unless
+the matching request flag is `true`.
+
+### Request
+
+```http
+POST /api/devices/forget HTTP/1.1
+Host: 127.0.0.1:8791
+Content-Type: application/json
+
+{
+  "address": "C8:47:80:3F:7B:25",
+  "deleteHistory": false,
+  "deleteRaw": false
+}
+```
+
+`deleteHistory` deletes this battery's CSV/SQLite telemetry series;
+`deleteRaw` deletes its raw and advertisement journal records. Both default to
+`false`.
+
+### Response
+
+```json
+{
+  "ok": true,
+  "forgotten": true,
+  "label": "House bank 1",
+  "history": {},
+  "raw": {}
+}
+```
+
+With `deleteHistory`/`deleteRaw` the corresponding objects report counts, e.g.
+`{"csv": 1, "sqlite": 0}` and `{"raw": 2, "adv": 1}`.
+
+Status codes:
+
+| Code | Meaning |
+|---|---|
+| `200` | forgotten |
+| `400` | remote device or invalid request |
+| `401` | token missing or invalid |
+| `404` | unknown local device |
+
+Explicitly adding the battery again clears the ignored marker.
+
+---
+
 ## `POST /api/devices/update`
 
 Updates the display name, sharing flag, paused state and hidden state of one

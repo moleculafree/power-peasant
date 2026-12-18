@@ -62,6 +62,7 @@ POST_ROUTES = {
         "/api/scan/clear": "_post_scan_clear",
         "/api/devices": "_post_devices",
         "/api/devices/remove": "_post_devices_remove",
+        "/api/devices/forget": "_post_devices_forget",
         "/api/devices/update": "_post_devices_update",
         "/api/devices/rebuild": "_post_devices_rebuild",
         "/api/devices/share": "_post_devices_share",

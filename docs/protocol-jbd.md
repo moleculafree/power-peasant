@@ -147,6 +147,7 @@ first.
 | `discharged_ah` | `null` — not reported by `0x03` |
 | `protect`, `failure` | protection bits and V11 alarm bits as padded hex (`00000000` / `000000` when clear, the format the dashboard already compares against) |
 | `balance_mask`, `balance_cells` | d12 + d16 << 16, 1-based cell numbers |
+| `balancing` | boolean: `balance_cells` is non-empty |
 | `state` | current sign: `charging` > +0.05 A, `discharging` < −0.05 A, else `idle` |
 
 Extra keys: `software_version`, `production_date`, `cell_count`, `ntc_count`,

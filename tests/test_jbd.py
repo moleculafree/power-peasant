@@ -49,6 +49,17 @@ def set_unit_flag(frame: bytes) -> bytes:
     return bytes(out)
 
 
+def set_balance_mask(frame: bytes, mask: int) -> bytes:
+    """Set the balance mask (two big-endian u16 at d12/d14) and fix checksum."""
+    out = bytearray(frame)
+    length = out[3]
+    out[4 + 12:4 + 14] = int(mask & 0xFFFF).to_bytes(2, "big")
+    out[4 + 14:4 + 16] = int((mask >> 16) & 0xFFFF).to_bytes(2, "big")
+    value = (0x10000 - sum(out[2:4 + length])) & 0xFFFF
+    out[4 + length:6 + length] = value.to_bytes(2, "big")
+    return bytes(out)
+
+
 class RequestFrameTest(unittest.TestCase):
     def test_read_requests(self):
         self.assertEqual(jbdp.request_frame(0x03),
@@ -139,7 +150,15 @@ class DecodeBasicTest(unittest.TestCase):
         self.assertEqual(d["failure"], "000000")
         self.assertEqual(d["balance_mask"], 0)
         self.assertEqual(d["balance_cells"], [])
+        self.assertFalse(d["balancing"])
         self.assertEqual(d["state"], "idle")
+
+    def test_balancing_flag_follows_cell_balance_mask(self):
+        d = jbdp.decode_basic(set_balance_mask(BASIC_15S, 0b101))
+        self.assertEqual(d["balance_cells"], [1, 3])
+        self.assertTrue(d["balancing"])
+        self.assertFalse(
+            jbdp.decode_basic(set_balance_mask(BASIC_15S, 1 << 15))["balancing"])
         self.assertEqual(d["software_version"], "1.0")
         self.assertEqual(d["production_date"], "2016-03-24")
         self.assertEqual(d["cell_count"], 15)

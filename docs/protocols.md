@@ -59,6 +59,7 @@ class BmsProtocol(ABC):
 | `discharged_ah` | lifetime discharged, Ah |
 | `protect`, `failure` | strings for the protection/fault badge |
 | `balance_mask`, `balance_cells` | cell balancing state |
+| `balancing` | boolean: any cell is balancing (JK02 reports only the aggregate action) |
 | `state` | `"charging"`, `"discharging"` or `"idle"` |
 
 `frame_size()` is the only framing rule the generic reader needs. It returns the

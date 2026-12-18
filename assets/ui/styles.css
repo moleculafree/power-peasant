@@ -76,11 +76,18 @@ padding:5px 8px;font-size:13px;outline:none;cursor:pointer}
 .dot.orbit-discharge::after{border-top-color:var(--soc-discharge);
  border-right-color:var(--soc-discharge);animation-direction:reverse}
 .dot.orbit-idle::after{border-color:var(--soc-idle);animation:none;opacity:.6}
+.dot.orbit-balance::after{content:"";position:absolute;inset:-4px;border:0;border-radius:50%;
+ background:conic-gradient(from -45deg,var(--blu) 0 25%,var(--grn) 0 50%,
+ var(--org) 0 75%,var(--red) 0 100%);
+ -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px));
+ mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px));
+ animation:pp-spin 2.4s linear infinite}
 @keyframes pp-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){
  .dot.orbit-charge::after,
  .dot.orbit-discharge::after,
- .dot.orbit-idle::after{animation:none}
+ .dot.orbit-idle::after,
+ .dot.orbit-balance::after{animation:none}
  .freshness.live i{animation:none}
 }
 .dot.paused{width:.7em;height:.7em;background:none;border-radius:.12em;position:relative;vertical-align:-.06em}

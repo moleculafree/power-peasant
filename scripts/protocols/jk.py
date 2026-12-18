@@ -164,6 +164,7 @@ def decode_cell_info(frame: bytes) -> dict | None:
         temp2_offset = 132
         mos_temp_offset = 134
         errors_offset = 136
+        balance_action_offset = 140
         soc_offset = 141
         remaining_offset = 142
         fcc_offset = 146
@@ -179,6 +180,7 @@ def decode_cell_info(frame: bytes) -> dict | None:
         temp2_offset = 164
         mos_temp_offset = 144
         errors_offset = 166
+        balance_action_offset = 172
         soc_offset = 173
         remaining_offset = 174
         fcc_offset = 178
@@ -227,8 +229,9 @@ def decode_cell_info(frame: bytes) -> dict | None:
         "discharged_ah": None,
         "protect": f"{energies:08X}",
         "failure": "000000",
-        "balance_mask": 0,
+        "balance_mask": 0,  # JK02 reports only the aggregate balancing action
         "balance_cells": [],
+        "balancing": frame[balance_action_offset] != 0,
         "state": ("charging" if current > IDLE_CURRENT else
                   ("discharging" if current < -IDLE_CURRENT else "idle")),
         "bms_state": "unknown",

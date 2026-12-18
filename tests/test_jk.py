@@ -106,6 +106,7 @@ class DecodeCellInfoTest(unittest.TestCase):
         self.assertEqual("00000000", d["protect"])
         self.assertEqual("000000", d["failure"])
         self.assertEqual("idle", d["state"])
+        self.assertFalse(d["balancing"])
         self.assertEqual(24, d["cell_count"])
         self.assertEqual(100, d["cell_resistances"][0])
         self.assertEqual(108, d["cell_resistances"][1])
@@ -150,6 +151,8 @@ class DecodeCellInfoTest(unittest.TestCase):
         self.assertEqual(79, d["soh"])
         self.assertEqual("00080000", d["protect"])
         self.assertEqual("charging", d["state"])
+        # 32S balancing action lives at S172 (S140 is a voltage byte).
+        self.assertTrue(d["balancing"])
 
     def test_32s_full_32_cells(self):
         d = JkProtocol().parse_data(FRAMES["batmon-bd6a32s-32-cells-cell-info"])
@@ -160,6 +163,8 @@ class DecodeCellInfoTest(unittest.TestCase):
         self.assertEqual(5, d["delta_mv"])
         self.assertApprox(-9.813, d["current_a"])
         self.assertEqual("discharging", d["state"])
+        # S140 here is non-zero data; only S172 is the action byte on 32S.
+        self.assertFalse(d["balancing"])
 
     def test_corrupt_checksum_is_rejected(self):
         self.assertIsNone(

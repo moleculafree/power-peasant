@@ -203,6 +203,31 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertIn("hidden: true", body)
         self.assertNotIn("/api/devices/remove", body)
 
+    def test_forget_battery_posts_optional_deletion_flags(self):
+        body = function_body("forgetDevice")
+        self.assertIn("'/api/devices/forget'", body)
+        self.assertIn("deleteHistory: !!answer.extra", body)
+        self.assertIn("deleteRaw: !!answer.extra2", body)
+        self.assertIn('id="devforget"', HTML)
+        self.assertIn("$('devforget').onclick = forgetDevice", HTML)
+        self.assertIn("filter(c => !c.ignored)", function_body("batteryCandidates"))
+        for code, table in I18N.items():
+            for key in ("forgetBatteryTitle", "forgetBatteryText",
+                        "forgetBatteryAction", "forgetDeleteHistory",
+                        "forgetDeleteRaw", "batteryForgotten"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
+    def test_balance_indicator_uses_a_multicolour_segmented_dot_ring(self):
+        motion = function_body("dotMotionClass")
+        self.assertIn("isBalancingSource", motion)
+        self.assertIn("orbit-balance", motion)
+        self.assertIn("data.balancing === true", function_body("isBalancingData"))
+        self.assertIn("m.balancing", function_body("memberRow"))
+        self.assertIn(".dot.orbit-balance::after", CSS)
+        self.assertIn("conic-gradient", CSS)
+        self.assertIn("mask:radial-gradient", CSS)
+        self.assertIn(".dot.orbit-balance::after{animation:none}", CSS)
+
     def test_clear_history_surfaces_remote_failures(self):
         self.assertIn("postJson('/api/scan/clear'", HTML)
         self.assertIn("scanClearFailed", HTML)

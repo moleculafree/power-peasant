@@ -167,6 +167,7 @@ def decode_basic(frame: bytes) -> dict | None:
         "balance_mask": balance,
         "balance_cells": [i + 1 for i in range(cell_count)
                           if balance & (1 << i)],
+        "balancing": any(balance & (1 << i) for i in range(cell_count)),
         "state": ("charging" if current > IDLE_CURRENT else
                   ("discharging" if current < -IDLE_CURRENT else "idle")),
         # Extras for the readings block, version badge and diagnostics.

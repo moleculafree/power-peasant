@@ -20,7 +20,7 @@ side that reads remote servers.
 |---|---|
 | [`data.md`](data.md) | `/api/config`, `/api/meta`, `/api/view`, `/api/data`, `/api/about`, `/api/update` |
 | [`history.md`](history.md) | `/api/history`, `/api/history/rows`, `/api/history/export` |
-| [`devices.md`](devices.md) | `/api/devices`, `/api/devices/remove`, `/api/devices/update`, `/api/devices/rebuild`, `/api/devices/share` |
+| [`devices.md`](devices.md) | `/api/devices`, `/api/devices/remove`, `/api/devices/forget`, `/api/devices/update`, `/api/devices/rebuild`, `/api/devices/share` |
 | [`groups.md`](groups.md) | `/api/groups`, `/api/groups/update`, `/api/groups/delete`, `/api/groups/restore`, `/api/groups/share`, `/api/groups/fork` |
 | [`scan.md`](scan.md) | `/api/bluetooth/check`, `/api/scan`, `/api/scan/clear`, `/api/scan/history` |
 | [`federation.md`](federation.md) | `/api/servers`, `/api/servers/add`, `/api/servers/hide`, `/api/servers/show`, `/api/servers/visibility`, `/api/servers/token`, `/api/server/token`, `/api/servers/sync`, `/api/servers/sync/status`, `/api/servers/sync/cancel`, `/api/servers/catalog`, `/api/clients` |

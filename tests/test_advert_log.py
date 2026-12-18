@@ -57,6 +57,19 @@ class AdvertJournalTest(unittest.TestCase):
             self.assertEqual(removed, 1)
             self.assertFalse(old.exists())
 
+    def test_purge_address_removes_only_that_battery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            journal = advert_log.AdvertJournal(Path(tmp))
+            now = time.time()
+            self.assertTrue(journal.append({"address": "AA:BB"}, now))
+            self.assertTrue(journal.append({"address": "CC:DD"}, now))
+            self.assertEqual(journal.purge_address("aa:bb"), 1)
+            rows = []
+            for path in journal.files():
+                rows.extend(journal.records(path))
+            self.assertEqual([row["address"] for row in rows], ["CC:DD"])
+            self.assertEqual(journal.purge_address("AA:BB"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

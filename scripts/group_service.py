@@ -231,6 +231,7 @@ class GroupService:
                     remaining_ah=round(d.get("remaining_ah") or 0, 2),
                     bms_state=d.get("bms_state"),
                     full_charge=d.get("full_charge"),
+                    balancing=bool(d.get("balancing") or d.get("balance_cells")),
                     updated=e.get("updated"),
                     stale=not m["connected"],
                 )
@@ -270,7 +271,8 @@ class GroupService:
                 "partial": len(live) != len(members),
                 "cap_online_ah": 0.0, "cap_total_ah": round(cap_total, 2),
                 "cap_known": len(known_fcc),
-                "alerts": found_alerts, "time_excluded": 0}
+                "alerts": found_alerts, "time_excluded": 0,
+                "balancing": False}
         if not use:
             return base
 
@@ -297,6 +299,8 @@ class GroupService:
             return round(sum(vals) / len(vals)) if vals else None
 
         base.update(
+            balancing=any(bool(d.get("balancing") or d.get("balance_cells"))
+                          for d in use),
             cap_online_ah=round(fcc, 2),
             pack_mv=round(pack * 1000),
             current_a=round(cur, 2),

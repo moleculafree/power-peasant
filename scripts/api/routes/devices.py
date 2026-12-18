@@ -14,8 +14,8 @@ from protocols.base import Advertisement
 class DeviceRoutes:
     def __init__(self, *, split_device_id, scan_target, devices, last_values,
                  scan, lock, main_loop, register_device, set_device_hidden,
-                 save_known_devices, pause_device, resume_device, finite_float,
-                 server_by_id, remote_base, http_json, get_config,
+                 save_known_devices, pause_device, resume_device, forget_device,
+                 finite_float, server_by_id, remote_base, http_json, get_config,
                  run_storage_job, rebuild_history_from_raw,
                  refresh_after_rebuild, log_event, log_misc, log_error,
                  log_warning):
@@ -31,6 +31,7 @@ class DeviceRoutes:
         self.save_known_devices = save_known_devices
         self.pause_device = pause_device
         self.resume_device = resume_device
+        self.forget_device = forget_device
         self.finite_float = finite_float
         self.server_by_id = server_by_id
         self.remote_base = remote_base
@@ -138,6 +139,53 @@ class DeviceRoutes:
             self.set_device_hidden(addr, True)
             self.log_event(f"{label}: hidden from the dashboard", self.log_misc)
             handler._reply({"ok": True, "hidden": True})
+        except Exception as exc:
+            handler._reply_error(str(exc), 400)
+
+    def forget(self, handler):
+        """Permanently forget a local battery (optional history/raw deletion)."""
+        try:
+            body = handler._read_json()
+            addr = str(body.get("address") or "")
+            server = str(body.get("server") or "")
+            if not server:
+                server, _addr = self.split_device_id(addr)
+            if server != "local":
+                handler._reply_error(
+                    "remote batteries are owned by their server", 400)
+                return
+            with self.lock:
+                entry = self.devices().get(addr)
+                if entry is None:
+                    entry = next(
+                        (e for a, e in self.devices().items()
+                         if str(a).lower() == addr.lower()), None)
+                label = (entry or {}).get("name") or addr
+            if entry is None:
+                handler._reply_error("unknown device", 404)
+                return
+            loop = self.main_loop()
+            if loop is not None:
+                try:
+                    asyncio.run_coroutine_threadsafe(
+                        self.pause_device(addr), loop).result(timeout=5)
+                except Exception:
+                    pass
+            result = self.forget_device(
+                addr,
+                delete_history=bool(body.get("deleteHistory")),
+                delete_raw=bool(body.get("deleteRaw")),
+            ) or {}
+            if result.get("ok") is False:
+                handler._reply_error(str(result.get("error") or "unknown device"), 404)
+                return
+            handler._reply({
+                "ok": True,
+                "forgotten": True,
+                "label": result.get("label") or label,
+                "history": result.get("history") or {},
+                "raw": result.get("raw") or {},
+            })
         except Exception as exc:
             handler._reply_error(str(exc), 400)
 

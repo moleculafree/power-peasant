@@ -130,6 +130,7 @@ class ScanService:
         """Local scan-history rows; the caller holds the application lock."""
         devices = self._devices_fn()
         ignored = self._ignored_fn()
+        ignored_lower = {str(x).strip().lower() for x in ignored}
         air = {it["address"] for it in self.scan["items"]}
         rows = []
         for rec in self.seen.values():
@@ -152,7 +153,11 @@ class ScanService:
                                         or (e.get("paused") if e else False)),
                          "bms": bool(rec.get("bms") or protocol),
                          "supported": supported,
-                         "ignored": self._registry.display_name(rec.get("name")) in ignored,
+                         "ignored": (
+                             self._registry.display_name(rec.get("name")) in ignored
+                             or str(rec.get("name") or "").strip() in ignored
+                             or str(rec.get("address") or "").strip().lower() in ignored_lower
+                         ),
                          "connected": bool(e and e.get("connected")),
                          "in_air": rec["address"] in air,
                          "label": (e.get("name") if e else None)})
@@ -379,7 +384,11 @@ class ScanService:
                 if not (self._show_all() and it.get("bms")):
                     continue
                 name = it["address"]
-            if registry.display_name(name) in self._ignored_fn():
+            ignored = self._ignored_fn()
+            ignored_lower = {str(x).strip().lower() for x in ignored}
+            if (str(it.get("address") or "").strip().lower() in ignored_lower
+                    or registry.display_name(name) in ignored
+                    or str(name or "").strip() in ignored):
                 continue
             if needles:
                 if not any(n.upper() in name.upper() for n in needles):

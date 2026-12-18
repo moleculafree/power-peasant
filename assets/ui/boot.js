@@ -396,8 +396,20 @@ function socStateClass(x){
   return 'soc-idle';
 }
 
+function isBalancingData(data){
+  if(!data) return false;
+  if(data.balancing === true) return true;
+  return Array.isArray(data.balance_cells) && data.balance_cells.length > 0;
+}
+
+function isBalancingSource(x){
+  if(!x) return false;
+  return x.data ? isBalancingData(x.data) : isBalancingData(x);
+}
+
 function dotMotionClass(x, active){
   if(!active) return '';
+  if(isBalancingSource(x)) return ' orbit-balance';
   const state = socStateClass(x);
   return state === 'soc-charge' ? ' orbit-charge'
     : (state === 'soc-discharge' ? ' orbit-discharge' : ' orbit-idle');

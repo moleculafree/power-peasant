@@ -17,7 +17,8 @@ function body(name){
 const hasData = x => !!(x && x.data
   && (x.data.pack_mv !== undefined || x.data.soc !== undefined));
 const helpers = new Function(
-  'hasData', body('socStateClass') + '\n' + body('dotMotionClass')
+  'hasData', body('isBalancingData') + '\n' + body('isBalancingSource') + '\n'
+  + body('socStateClass') + '\n' + body('dotMotionClass')
   + '\nreturn {socStateClass, dotMotionClass};')(hasData);
 
 const assert = require('assert');
@@ -31,5 +32,15 @@ assert.strictEqual(helpers.dotMotionClass(live(-1), true), ' orbit-discharge');
 assert.strictEqual(helpers.dotMotionClass(live(0), true), ' orbit-idle');
 assert.strictEqual(helpers.dotMotionClass({data: {}}, true), ' orbit-idle');
 assert.strictEqual(helpers.dotMotionClass(live(1), false), '');
+assert.strictEqual(
+  helpers.dotMotionClass({data: {pack_mv: 13000, current_a: 1, balancing: true}}, true),
+  ' orbit-balance');
+assert.strictEqual(
+  helpers.dotMotionClass({data: {pack_mv: 13000, current_a: -1, balance_cells: [2]}}, true),
+  ' orbit-balance');
+assert.strictEqual(
+  helpers.dotMotionClass({balancing: true}, true), ' orbit-balance');
+assert.strictEqual(
+  helpers.dotMotionClass({data: {pack_mv: 13000, current_a: 1, balancing: true}}, false), '');
 
 console.log('chip helpers: ok');

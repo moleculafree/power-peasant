@@ -100,6 +100,7 @@ def decode(fr: bytes) -> dict:
         "failure": fr[80:83].hex().upper(),
         "balance_mask": balance_mask,
         "balance_cells": [i + 1 for i in range(len(cells)) if balance_mask & (1 << i)],
+        "balancing": any(balance_mask & (1 << i) for i in range(len(cells))),
         "state": "charging" if current > 0.05 else ("discharging" if current < -0.05 else "idle"),
         # Raw BMS state block; the exact bit meaning is vendor firmware, so the
         # raw value is kept next to the labels that we could confirm.

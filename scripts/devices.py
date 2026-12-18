@@ -255,6 +255,8 @@ class DeviceRegistry:
         """Previously monitored batteries with their last frame."""
         with self._lock:
             out = {}
+            ignored_lower = {str(x).strip().lower()
+                             for x in self.ignored if str(x).strip()}
             seen_by_addr = {str(r.get("address")): r
                             for r in self._seen().values()
                             if r.get("address")}
@@ -267,7 +269,8 @@ class DeviceRegistry:
                 else:
                     original = self.registry.display_name(
                         seen_name or saved_original or name)
-                if name and name not in self.ignored:
+                if (name and name not in self.ignored
+                        and str(addr).strip().lower() not in ignored_lower):
                     out[addr] = {"name": name, "original_name": original,
                                  "log_name": rec.get("log_name"),
                                  "data": {}, "updated": None,
@@ -279,9 +282,10 @@ class DeviceRegistry:
                                  "shared": bool(rec.get("shared"))}
             for addr, rec in self.last_values.items():
                 original_name = rec.get("original_name")
-                if rec.get("name") in self.ignored or (
+                if (str(addr).strip().lower() in ignored_lower
+                        or rec.get("name") in self.ignored or (
                         self.registry.display_name(
-                            original_name or rec.get("name")) in self.ignored):
+                            original_name or rec.get("name")) in self.ignored)):
                     continue
                 saved = self.saved.get(addr) or {}
                 saved_out = out.get(addr) or {}
@@ -328,7 +332,8 @@ class DeviceRegistry:
                     out[addr].setdefault("original_name", name)
                     out[addr].setdefault("log_name", name)
                 continue
-            if not match or name in self.ignored or raw_name in self.ignored:
+            if (not match or name in self.ignored or raw_name in self.ignored
+                    or str(addr).strip().lower() in ignored_lower):
                 continue
             logger = self._make_logger(self._sanitize_name(name))
             found = self._csv_last_record(logger)
@@ -342,4 +347,5 @@ class DeviceRegistry:
         return {addr: rec for addr, rec in out.items()
                 if rec.get("name") and rec["name"] not in self.ignored
                 and self.registry.display_name(
-                    rec.get("original_name") or rec["name"]) not in self.ignored}
+                    rec.get("original_name") or rec["name"]) not in self.ignored
+                and str(addr).strip().lower() not in ignored_lower}

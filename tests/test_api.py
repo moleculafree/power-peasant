@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import bms_ble
+import advert_log
 import pp_monitor as pq
 import raw_log
 
@@ -321,6 +322,113 @@ class DeviceApiTest(ApiTestCase):
         self.assertTrue(data["hidden"])
         self.assertIn("aa", pq.REGISTRY.devices)
         self.assertIn("aa", pq.get_config()["ui"]["hiddenDevices"])
+
+    def _forget_fixture(self, address="AA:BB", name="A", base="P-123",
+                        other="CC:DD", other_name="C"):
+        root = Path(pq.DATA_DIR)
+        logger = pq.CsvLog(root / "csv" / f"{base}.csv")
+        logger.append({
+            "pack_mv": 13200, "current_a": 1.0, "power_w": 13.2,
+            "soc": 50, "remaining_ah": 50, "fcc_ah": 100,
+            "cells_mv": [3300] * 4,
+        }, 100.0)
+        raw = raw_log.RawJournal(root / "raw")
+        self.assertTrue(raw.append(base, 100.0, "pq", b"frame"))
+        self.assertTrue(raw.append("OTHER", 100.0, "pq", b"other"))
+        adv = advert_log.AdvertJournal(root / "adv")
+        now = time.time()
+        self.assertTrue(adv.append({"address": address, "name": name}, now))
+        self.assertTrue(adv.append({"address": other, "name": other_name}, now))
+        pq.REGISTRY.devices[address] = {
+            "name": name, "original_name": base, "log_name": base,
+            "manual": True, "updated": 100.0, "shared": False,
+            "logger": logger,
+        }
+        pq.REGISTRY.saved[address] = {
+            "name": name, "original_name": base, "log_name": base,
+            "manual": True,
+        }
+        pq.REGISTRY.last_values[address] = {
+            "name": name, "updated": 100.0, "data": {"soc": 50},
+        }
+        pq.SCAN_SERVICE.seen[address] = {"address": address, "name": base}
+        pq.GROUPS_SERVICE.groups[:] = [pq.make_group({
+            "id": "g", "name": "Bank", "mode": "parallel",
+            "members": [address, "CC:DD"],
+        })]
+        return root, raw, adv
+
+    def test_forget_removes_device_from_available_but_keeps_history_by_default(self):
+        root, _raw, _adv = self._forget_fixture()
+        csv_files = list((root / "csv").glob("P-123-*.csv"))
+        self.assertTrue(csv_files)
+
+        status, data = self.post("/api/devices/forget", {"address": "AA:BB"})
+
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["forgotten"])
+        self.assertNotIn("AA:BB", pq.REGISTRY.devices)
+        self.assertNotIn("AA:BB", pq.REGISTRY.saved)
+        self.assertNotIn("AA:BB", pq.REGISTRY.last_values)
+        self.assertNotIn("AA:BB", pq.SCAN_SERVICE.seen)
+        self.assertIn("AA:BB", pq.REGISTRY.ignored)
+        self.assertIn("P-123", pq.REGISTRY.ignored)
+        self.assertIn("A", pq.REGISTRY.ignored)
+        self.assertNotIn("AA:BB", pq.get_config()["ui"]["hiddenDevices"])
+        self.assertEqual(pq.GROUPS_SERVICE.groups[0]["members"], ["CC:DD"])
+        self.assertEqual(pq.restored_records(), {})
+        for path in csv_files:
+            self.assertTrue(path.exists())
+        # The default keeps telemetry and journals; only the ignored marker
+        # removes the battery from Available.
+        rows = []
+        for path in (root / "raw").glob("P-123-*.bin"):
+            rows.extend(raw_log.RawJournal.records(path))
+        self.assertEqual(len(rows), 1)
+        adv_rows = []
+        adv_reader = advert_log.AdvertJournal(root / "adv")
+        for path in (root / "adv").glob("*.jsonl"):
+            adv_rows.extend(adv_reader.records(path))
+        self.assertEqual(len(adv_rows), 2)
+
+    def test_forget_can_delete_telemetry_history_and_journals(self):
+        from storage import SqliteStorage
+        root, raw, adv = self._forget_fixture("CC:DD", "C", "R-1",
+                                              other="DD:EE", other_name="D")
+        store = SqliteStorage(pq.local_database_path())
+        sid = store.series("R-1")
+        store.append(sid, {"pack_mv": 13200, "current_a": 1.0,
+                           "power_w": 13.2, "soc": 50}, 100.0)
+        store.close_all()
+
+        with mock.patch.object(pq, "raw_journal", return_value=raw), \
+                mock.patch.object(pq, "ADV_JOURNAL", adv):
+            status, data = self.post("/api/devices/forget", {
+                "address": "CC:DD", "deleteHistory": True, "deleteRaw": True})
+
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertGreaterEqual(data["history"]["csv"], 1)
+        self.assertEqual(data["history"]["sqlite"], 1)
+        self.assertTrue(data["raw"])
+        self.assertEqual(data["raw"]["raw"], 1)
+        self.assertEqual(data["raw"]["adv"], 1)
+        self.assertFalse(list((root / "csv").glob("R-1-*.csv")))
+        check = SqliteStorage(pq.local_database_path())
+        try:
+            self.assertIsNone(check.find_series("R-1"))
+        finally:
+            check.close_all()
+        kept_raw = []
+        for path in (root / "raw").glob("OTHER-*.bin"):
+            kept_raw.extend(raw_log.RawJournal.records(path))
+        self.assertEqual(len(kept_raw), 1)
+        kept_adv = []
+        adv_reader = advert_log.AdvertJournal(root / "adv")
+        for path in (root / "adv").glob("*.jsonl"):
+            kept_adv.extend(adv_reader.records(path))
+        self.assertEqual([row["address"] for row in kept_adv], ["DD:EE"])
 
     def test_add_registers_the_scanned_device(self):
         target = {"address": "aa", "name": "A", "rssi": -50,

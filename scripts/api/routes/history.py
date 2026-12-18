@@ -74,11 +74,17 @@ class HistoryRoutes:
             full_lookup = self.device_lookup(merge=merge, service=service,
                                              logical=logical)
             scan_items = []
+            ignored = self.ignored()
+            ignored_lower = {str(x).strip().lower() for x in ignored}
             for it in self.scan_air_items():
                 e = devices.get(it["address"])
                 scan_items.append({
                     **it, "known": bool(e),
-                    "ignored": self.registry.display_name(it["name"]) in self.ignored(),
+                    "ignored": (
+                        str(it.get("address") or "").strip().lower() in ignored_lower
+                        or self.registry.display_name(it["name"]) in ignored
+                        or str(it.get("name") or "").strip() in ignored
+                    ),
                     "connected": bool(e and e.get("connected")),
                     "label": (e.get("name") if e else None)})
             seen = self.scan_seen_rows()

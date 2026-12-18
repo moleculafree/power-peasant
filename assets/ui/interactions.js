@@ -238,6 +238,7 @@ $('tokenclose').onclick = () => $('tokenmodal').classList.remove('show');
 $('bserver').onchange = () => { syncScanButtons(); renderBatteryList(); };
 $('devsave').onclick = saveDevice;
 $('devdel').onclick = deleteDevice;
+$('devforget').onclick = forgetDevice;
 $('devrebuild').onclick = openRebuild;
 $('devcancel').onclick = closeDevice;
 $('devclose').onclick = closeDevice;

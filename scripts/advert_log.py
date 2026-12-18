@@ -16,6 +16,7 @@ does not expose the raw AD structure on every platform, so ``raw_hex`` may be
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -82,6 +83,7 @@ class AdvertJournal:
         self.dir = Path(directory)
         self.dir.mkdir(parents=True, exist_ok=True)
         self._last_prune = 0.0
+        self._lock = threading.Lock()
 
     def path_for(self, ts: float | None = None) -> Path:
         return self.dir / f"{_day(ts if ts is not None else time.time())}{SUFFIX}"
@@ -91,7 +93,7 @@ class AdvertJournal:
         if not row["address"]:
             return False
         try:
-            with self.path_for(ts).open("a", encoding="utf-8") as fh:
+            with self._lock, self.path_for(ts).open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
                 fh.write("\n")
         except OSError as exc:
@@ -102,6 +104,58 @@ class AdvertJournal:
 
     def files(self) -> list[Path]:
         return sorted(self.dir.glob(f"*{SUFFIX}"))
+
+    def purge_address(self, address: str) -> int:
+        """Remove every journal record for one battery address.
+
+        Used by the explicit "forget battery" option. Day files are rewritten
+        atomically (unknown/non-JSON lines are preserved as-is); a file that
+        becomes empty is removed.
+        """
+        target = str(address or "").strip().lower()
+        if not target:
+            return 0
+        removed = 0
+        with self._lock:
+            for path in self.files():
+                try:
+                    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+                except OSError:
+                    continue
+                kept = []
+                file_removed = 0
+                for line in lines:
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        kept.append(line)
+                        continue
+                    if (isinstance(row, dict) and
+                            str(row.get("address") or "").strip().lower() == target):
+                        file_removed += 1
+                    else:
+                        kept.append(line)
+                if not file_removed:
+                    continue
+                removed += file_removed
+                tmp = path.with_name(path.name + ".purge")
+                try:
+                    if kept:
+                        tmp.write_text("".join(kept), encoding="utf-8")
+                        tmp.replace(path)
+                    else:
+                        path.unlink(missing_ok=True)
+                        try:
+                            tmp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                except OSError as exc:
+                    print(f"[-] adv journal purge: {exc}")
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        return removed
 
     def records(self, path: Path) -> Iterator[dict]:
         try:

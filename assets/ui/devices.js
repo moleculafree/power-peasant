@@ -71,7 +71,7 @@ function batteryCandidates(){
       });
     });
   });
-  return [...map.values()].sort((a,b) =>
+  return [...map.values()].filter(c => !c.ignored).sort((a,b) =>
     (b.in_air?1:0)-(a.in_air?1:0) || (b.rssi||-999)-(a.rssi||-999));
 }
 
@@ -288,6 +288,7 @@ function openDevice(x){
     : `<span class="mut">—</span>`;
   $('devsave').style.display = remote ? 'none' : '';
   $('devsave').disabled = false;
+  $('devforget').style.display = remote ? 'none' : '';
   $('devmodal').classList.add('show');
   setTimeout(() => { if(!remote) $('devname').focus(); }, 50);
 }
@@ -378,6 +379,36 @@ async function deleteDevice(){
     closeDevice();
     sel = null;
     await poll();
+  } else {
+    showToast(t('viewSaveFailed'), true);
+  }
+}
+
+// ---- forget battery (permanent removal from the dashboard and Available) ----
+async function forgetDevice(){
+  const x = editingDevice;
+  if(!x || x.remote || (x.server || 'local') !== 'local') return;
+  const addr = deviceRawId(x);
+  const name = x.name || addr;
+  const answer = await askConfirmExtra(
+    t('forgetBatteryTitle'),
+    t('forgetBatteryText', {name}),
+    t('forgetBatteryAction'),
+    t('forgetDeleteHistory'),
+    t('forgetDeleteRaw'));
+  if(!answer || !answer.ok) return;
+  const res = await postJson('/api/devices/forget', {
+    address: addr,
+    deleteHistory: !!answer.extra,
+    deleteRaw: !!answer.extra2
+  });
+  if(res.ok && res.data && res.data.ok){
+    forgetChartView(x.id);
+    forgetChartView(addr);
+    closeDevice();
+    sel = null;
+    await poll();
+    showToast(t('batteryForgotten', {name}));
   } else {
     showToast(t('viewSaveFailed'), true);
   }

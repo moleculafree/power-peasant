@@ -178,7 +178,12 @@ class DecodeTest(unittest.TestCase):
         self.assertEqual(d["cycles"], 12)
         self.assertEqual(d["discharged_ah"], 345)
         self.assertEqual(d["balance_cells"], [1, 3])
+        self.assertTrue(d["balancing"])
         self.assertEqual(d["state"], "charging")
+
+    def test_balancing_flag_follows_the_balance_mask(self):
+        self.assertFalse(pqp.decode(make_frame(balance_mask=0))["balancing"])
+        self.assertTrue(pqp.decode(make_frame(balance_mask=0b100))["balancing"])
 
     def test_zero_cell_terminates_list(self):
         d = pqp.decode(make_frame(cells=(3300, 0, 3290, 3305)))

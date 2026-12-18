@@ -180,8 +180,9 @@ class BleService:
         else:
             original = self.app.registry.display_name(seen_name or saved_original or raw_name)
         original = original or public
-        for known in {public, original}:
-            if known in self.app.REGISTRY.ignored:
+        seen_raw = (self.app.SCAN_SERVICE.seen.get(address) or {}).get('name')
+        for known in {public, original, address, raw_name, seen_name, seen_raw}:
+            if known and known in self.app.REGISTRY.ignored:
                 with self.app.LOCK:
                     self.app.REGISTRY.ignored.discard(known)
                 self.app.save_ignored()

@@ -217,6 +217,13 @@ class RestoredRecordsTest(unittest.TestCase):
         pq.REGISTRY.ignored.add("P-12345")
         self.assertEqual(pq.restored_records(), {})
 
+    def test_forgotten_battery_address_is_not_restored(self):
+        pq.REGISTRY.saved["AA:BB"] = {"name": "My bank", "manual": True}
+        pq.REGISTRY.last_values["AA:BB"] = {
+            "name": "My bank", "updated": 123.0, "data": {"soc": 55}}
+        pq.REGISTRY.ignored.add("aa:bb")
+        self.assertEqual(pq.restored_records(), {})
+
     def test_saved_device_keeps_original_name_and_log(self):
         pq.REGISTRY.saved["AA:BB"] = {
             "name": "My bank", "original_name": "R-12280BNN200-B00143",

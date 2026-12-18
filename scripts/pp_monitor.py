@@ -2510,6 +2510,172 @@ def delete_group_permanent(gid: str) -> bool:
     return True
 
 
+def _forget_device_csv_history(base: str) -> int:
+    """Delete CSV history files for one series base (active + backups)."""
+    if not base:
+        return 0
+    dirs = set(_csv_roots())
+    try:
+        dirs.add(csv_backup_dir())
+    except OSError:
+        pass
+    try:
+        for backup in DATA_DIR.glob("backup-*"):
+            if backup.is_dir():
+                dirs.add(backup)
+    except OSError:
+        pass
+    removed = 0
+    for directory in dirs:
+        try:
+            for path in directory.iterdir():
+                if path.is_file() and _csv_name_matches(path.name, base):
+                    path.unlink(missing_ok=True)
+                    removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def _forget_device_history(base: str) -> dict:
+    """Delete telemetry history for one battery base (CSV and SQLite)."""
+    removed = {"csv": _forget_device_csv_history(base), "sqlite": 0}
+    store = local_storage()
+    if store is not None and hasattr(store, "drop_series"):
+        try:
+            if store.drop_series(base):
+                removed["sqlite"] += 1
+        except Exception:
+            pass
+    # The SQLite database may exist from an earlier backend choice; remove the
+    # series there too so switching storage cannot resurrect the history.
+    try:
+        db_path = local_database_path()
+        active_path = getattr(store, "path", None) if store is not None else None
+        if db_path.is_file() and (active_path is None or
+                                  Path(active_path) != Path(db_path)):
+            from storage import SqliteStorage
+            extra = SqliteStorage(db_path)
+            try:
+                if extra.drop_series(base):
+                    removed["sqlite"] += 1
+            finally:
+                extra.close_all()
+    except Exception:
+        pass
+    clear_history_cache()
+    return removed
+
+
+def _forget_device_raw(base: str, address: str) -> dict:
+    """Delete diagnostic raw frames and advertisement records for one battery."""
+    removed = {"raw": 0, "adv": 0}
+    try:
+        journal = raw_journal()
+        if journal is not None:
+            removed["raw"] = int(journal.purge(base, 0.0, 9e12) or 0)
+    except Exception as exc:
+        print(f"[-] forget raw journal: {exc}")
+    try:
+        if ADV_JOURNAL is not None:
+            removed["adv"] = int(ADV_JOURNAL.purge_address(address) or 0)
+    except Exception as exc:
+        print(f"[-] forget adv journal: {exc}")
+    return removed
+
+
+def forget_device(addr: str, delete_history: bool = False,
+                  delete_raw: bool = False) -> dict:
+    """Permanently forget a local battery.
+
+    Always removes it from the dashboard registry, hidden list, groups, scan
+    history and marks it ignored so it is not offered in "Available".  Stored
+    telemetry history and raw/adv journals are deleted only when requested.
+    """
+    address = str(addr or "").strip()
+    if not address:
+        return {"ok": False, "error": "address is required"}
+    with LOCK:
+        key = next((k for k in REGISTRY.devices
+                    if str(k).lower() == address.lower()), None)
+        if key is None:
+            return {"ok": False, "error": "unknown device"}
+        entry = REGISTRY.devices.get(key) or {}
+        label = str(entry.get("name") or key)
+        original = str(entry.get("original_name") or label)
+        logger = entry.get("logger")
+        base = (getattr(logger, "base", None)
+                or _sanitize_csv_name(original or label))
+        saved = REGISTRY.saved.get(key) or {}
+        last_rec = REGISTRY.last_values.get(key) or {}
+        seen_key = next((k for k in SCAN_SERVICE.seen
+                         if str(k).lower() == str(key).lower()), None)
+        seen_rec = SCAN_SERVICE.seen.get(seen_key) if seen_key is not None else None
+        names = {str(key), address, label, original}
+        for rec in (entry, saved, last_rec, seen_rec or {}):
+            for field in ("name", "original_name", "log_name"):
+                value = rec.get(field) if isinstance(rec, dict) else None
+                if value:
+                    names.add(str(value).strip())
+        if seen_rec and seen_rec.get("name"):
+            names.add(registry.display_name(seen_rec.get("name")))
+        names = {name for name in names if name}
+        task = entry.get("task")
+        REGISTRY.devices.pop(key, None)
+        REGISTRY.saved.pop(key, None)
+        REGISTRY.last_values.pop(key, None)
+        REGISTRY.ignored.update(names)
+        if seen_key is not None:
+            SCAN_SERVICE.seen.pop(seen_key, None)
+        lowered = {name.lower() for name in names}
+        groups_changed = False
+        for g in GROUPS_SERVICE.groups:
+            members = list(g.get("members") or [])
+            kept = [m for m in members
+                    if str(m).strip().lower() not in lowered]
+            if len(kept) != len(members):
+                g["members"] = kept
+                groups_changed = True
+        if groups_changed:
+            try:
+                for g in GROUPS_SERVICE.groups:
+                    g["data"] = aggregate(g, device_lookup(
+                        merge=merge_same_device()))
+            except Exception:
+                pass
+            group_payload = groups_payload()
+        else:
+            group_payload = None
+    if task is not None and not getattr(task, "done", lambda: True)():
+        try:
+            cancel = getattr(task, "cancel", None)
+            if cancel is not None:
+                cancel()
+        except Exception:
+            pass
+    try:
+        set_device_hidden(key, False)
+    except Exception:
+        pass
+    if group_payload is not None:
+        save_groups_file(group_payload)
+    save_known_devices(force=True)
+    save_last_values(force=True)
+    save_ignored()
+    try:
+        SCAN_SERVICE.save_seen(force=True)
+    except Exception:
+        pass
+    history_removed = _forget_device_history(base) if delete_history else {}
+    raw_removed = _forget_device_raw(base, key) if delete_raw else {}
+    log_event(f"{label}: forgotten" +
+              (" (telemetry history removed)" if delete_history else "") +
+              (" (raw/adv journals removed)" if delete_raw else ""),
+              LOG_MISC)
+    return {"ok": True, "label": label, "history": history_removed,
+            "raw": raw_removed}
+
+
 def restore_group(gid: str) -> bool:
     return set_group_hidden(gid, False)
 
@@ -4279,6 +4445,7 @@ DEVICE_ROUTES = DeviceRoutes(
     save_known_devices=lambda force=False: save_known_devices(force=force),
     pause_device=lambda addr: pause_device(addr),
     resume_device=lambda addr: resume_device(addr),
+    forget_device=lambda addr, **kw: forget_device(addr, **kw),
     finite_float=lambda value: _finite_float(value),
     server_by_id=lambda sid: server_by_id(sid),
     remote_base=lambda srv: remote_base(srv),
@@ -4682,6 +4849,9 @@ class Handler(BaseHandler):
 
     def _post_devices_remove(self, url, q):
         DEVICE_ROUTES.remove(self)
+
+    def _post_devices_forget(self, url, q):
+        DEVICE_ROUTES.forget(self)
 
     def _post_devices_update(self, url, q):
         DEVICE_ROUTES.update(self)

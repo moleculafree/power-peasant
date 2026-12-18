@@ -379,7 +379,8 @@ Host: 127.0.0.1:8791
         "protect": "00000000",
         "failure": "000000",
         "balance_mask": 0,
-        "balance_cells": []
+        "balance_cells": [],
+        "balancing": false
       },
       "server": "local",
       "server_name": "Local"
