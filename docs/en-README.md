@@ -225,19 +225,19 @@ instead, with a hint to add a remote server. Name fragments on the command line
 Known batteries can be edited with **✎ Edit** in the header: the public name and
 **Shared access** are saved in one dialog. **Battery details** shows the original BMS name
 (read-only), the MAC, status and server. Renaming the public name does not change the
-CSV/history files: they keep the original name. **Delete** in the
+CSV/history files: they keep the original name. **Remove from dashboard** in the
 same dialog hides the battery from the main page only - monitoring, group
-membership, CSV data and history are not changed. The button is labelled
-**Remove from dashboard**; **Forget…** in the same dialog removes the battery
-permanently from the dashboard and from the **Available** list. Telemetry
+membership, CSV data and history are not changed; **Forget…** in the same dialog
+removes the battery permanently from the dashboard and from the **Available** list. Telemetry
 history and diagnostic journals are kept by default; separate optional
 checkboxes delete CSV/SQLite history and raw/adv journals. If the
 battery is shared, hiding can also revoke shared access; otherwise sharing
 stays on and other hubs keep seeing it. Restore a hidden battery via **＋ Battery**
 (hidden local batteries are listed there; press **＋ Add** to bring one back).
 The status dot next to a battery shows charge/discharge by its orbit; while
-cells are balancing its outer ring is split into four coloured segments.
-Shared chips show a **⇄** icon after the SOC value.
+cells are balancing its outer ring is split into four coloured segments and
+makes full smooth turns (polling refreshes keep the current angle instead of
+restarting the ring). Shared chips show a **⇄** icon after the SOC value.
 
 ## Multiple servers
 

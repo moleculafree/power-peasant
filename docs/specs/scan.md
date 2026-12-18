@@ -290,6 +290,10 @@ Notes:
 - remote rows are tagged with `server`, `server_name`, `uid`;
 - `known` means the row is a battery added on the viewer’s dashboard for that
   server;
+- `ignored` is true when the row’s address or display/raw name is in the local
+  ignored set written by `POST /api/devices/forget`; forgotten batteries remain
+  in discovery history but are not offered in **Available** until explicitly
+  added again;
 - Android 0.1.15+ implements `/api/scan`, `/api/scan/clear` and
   `/api/scan/history`.
 

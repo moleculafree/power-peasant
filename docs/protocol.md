@@ -65,6 +65,10 @@ history is checked on its first connection instead.
 | `[100..103]` | total discharged, Ah |
 | `[104]` | checksum (sum of bytes 0..103 mod 256) |
 
+The decoded dashboard payload also carries the normalized boolean `balancing`:
+true when any bit in `[84..87]` belongs to a present cell (see
+[`protocols.md`](protocols.md)).
+
 ### Status block and the discharge switch
 
 The vendor does not document `[68..71]`; community decoders call it the

@@ -411,7 +411,8 @@ Host: 127.0.0.1:8791
             "current_a": -11.27,
             "soc": 87,
             "remaining_ah": 88.37,
-            "stale": false
+            "stale": false,
+            "balancing": false
           },
           {
             "name": "B02556",
@@ -421,7 +422,8 @@ Host: 127.0.0.1:8791
             "current_a": -10.48,
             "soc": 90,
             "remaining_ah": 90.8,
-            "stale": false
+            "stale": false,
+            "balancing": false
           }
         ],
         "members_total": 2,
@@ -437,7 +439,8 @@ Host: 127.0.0.1:8791
         "remaining_ah": 179.17,
         "fcc_ah": 201.09,
         "time_empty_sec": 29651.6,
-        "time_full_sec": null
+        "time_full_sec": null,
+        "balancing": false
       }
     }
   ],
@@ -449,6 +452,7 @@ Host: 127.0.0.1:8791
         "name": "12100BNNA70-B01607",
         "rssi": -61,
         "known": true,
+        "ignored": false,
         "label": "B01607",
         "connected": true,
         "in_air": true,
@@ -485,6 +489,15 @@ Host: 127.0.0.1:8791
   "uptime": 294.5
 }
 ```
+
+Field notes:
+
+- `balancing` is a normalized boolean on batteries, group members and group
+  aggregates: true while any present cell balances (PQ/JBD derive it from their
+  balance mask; JK02 reports only the aggregate `balancingAction`, at S140/S172);
+- `ignored` is true when the address or stored name is in the local ignored set
+  written by `POST /api/devices/forget`; forgotten rows stay in scan history but
+  are filtered from **Available** until explicitly added again.
 
 ### Request — hub shared view
 

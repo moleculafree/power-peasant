@@ -18,6 +18,8 @@
 | Driver registry (auto-discovery) | [`scripts/protocols/registry.py`](../scripts/protocols/registry.py) | `base.py`, every driver module in `scripts/protocols/` |
 | Power Queen / Redodo / LiTime driver | [`scripts/protocols/pq.py`](../scripts/protocols/pq.py) | `base.py` |
 | JBD / Jiabaida driver | [`scripts/protocols/jbd.py`](../scripts/protocols/jbd.py) | `base.py` |
+| JK / Jikong BLE JK02 driver (read-only) | [`scripts/protocols/jk.py`](../scripts/protocols/jk.py) | `base.py` |
+| BLUETTI recognition-only | [`scripts/protocols/bluetti.py`](../scripts/protocols/bluetti.py) | `base.py` |
 | Orchestration / composition root | [`scripts/pp_monitor.py`](../scripts/pp_monitor.py) | `app_context`, services, `api.router` |
 | Runtime entrypoint | [`scripts/runtime.py`](../scripts/runtime.py) | `pp_monitor`, `desktop` |
 | Service context | [`scripts/app_context.py`](../scripts/app_context.py) (`AppContext`) | `journal`, `devices`, `scan_service` |
@@ -58,7 +60,7 @@ migrated. Services own their state and locks:
 
 - [`Journal`](../scripts/journal.py) — event ring and JSONL persistence.
 - [`DeviceRegistry`](../scripts/devices.py) — devices, saved addresses, last
-  frames and ignored names; persistence and restore records.
+  frames and ignored addresses/names; persistence and restore records.
 - [`ScanService`](../scripts/scan_service.py) — radio scans, seen history,
   Bluetooth status and scan/config JSON persistence.
 - [`GroupService`](../scripts/group_service.py) — group list, aggregation,
@@ -154,6 +156,10 @@ Merged sources are described in
   (`device_sources`, `source_idents`, `group_history_sources`) over the shared
   [`DeviceSource`](../scripts/device_merge.py) model. HTTP routes do not decide
   merge mode per projection.
+- **Cell table and tooltips**: the cells table shows voltage in V through
+  `ValueFormat.voltage`; the same value in mV (`ValueFormat.millivolts`) is the
+  hover `title` tooltip, not a separate column. Android mirrors this with a
+  long-press tooltip ([`README.md`](../../power-peasant-android/README.md)).
 - **Docs** for the wire contract remain in [`specs/history.md`](specs/history.md).
 
 ## Single source of truth for visibility
@@ -185,17 +191,24 @@ next column; when the columns no longer fit, horizontal scrolling turns on
 automatically. Scrollbars reuse the global colours. Card SOC
 and time colours follow `ui.colors.socCharge`, `socDischarge` and `socIdle` from
 Settings. Choices are stored in `localStorage` (`pp_chip_style`,
-`pp_chip_height`). The status dot gains an SOC-coloured ring whenever the
-battery/group is live: green while charging (clockwise), orange while
-discharging (counter-clockwise) and grey while idle (static). Ring colours come
-from `ui.colors.socCharge`, `socDischarge` and `socIdle`, so they always match
-the SOC text in cards. The same ring is shown next to the selected entity in the
+`pp_chip_height`). The status dot gains an SOC-coloured ring whenever the battery/group is live:
+green while charging (clockwise), orange while discharging (counter-clockwise)
+and grey while idle (static). Ring colours come from `ui.colors.socCharge`,
+`socDischarge` and `socIdle`, so they always match the SOC text in cards. When
+`data.balancing` is active (normalized from the PQ/JBD cell masks or JK
+`balancingAction`; groups inherit it from any balancing member), the outer ring
+is split into four coloured segments (blue/green/orange/red) rotating clockwise
+at 2.4 s per turn. The selected entity's header dot updates its class only when
+it changes, and recreated chip/member dots are phase-locked to wall-clock time
+via `--pp-spin-delay` ([`boot.js`](../assets/ui/boot.js)), so the 1 s dashboard
+poll never restarts the orbit mid-turn; `will-change: transform` keeps the
+rotation composited. The same ring is shown next to the selected entity in the
 dashboard header, and the live freshness badge under the chart pulses. Stale
-entries and `prefers-reduced-motion` keep the static dot; offline dots use
-`ui.colors.offline`. Factory-default colours are resolved through the active
-theme, so the light theme uses its darker SOC/offline variants; a colour
-customised in Settings is written inline and therefore looks the same in both
-themes.
+entries show no animated ring; `prefers-reduced-motion` keeps a static ring.
+Offline dots use `ui.colors.offline`. Factory-default colours are resolved
+through the active theme, so the light theme uses its darker SOC/offline
+variants; a colour customised in Settings is written inline and therefore looks
+the same in both themes.
 
 Storage ownership:
 
