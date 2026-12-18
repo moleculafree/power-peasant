@@ -415,6 +415,22 @@ function dotMotionClass(x, active){
     : (state === 'soc-discharge' ? ' orbit-discharge' : ' orbit-idle');
 }
 
+/**
+ * Phase-lock a recreated dot ring to its wall-clock rotation. Chips and group
+ * rows are rebuilt on every poll; a negative delay keeps the new pseudo-element
+ * at the same angle instead of restarting the orbit from zero.
+ */
+function dotSpinStyle(motion, nowMs){
+  if(!motion || motion === ' orbit-idle') return '';
+  const duration = motion === ' orbit-balance' ? 2400 : 1100;
+  const now = Number.isFinite(nowMs)
+    ? nowMs
+    : (typeof performance !== 'undefined' && performance.now
+       ? performance.now() : Date.now());
+  const delay = -((now % duration) / 1000);
+  return ` style="--pp-spin-delay:${delay}s"`;
+}
+
 function chip(x){
   const st = connState(x);
   const on = st === 'live';
@@ -443,8 +459,9 @@ function chip(x){
     : null;
   const time = te ? fmtDuration(te.sec) : '--';
   const socState = socStateClass(x);
+  const dotMotion = dotMotionClass(x, on);
   return `<div class="chip ${x.kind==='group'?'grp':''} ${x.id===sel?'sel':''} ${has&&!on?'stale':''} ${socState}" data-id="${x.id}" aria-busy="${st==='connecting'}" title="${esc(title)}">
-    <span class="dot ${dotState}${dotMotionClass(x, on)}"></span>
+    <span class="dot ${dotState}${dotMotion}"${dotSpinStyle(dotMotion)}></span>
     <span class="nm" title="${esc(name)}">${short}${cap ? ' <span class="cap">'+cap+'</span>' : ''}</span>${serverBadge(x)}
     <span class="cardmetrics"><span>${pack}</span><span>${current}</span><span>${power}</span></span>
     <span class="cardstate"><span class="soc">${has ? ValueFormat.soc(x.data.soc)+'%' : '--'}</span><span class="cardtime">${time}</span></span>

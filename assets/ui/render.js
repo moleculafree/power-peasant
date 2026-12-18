@@ -12,7 +12,8 @@ function render(){
   const g = isGroup(x);
   const dotState = (serverDown || st === 'offline') ? 'off'
     : (on ? 'on' : (st === 'paused' ? 'paused' : 'wait'));
-  $('dot').className = `dot ${dotState}${dotMotionClass(x, on)}`;
+  const dotClass = `dot ${dotState}${dotMotionClass(x, on)}`;
+  if($('dot').className !== dotClass) $('dot').className = dotClass;
   const pageTitle = x ? (isGroup(x) && capLabel(x) ? `${x.name} · ${capLabel(x)}` : x.name) : 'Power Peasant';
   $('name').textContent = (x && x.remote) ? `${pageTitle} · ${x.server_name || x.server}` : pageTitle;
   $('edit').style.display = x ? '' : 'none';

@@ -70,7 +70,8 @@ padding:5px 8px;font-size:13px;outline:none;cursor:pointer}
 .dot.orbit-charge::after,
 .dot.orbit-discharge::after,
 .dot.orbit-idle::after{content:"";position:absolute;inset:-4px;
- border:2px solid transparent;border-radius:50%;animation:pp-spin 1.1s linear infinite}
+ border:2px solid transparent;border-radius:50%;animation:pp-spin 1.1s linear infinite;
+ animation-delay:var(--pp-spin-delay,0s);will-change:transform}
 .dot.orbit-charge::after{border-top-color:var(--soc-charge);
  border-right-color:var(--soc-charge)}
 .dot.orbit-discharge::after{border-top-color:var(--soc-discharge);
@@ -81,7 +82,8 @@ padding:5px 8px;font-size:13px;outline:none;cursor:pointer}
  var(--org) 0 75%,var(--red) 0 100%);
  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px));
  mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px));
- animation:pp-spin 2.4s linear infinite}
+ animation:pp-spin 2.4s linear infinite;animation-delay:var(--pp-spin-delay,0s);
+ will-change:transform}
 @keyframes pp-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){
  .dot.orbit-charge::after,

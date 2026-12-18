@@ -259,7 +259,7 @@ function memberRow(m){
        data-known="${known ? 1 : 0}" data-server="${esc(m.server || 'local')}"
        data-name="${esc(m.name || '')}"
        title="${has && !on ? esc(archiveTitle(m)) : ''}">
-    <div class="memcell"><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}${balanceClass}"></span><span class="memname" title="${esc(m.name || '')}">${esc(m.name || '')}</span>${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}${mergeBadge}</div>
+    <div class="memcell"><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}${balanceClass}"${dotSpinStyle(balanceClass)}></span><span class="memname" title="${esc(m.name || '')}">${esc(m.name || '')}</span>${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}${mergeBadge}</div>
     <div class="num">${has ? ValueFormat.voltage(m.pack_v)+' V' : '--'}</div>
     <div class="num">${has ? ValueFormat.current(m.current_a)+' A' : '--'}</div>
     <div class="num">${has ? ValueFormat.soc(m.soc)+' %' : '--'}</div>

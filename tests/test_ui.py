@@ -223,9 +223,14 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertIn("orbit-balance", motion)
         self.assertIn("data.balancing === true", function_body("isBalancingData"))
         self.assertIn("m.balancing", function_body("memberRow"))
+        self.assertIn("dotSpinStyle(dotMotion)", function_body("chip"))
+        self.assertIn("dotSpinStyle(balanceClass)", function_body("memberRow"))
+        self.assertIn("if($('dot').className !== dotClass)", function_body("render"))
         self.assertIn(".dot.orbit-balance::after", CSS)
         self.assertIn("conic-gradient", CSS)
         self.assertIn("mask:radial-gradient", CSS)
+        self.assertIn("animation-delay:var(--pp-spin-delay,0s)", CSS)
+        self.assertIn("will-change:transform", CSS)
         self.assertIn(".dot.orbit-balance::after{animation:none}", CSS)
 
     def test_cells_table_keeps_mv_as_a_tooltip_not_a_column(self):

@@ -18,8 +18,9 @@ const hasData = x => !!(x && x.data
   && (x.data.pack_mv !== undefined || x.data.soc !== undefined));
 const helpers = new Function(
   'hasData', body('isBalancingData') + '\n' + body('isBalancingSource') + '\n'
-  + body('socStateClass') + '\n' + body('dotMotionClass')
-  + '\nreturn {socStateClass, dotMotionClass};')(hasData);
+  + body('dotMotionClass') + '\n' + body('dotSpinStyle') + '\n'
+  + body('socStateClass') + '\n'
+  + '\nreturn {socStateClass, dotMotionClass, dotSpinStyle};')(hasData);
 
 const assert = require('assert');
 const live = current => ({data: {pack_mv: 13000, current_a: current}});
@@ -42,5 +43,16 @@ assert.strictEqual(
   helpers.dotMotionClass({balancing: true}, true), ' orbit-balance');
 assert.strictEqual(
   helpers.dotMotionClass({data: {pack_mv: 13000, current_a: 1, balancing: true}}, false), '');
+assert.strictEqual(
+  helpers.dotSpinStyle(' orbit-balance', 1500),
+  ' style="--pp-spin-delay:-1.5s"');
+assert.strictEqual(
+  helpers.dotSpinStyle(' orbit-balance', 3900),
+  ' style="--pp-spin-delay:-1.5s"');
+assert.strictEqual(
+  helpers.dotSpinStyle(' orbit-charge', 550),
+  ' style="--pp-spin-delay:-0.55s"');
+assert.strictEqual(helpers.dotSpinStyle(' orbit-idle', 550), '');
+assert.strictEqual(helpers.dotSpinStyle('', 550), '');
 
 console.log('chip helpers: ok');
