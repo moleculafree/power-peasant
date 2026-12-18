@@ -180,7 +180,7 @@ Open **http://127.0.0.1:8791/**
   direction are counted, so an idle battery's Ah are not added until it starts
   delivering; a series group whose members report different currents shows a ⚠
   warning;
-- per-cell voltages (mV and V), delta max−min, balancing state;
+- per-cell voltages (V; millivolts are shown as a hover tooltip), delta max−min, balancing state;
 - the highest cell is green, the lowest is orange, a critically low cell (<3.05 V) is red;
 - for groups: pack spread between members;
 - remaining/full capacity, SOH, cycles, “total discharged” Ah (a lifetime BMS

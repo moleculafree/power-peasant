@@ -303,7 +303,7 @@ transform:translateY(1.5px) rotate(-135deg);transition:transform .15s}
 .block.min h2{margin-bottom:0}
 h2 .badge{text-transform:none;letter-spacing:0}
 .tbl{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.row{display:grid;grid-template-columns:74px 1fr 92px 76px;gap:10px;align-items:center;
+.row{display:grid;grid-template-columns:74px 1fr 92px;gap:10px;align-items:center;
 padding:11px 16px;border-top:1px solid var(--line)}
 .row.mem{grid-template-columns:1fr 78px 78px 64px 64px 58px;cursor:pointer}
 .row.mem:hover{background:var(--hover)}

@@ -130,7 +130,7 @@ function render(){
     } else {
       const max = Math.max(...cells), min = Math.min(...cells);
       $('cells').innerHTML = `<div class="row head"><div>#</div><div>${t('level')}</div>
-        <div class="num">${t('voltage')}</div><div class="num"><span class="unit">mV</span></div></div>` +
+        <div class="num">${t('voltage')}</div></div>` +
         cells.map((mv,i)=>cellRow(i,mv,min,max,(d.balance_mask>>i)&1)).join('');
       const dmv = d.delta_mv;
       $('delta').textContent = t('deltaVal', {v:dmv});

@@ -171,8 +171,7 @@ function cellRow(i, mv, min, max, balancing){
   return `<div class="row">
     <div>${t('cellN', {n:i+1})}${balancing ? ' <span class="badge ok">B</span>' : ''}</div>
     <div class="bar"><i style="width:${pct}%;background:${col}"></i></div>
-    <div class="num">${ValueFormat.voltage(v)} V</div>
-    <div class="num mut">${ValueFormat.millivolts(mv)} mV</div>
+    <div class="num" title="${ValueFormat.millivolts(mv)} mV">${ValueFormat.voltage(v)} V</div>
   </div>`;
 }
 

@@ -228,6 +228,15 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertIn("mask:radial-gradient", CSS)
         self.assertIn(".dot.orbit-balance::after{animation:none}", CSS)
 
+    def test_cells_table_keeps_mv_as_a_tooltip_not_a_column(self):
+        row = function_body("cellRow")
+        self.assertIn('title="${ValueFormat.millivolts(mv)} mV"', row)
+        self.assertNotIn("class=\"num mut\"", row)
+        self.assertNotIn("${ValueFormat.millivolts(mv)} mV</div>", row)
+        render = function_body("render")
+        self.assertNotIn('<div class="num"><span class="unit">mV</span></div>', render)
+        self.assertIn("grid-template-columns:74px 1fr 92px;", CSS)
+
     def test_clear_history_surfaces_remote_failures(self):
         self.assertIn("postJson('/api/scan/clear'", HTML)
         self.assertIn("scanClearFailed", HTML)
