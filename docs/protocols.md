@@ -30,6 +30,7 @@ class BmsProtocol(ABC):
     supports_version: bool
     supports_cells: bool    # cells arrive in a separate CELLS answer
     max_cells: int
+    recognition_only: bool = False  # label only: never probed or enrolled
 
     def matches_name(self, name: str) -> bool: ...
     def matches(self, adv: Advertisement) -> bool: ...
@@ -41,6 +42,12 @@ class BmsProtocol(ABC):
     def parse_version(self, frame: bytes) -> dict: ...
     def capabilities(self) -> dict: ...
 ```
+
+`recognition_only = True` marks a driver that labels matching advertisements
+(and supplies their display name/label) but is never a probe candidate, is never
+enrolled and gets no Connect action in the dashboard. BLUETTI is the current
+example: it is recognised by model+serial name, reports `supported: false` and
+has no data decoding yet.
 
 `parse_data()` must return the dashboard payload with at least:
 
@@ -101,15 +108,23 @@ drivers instead of running blind.
 ## Detection flow
 
 1. **Name/advertisement** — `registry.match_name()` / `registry.match_adv()`.
-   A driver may accept a known name prefix or a service UUID.
-2. **Candidate probe** — when a device is added manually while advertising,
-   `bms_ble.probe_any()` connects and asks each candidate for one data frame.
-   A driver that does not answer with a valid frame is rejected with
-   `unsupported protocol`.
+   A driver's `matches()` checks the raw advertisement name (known prefix or
+   model/serial pattern). A recognition-only match labels the device but is
+   never probed.
+2. **Candidate probe** — `registry.candidates(adv)` returns the name-matched
+   driver first (unless it is recognition-only), then — in id order — every
+   other driver whose service UUID is advertised, or all remaining drivers when
+   no service UUID is advertised. When a device is added manually while
+   advertising, `bms_ble.probe_any()` connects and asks each candidate for one
+   data frame. A failed or empty probe rejects the add instead of persisting a
+   guessed protocol.
 3. **Cache** — the winning `id` is stored in `devices.json` and in the scan history,
    so later starts do not probe again.
 
-An unknown `FFE0` device is never auto-enrolled: it has to answer the probe first.
+An unknown `FFE0`/`FF00` device with no name match is never auto-enrolled: it is
+still a service-UUID probe candidate (e.g. `jk`/`pq` for `FFE0`, `jbd` for
+`FF00`) and has to answer the probe first. Recognition-only names such as
+BLUETTI yield no candidates and stay visible as `supported: false`.
 
 ## Tests
 

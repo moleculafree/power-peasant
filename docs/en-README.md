@@ -54,11 +54,17 @@ Likely compatible, but not tested yet:
 - Starry Sea batteries with `S-…` / `SS-…` names;
 - 36 V and 48 V packs.
 
+Additional read-only drivers (outside the verified list above):
+
+- **JBD / Jiabaida** (`DD A5` register subset);
+- **JK / Jikong** BLE (`JK02_24S` / `JK02_32S`; JK04, RS485 and UART are not implemented);
+- **BLUETTI** power stations (model+serial name recognition only, no data decoding yet; they appear as not supported and have no Connect action).
+
 Batteries from other brands may use a different Bluetooth protocol and are not
 supported.
 
 Protocol details and the compatibility rules are in
-[protocol.md](protocol.md).
+[protocol.md](protocol.md) and [protocols.md](protocols.md).
 
 ## Requirements
 

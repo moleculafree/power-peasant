@@ -42,6 +42,8 @@ Likely compatible, but not tested yet:
 - **Starry Sea** batteries with `S-…` / `SS-…` names;
 - 36 V and 48 V packs.
 
+Additional read-only drivers: **JBD / Jiabaida** (`DD A5` register subset), **JK / Jikong** BLE (`JK02_24S` / `JK02_32S`; no JK04/RS485/UART), and **BLUETTI** power stations (name recognition only, no data decoding yet). See [docs/protocols.md](docs/protocols.md).
+
 
 ## Quick start from sources (linux/windows)
 

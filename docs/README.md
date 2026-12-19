@@ -46,6 +46,7 @@
 | Remote JSON transport | [`scripts/http_pool.py`](../scripts/http_pool.py) | `http.client` |
 | Dashboard | [`assets/ui/index.html`](../assets/ui/index.html) + [`assets/ui/*.js`](../assets/ui/) | HTTP API, [`assets/ui/i18n/uk.json`](../assets/ui/i18n/uk.json) |
 | Display precision | [`assets/ui/core.js`](../assets/ui/core.js) (`ValueFormat`) | Android [`ui/ValueFormat.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/ui/ValueFormat.kt) mirrors the names |
+| Protection/failure flags | [`assets/ui/core.js`](../assets/ui/core.js) (`BmsFlags`) + [`assets/ui/render.js`](../assets/ui/render.js) (`flagsHtml`) | Android [`ui/BmsFlags.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/ui/BmsFlags.kt) mirrors the PQ bit map; vectors in [`tests/flags_check.js`](../tests/flags_check.js) |
 | Tests | [`tests/`](../tests/) | `scripts/`, `assets/`, `packaging/` |
 | Browser smoke test | [`tests/test_e2e.py`](../tests/test_e2e.py) (optional) | real handler + headless Chromium (`playwright`) |
 | Chart behaviour harnesses | [`tests/chart_axis_check.js`](../tests/chart_axis_check.js), [`tests/zoom_check.js`](../tests/zoom_check.js) (run by [`tests/test_ui.py`](../tests/test_ui.py)) | Node.js ≥ 18; **skipped** when `node` is not on `PATH` |
@@ -150,6 +151,15 @@ Merged sources are described in
   [`ValueFormat.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/ui/ValueFormat.kt);
   parity values are fixed by [`value_format_check.js`](../tests/value_format_check.js)
   and `ValueFormatTest`.
+- **Protection/failure flags** live in [`BmsFlags`](../assets/ui/core.js): only
+  `protocol === "pq"` decodes the little-endian protection mask into named
+  flags; other protocols stay raw and `failure` is never bit-decoded.
+  [`flagsHtml`](../assets/ui/render.js) renders the `none` / warn protection /
+  red `F:<hex>` badges with raw-value tooltips (see
+  [`protocol.md`](protocol.md#protection-and-failure-flags)). Android mirrors
+  the decoder in [`ui/BmsFlags.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/ui/BmsFlags.kt);
+  shared vectors are in [`tests/flags_check.js`](../tests/flags_check.js) and
+  `BmsFlagsTest`.
 - **History reads** go through [`HistoryReader`](../scripts/history_service.py):
   chart, point, rows and CSV export share the merge/`scope=shared` policy.
 - **Canonical sources** are resolved once by [`HistoryService`](../scripts/history_service.py)

@@ -99,6 +99,7 @@ to `local`.
           "connected": true,
           "in_air": true,
           "bms": true,
+          "supported": true,
           "protocol": "pq",
           "protocol_label": "PQ",
           "bms_version": "1.4.0",
@@ -150,6 +151,19 @@ Status codes:
 
 Remote scanning requires `server.allowRemoteScan` on the target. A target with
 Bluetooth off returns `reason: "no_bluetooth"`.
+
+Scan item fields:
+
+- `bms` is `true` when the advertised name matches a driver or an advertised
+  service UUID belongs to a driver;
+- `protocol` / `protocol_label` come from the name match (`match_adv()`);
+- `supported` is `true` only when `protocol` resolves to a registered driver
+  that is not recognition-only. BLUETTI rows keep `bms: true`, get
+  `protocol: "bluetti"` and `supported: false`, stay visible in Air, and get no
+  Connect action. Unknown-name `FFE0`/`FF00` rows are `bms: true`,
+  `protocol: null`, `supported: false` and are probed by service UUID when the
+  API user calls `POST /api/devices`; the dashboard itself only offers Connect
+  when `protocol` is set and `supported !== false` (`supportsData`).
 
 ---
 
@@ -224,7 +238,7 @@ Query parameters:
 | `limit` | `50` | page size, clamped to `1..5000` |
 | `sort` | `last` | `name`, `addr`, `last`, `count` or `rssi` |
 | `dir` | `desc` | `asc` or `desc` |
-| `only` | `0` | `1`/`true`/`yes` keeps only BMS/known rows |
+| `only` | `0` | `1`/`true`/`yes` keeps rows that are `known` or whose raw name matches a protocol driver (`registry.match_name(name)`); service-only candidates with an unmatched name are excluded |
 
 ### Request
 
@@ -256,6 +270,7 @@ Host: 127.0.0.1:8791
       "connected": true,
       "in_air": true,
       "bms": true,
+      "supported": true,
       "protocol": "pq",
       "protocol_label": "PQ",
       "bms_version": "1.4.0",
@@ -296,6 +311,10 @@ Notes:
   added again;
 - Android 0.1.15+ implements `/api/scan`, `/api/scan/clear` and
   `/api/scan/history`.
+- `bms` is true when the name matches a driver or an advertised service belongs
+  to a driver; `supported` is true only when `protocol` resolves to a
+  non-recognition-only driver (`bms: true, supported: false` covers BLUETTI and
+  unknown-name service candidates).
 
 ## Raw advertisement data
 

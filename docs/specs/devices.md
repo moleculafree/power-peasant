@@ -50,7 +50,10 @@ rejected.
 }
 ```
 
-### Response — protocol not supported
+### Response — protocol not verified
+
+An in-air probe failed (or produced no candidate), or the device is not in air
+and has no protocol stored from an earlier scan. The battery is not added.
 
 ```json
 {
@@ -59,11 +62,20 @@ rejected.
 }
 ```
 
+A device that is not in air and has no stored protocol returns:
+
+```json
+{
+  "ok": false,
+  "error": "BMS protocol not detected; bring the battery into range"
+}
+```
+
 Status codes:
 
 | Code | Meaning |
 |---|---|
-| `200` | added, already present, or unverifiable protocol deferred |
+| `200` | added, already present, or rejected with `ok: false` because the protocol could not be verified |
 | `400` | remote server or invalid request |
 | `401` | token missing or invalid |
 | `404` | address is not in scan history and not known |
@@ -71,9 +83,16 @@ Status codes:
 
 Notes:
 
-- the server probes the BMS before adding when the device is in air;
-- if the protocol cannot be verified right now, the add is kept and the worker
-  checks later;
+- the server probes the BMS before adding when the device is in air: it builds
+  `registry.candidates(adv)` from the live advertisement (raw name + service
+  UUIDs) and calls `bms_ble.probe_any()`; an unknown `FFE0`/`FF00` device with no
+  name match is still probed by service UUID, while recognition-only drivers
+  such as BLUETTI are never candidates;
+- a failed or empty probe rejects the add (`ok: false`) instead of persisting a
+  guessed protocol; the user can retry once the battery answers;
+- when the device is not in air, no radio probe is performed: the add proceeds
+  only if the scan target already carries a stored `protocol`, and the worker
+  verifies/connects with it later; otherwise the add is rejected;
 - a device that is already registered is not duplicated.
 
 ---
