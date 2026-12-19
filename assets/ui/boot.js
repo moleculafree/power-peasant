@@ -389,8 +389,10 @@ function mergeTitle(x){
 }
 
 function socStateClass(x){
-  const current = Number(x && x.data && x.data.current_a);
-  if(!hasData(x) || !Number.isFinite(current)) return 'soc-idle';
+  // Group member rows carry current_a directly; devices wrap it in data.
+  const data = x && x.data ? x.data : x;
+  const current = Number(data && data.current_a);
+  if(!data || !Number.isFinite(current)) return 'soc-idle';
   if(current > 0.05) return 'soc-charge';
   if(current < -0.05) return 'soc-discharge';
   return 'soc-idle';

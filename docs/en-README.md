@@ -241,7 +241,7 @@ checkboxes delete CSV/SQLite history and raw/adv journals. If the
 battery is shared, hiding can also revoke shared access; otherwise sharing
 stays on and other hubs keep seeing it. Restore a hidden battery via **＋ Battery**
 (hidden local batteries are listed there; press **＋ Add** to bring one back).
-The status dot next to a battery shows charge/discharge by its orbit; while
+The status dot next to a battery or on a group member row shows charge/discharge by its orbit; while
 cells are balancing its outer ring is split into four coloured segments and
 makes full smooth turns (polling refreshes keep the current angle instead of
 restarting the ring). Shared chips show a **⇄** icon after the SOC value.

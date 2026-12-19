@@ -55,4 +55,16 @@ assert.strictEqual(
 assert.strictEqual(helpers.dotSpinStyle(' orbit-idle', 550), '');
 assert.strictEqual(helpers.dotSpinStyle('', 550), '');
 
+// Group member rows carry current_a/balancing directly (no data wrapper).
+const member = current => ({pack_v: 13.2, current_a: current});
+assert.strictEqual(helpers.socStateClass(member(1)), 'soc-charge');
+assert.strictEqual(helpers.socStateClass(member(-1)), 'soc-discharge');
+assert.strictEqual(helpers.socStateClass(member(0)), 'soc-idle');
+assert.strictEqual(helpers.socStateClass({}), 'soc-idle');
+assert.strictEqual(helpers.dotMotionClass(member(1), true), ' orbit-charge');
+assert.strictEqual(helpers.dotMotionClass(member(-1), true), ' orbit-discharge');
+assert.strictEqual(
+  helpers.dotMotionClass({...member(1), balancing: true}, true), ' orbit-balance');
+assert.strictEqual(helpers.dotMotionClass(member(1), false), '');
+
 console.log('chip helpers: ok');

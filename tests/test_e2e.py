@@ -466,6 +466,20 @@ class DashboardBrowserTest(unittest.TestCase):
         self.assertEqual(
             self.page.evaluate("() => navigator.clipboard.readText()"), A)
 
+    def test_group_member_dot_orbit(self):
+        self._load()
+        self.page.click(f'.chip[data-id="{GROUP_ID}"]')
+        self.page.wait_for_selector(".row.mem .dot", timeout=10000)
+        motion = self.page.evaluate(
+            "() => ['#dot', '.row.mem .dot'].map(sel => {"
+            " const el = document.querySelector(sel);"
+            " return {cls: el.className,"
+            " anim: getComputedStyle(el, '::after').animationName};"
+            "})")
+        for item in motion:
+            self.assertIn("orbit-discharge", item["cls"])
+            self.assertIn("pp-spin", item["anim"])
+
     def test_settings_merge_toggle_persists_and_updates_markers(self):
         self._load()
         self._open_menu("#menusettings")

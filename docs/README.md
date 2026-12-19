@@ -207,7 +207,8 @@ next column; when the columns no longer fit, horizontal scrolling turns on
 automatically. Scrollbars reuse the global colours. Card SOC
 and time colours follow `ui.colors.socCharge`, `socDischarge` and `socIdle` from
 Settings. Choices are stored in `localStorage` (`pp_chip_style`,
-`pp_chip_height`). The status dot gains an SOC-coloured ring whenever the battery/group is live:
+`pp_chip_height`). Status dots on chips, the selected header and group member
+rows gain an SOC-coloured ring whenever the battery/group/member is live:
 green while charging (clockwise), orange while discharging (counter-clockwise)
 and grey while idle (static). Ring colours come from `ui.colors.socCharge`,
 `socDischarge` and `socIdle`, so they always match the SOC text in cards. When
