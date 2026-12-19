@@ -376,6 +376,8 @@ Host: 127.0.0.1:8791
         "discharged_ah": 6615,
         "bms_state": "discharging",
         "full_charge": false,
+        "discharge_switch_off": false,
+        "status_raw": "00000000",
         "protect": "00000000",
         "failure": "000000",
         "balance_mask": 0,
@@ -440,7 +442,8 @@ Host: 127.0.0.1:8791
         "fcc_ah": 201.09,
         "time_empty_sec": 29651.6,
         "time_full_sec": null,
-        "balancing": false
+        "balancing": false,
+        "alerts": []
       }
     }
   ],
