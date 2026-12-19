@@ -84,3 +84,41 @@ battery in a parallel bank stops contributing).
 The monitor **records** these bytes (`bms_state`, `full_charge`, `status_raw` in
 the CSV and in the raw journal) but never writes anything to the BMS: the only
 packets it sends are the `0x13` Inquire request and the `0x16` version request.
+
+### Protection and failure flags
+
+`protect` (`[76..79]`, 8 hex chars) and `failure` (`[80..82]`, 6 hex chars) are
+kept as raw hex strings in frame order. The dashboard decodes them in
+[`core.js`](../assets/ui/core.js) (`BmsFlags`) and renders them in
+[`render.js`](../assets/ui/render.js) (`flagsHtml`):
+
+- both masks all zero → green `none` badge;
+- non-zero `protect` only → orange protection badge with named flags;
+- non-zero `failure` → red `F:<hex>` badge; if both are set, both badges show.
+
+Only the PQ protection mask has a community bit map, so only `protocol === "pq"`
+is decoded into names. The PQ value is a little-endian u32: frame bytes
+`04 00 00 00` (`"04000000"`) are mask `0x00000004`. The mapping comes from the
+unofficial LiTime/PowerQueen BLE decoder (`litime-ble-hacs`) and is a diagnostic
+hint, not vendor documentation:
+
+| Mask bit | Badge key | Meaning |
+|---|---|---|
+| `0x00000004` | `protectOvercharge` | overcharge |
+| `0x00000020` | `protectOverdischarge` | over-discharge |
+| `0x00000040` | `protectChargeOvercurrent` | charge overcurrent |
+| `0x00000080` | `protectDischargeOvercurrent` | discharge overcurrent |
+| `0x00000100` | `protectHighTemp1` | high temperature 1 |
+| `0x00000200` | `protectHighTemp2` | high temperature 2 |
+| `0x00000400` | `protectLowTemp1` | low temperature 1 |
+| `0x00000800` | `protectLowTemp2` | low temperature 2 |
+| `0x00004000` | `protectShortCircuit` | short circuit |
+
+Set bits outside the table are shown as `protectUnknown` (`other bits 0x…`).
+Other protocols (JBD, JK) have different layouts and stay raw (`P:<hex>`) in
+the orange protection badge; `failure` is never bit-decoded and stays red
+`F:<hex>`. Hovering a badge in the desktop UI (or the accessibility description
+on Android) exposes the raw `P:`/`F:` values via `flagsRawTip`.
+
+Android mirrors the decoder in `ui/BmsFlags.kt`; the shared vectors live in
+[`tests/flags_check.js`](../tests/flags_check.js) and `BmsFlagsTest.kt`.

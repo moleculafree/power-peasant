@@ -888,6 +888,37 @@ class BluetoothRecoveryUiTest(unittest.TestCase):
         self.assertIn("syncScanButtons()", body)
 
 
+class FlagsUiTest(unittest.TestCase):
+    """Protection/failure masks decode into named flags mirrored by Android."""
+
+    KEYS = ("protectOvercharge", "protectOverdischarge",
+            "protectChargeOvercurrent", "protectDischargeOvercurrent",
+            "protectHighTemp1", "protectHighTemp2",
+            "protectLowTemp1", "protectLowTemp2", "protectShortCircuit",
+            "protectUnknown", "protectTip", "faultTip", "flagsRawTip")
+
+    def test_flags_harness_runs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "flags_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, cwd=str(ROOT), timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("BMS flags: ok", proc.stdout)
+
+    def test_flags_card_uses_decoder_and_localised_keys(self):
+        body = function_body("flagsHtml")
+        self.assertIn("BmsFlags.decode(protocol, d.protect, d.failure)", body)
+        self.assertIn("badge warn", body)
+        self.assertIn("badge bad", body)
+        self.assertIn("flagsHtml(x && x.protocol, d)", function_body("render"))
+        for code, table in I18N.items():
+            for key in self.KEYS:
+                self.assertIn(key, table, f"{key} missing in {code}")
+                self.assertTrue(str(table[key]).strip(), f"{key} blank in {code}")
+
+
 class ValueFormatUiTest(unittest.TestCase):
     """Dashboard precision has one named source (mirrored by Android)."""
 

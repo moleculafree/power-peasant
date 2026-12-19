@@ -32,6 +32,61 @@ const ValueFormat = {
   millivolts: v => fmt(v, 0),
   integer: v => fmt(v, 0)
 };
+// BMS protection/failure masks arrive as raw hex strings. Only the PQ layout
+// has an observed community bit map; other protocols stay raw (but still use
+// the warn/bad split between protection and failure). Android mirrors this in
+// ui/BmsFlags.kt; change both together and keep the parity vectors in sync.
+const BmsFlags = (() => {
+  const PQ_PROTECTION = Object.freeze([
+    [0x00000004, 'protectOvercharge'],
+    [0x00000020, 'protectOverdischarge'],
+    [0x00000040, 'protectChargeOvercurrent'],
+    [0x00000080, 'protectDischargeOvercurrent'],
+    [0x00000100, 'protectHighTemp1'],
+    [0x00000200, 'protectHighTemp2'],
+    [0x00000400, 'protectLowTemp1'],
+    [0x00000800, 'protectLowTemp2'],
+    [0x00004000, 'protectShortCircuit']
+  ]);
+  const PQ_KNOWN = PQ_PROTECTION.reduce((mask, [bit]) => mask | bit, 0);
+  const cleanText = value => value === undefined || value === null
+    ? '' : String(value).trim();
+  const isClearMask = text => text !== '' && /^0+$/.test(text);
+  // PQ stores the u32 little-endian: "04000000" is byte 0 = 0x04, mask 0x04.
+  function parseLeMask(text){
+    if(!/^[0-9a-fA-F]{8}$/.test(text)) return null;
+    let value = 0;
+    for(let i = 3; i >= 0; i--){
+      value = value * 256 + parseInt(text.slice(i * 2, i * 2 + 2), 16);
+    }
+    return value;
+  }
+  function decode(protocol, protect, failure){
+    const p = cleanText(protect);
+    const f = cleanText(failure);
+    const mask = protocol === 'pq' ? parseLeMask(p) : null;
+    const keys = mask ? PQ_PROTECTION.filter(([bit]) => (mask & bit) !== 0)
+      .map(([, key]) => key) : [];
+    return {
+      available: p !== '' || f !== '',
+      protect: p,
+      failure: f,
+      keys,
+      unknown: mask ? (mask & ~PQ_KNOWN) >>> 0 : 0,
+      hasProtection: p !== '' && (mask !== null ? mask !== 0 : !isClearMask(p)),
+      hasFault: f !== '' && !isClearMask(f)
+    };
+  }
+  function label(flags, translate){
+    const parts = flags.keys.map(key => translate(key));
+    if(flags.unknown){
+      parts.push(translate('protectUnknown')
+        .replace('{mask}', flags.unknown.toString(16).toUpperCase()));
+    }
+    return parts.length ? parts.join(', ') : `P:${flags.protect}`;
+  }
+  return {PQ_PROTECTION, decode, label, isClearMask, parseLeMask};
+})();
 function cleanTooltipText(value, max = 160){
   let text = String(value ?? '')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]+/g, ' ')

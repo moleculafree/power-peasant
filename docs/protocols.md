@@ -57,7 +57,7 @@ class BmsProtocol(ABC):
 | `cell_temp_c`, `mos_temp_c` | temperatures, °C |
 | `cycles` | cycle count |
 | `discharged_ah` | lifetime discharged, Ah |
-| `protect`, `failure` | strings for the protection/fault badge |
+| `protect`, `failure` | raw hex strings for the protection/fault badges; the dashboard decodes the PQ protection mask into named flags (see [protocol.md](protocol.md#protection-and-failure-flags)) |
 | `balance_mask`, `balance_cells` | cell balancing state |
 | `balancing` | boolean: any cell is balancing (JK02 reports only the aggregate action) |
 | `state` | `"charging"`, `"discharging"` or `"idle"` |

@@ -1,3 +1,24 @@
+function flagsHtml(protocol, d){
+  if(d.protect === undefined || d.failure === undefined) return '<span class="mut">--</span>';
+  const f = BmsFlags.decode(protocol, d.protect, d.failure);
+  if(!f.available) return '<span class="mut">--</span>';
+  if(!f.hasProtection && !f.hasFault){
+    return `<span class="badge ok">${esc(t('none'))}</span>`;
+  }
+  const raw = t('flagsRawTip', {protect: f.protect, failure: f.failure});
+  const parts = [];
+  if(f.hasProtection){
+    const text = BmsFlags.label(f, t);
+    const tip = `${t('protectTip', {names: text})} ${raw}`;
+    parts.push(`<span class="badge warn" title="${esc(tip)}">${esc(text)}</span>`);
+  }
+  if(f.hasFault){
+    const tip = `${t('faultTip', {failure: f.failure})} ${raw}`;
+    parts.push(`<span class="badge bad" title="${esc(tip)}">F:${esc(f.failure)}</span>`);
+  }
+  return parts.join(' ');
+}
+
 function render(){
   renderChips();
   renderScan();
@@ -73,11 +94,7 @@ function render(){
   $('soh').textContent = avail && d.soh !== null && d.soh !== undefined ? ValueFormat.integer(d.soh) : '--';
   $('cyc').textContent = avail ? ValueFormat.integer(d.cycles) : '--';
   $('dah').textContent = avail ? ValueFormat.ampHours(d.discharged_ah) : '--';
-  $('flags').innerHTML = (!avail ? '--' : ((d.protect===undefined || d.failure===undefined)
-    ? '<span class="mut">--</span>'
-    : ((d.protect==='00000000' && d.failure==='000000')
-      ? `<span class="badge ok">${t('none')}</span>`
-      : `<span class="badge bad">P:${d.protect} F:${d.failure}</span>`)))
+  $('flags').innerHTML = (!avail ? '--' : flagsHtml(x && x.protocol, d))
     + (avail ? bmsStateBadge(d) : '');
   renderGroupAlerts(avail && g ? d : null);
   document.querySelectorAll('.grid').forEach(el => el.classList.toggle('stale', avail && !on));
