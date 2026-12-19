@@ -227,7 +227,8 @@ class DecodeTest(unittest.TestCase):
                               (b"\x08\x00\x00\x00", False),
                               (b"\x00\x00\x01\x00", False),
                               (b"\x48\x00\x00\x00", True),
-                              (b"\x80\x00\x00\x00", True)):
+                              # community 0x80 hint is not confirmed by the brand app
+                              (b"\x80\x00\x00\x00", False)):
             d = pqp.decode(make_frame(status_raw=raw))
             self.assertEqual(d["discharge_switch_off"], expected, raw.hex())
 

@@ -72,23 +72,21 @@ true when any bit in `[84..87]` belongs to a present cell (see
 ### Status block and the discharge switch
 
 The vendor does not document `[68..71]`; community decoders call it the
-"heat"/MOS block. Two patterns are treated as discharge-disabled by the monitor:
+"heat"/MOS block. `48 00 00 00` is confirmed against the brand app as
+*Discharge Switch OFF* after a full charge on `P-12100BNNA70` hardware
+(firmware 2.0.0, `T12100-V1.5T12100-V2.0`; also firmware 1.4.0), where a
+parallel member stops contributing. The monitor derives the diagnostic boolean
+`discharge_switch_off` from status byte `[68]` bit `0x40` only and shows a calm
+**discharge switch ON/OFF** badge; the heuristic `member_not_discharging` group
+alert is suppressed for a member whose frame already carries that exact bit.
 
-- `48 00 00 00` — confirmed against the brand app as *Discharge Switch OFF*
-  after a full charge on `P-12100BNNA70` hardware (firmware 2.0.0,
-  `T12100-V1.5T12100-V2.0`; also firmware 1.4.0), where a parallel member stops
-  contributing;
-- `80 00 00 00` — observed only while idle at 0 A below 100 % SOC; the community
-  LiTime BLE decoder maps the `0x80` bit to "discharge disabled".
-
-The monitor derives the diagnostic boolean `discharge_switch_off` from status
-byte `[68]` bits `0x40 | 0x80` and shows a **discharge switch OFF** badge; the
-heuristic `member_not_discharging` group alert is suppressed for a member whose
-frame already carries that exact bit. `00 00 00 00`, `04 00 00 00` (charging near
-full), `08 00 00 00` (normal discharging after full charge) and `00 00 01 00` (seen
-on Redodo 12.8 V 280 Ah while discharging at 22 °C) do **not** set the flag.
-The same firmware also reports `[72..73] = 4` ("full charge") for a few hours
-after the charge ends.
+`80 00 00 00` — observed only while idle at 0 A below 100 % SOC on two of three
+batteries whose official app showed the switch ON — is **not** treated as OFF
+(the community `0x80` hint is unconfirmed and stays raw). `00 00 00 00`,
+`04 00 00 00` (charging near full), `08 00 00 00` (normal discharging after full
+charge) and `00 00 01 00` (seen on Redodo 12.8 V 280 Ah while discharging at
+22 °C) do not set the flag either. The same firmware also reports
+`[72..73] = 4` ("full charge") for a few hours after the charge ends.
 
 The remainder of `[68..71]` is not decoded yet. In particular the community
 hypothesis for the self-heating bits (`[70]` source, `[71]` state) is unconfirmed:

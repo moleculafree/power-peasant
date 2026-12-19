@@ -180,10 +180,11 @@ const BMS_STATE_LABELS = {idle:'bmsIdle', charging:'bmsCharging',
 
 function bmsStateBadge(d){
   if(!d) return '';
-  let off = '';
-  if(d.discharge_switch_off){
-    const offTip = t('switchOffTip', {raw: d.status_raw || '--'});
-    off = ` <span class="badge bad" title="${esc(offTip)}">${esc(t('switchOff'))}</span>`;
+  let sw = '';
+  if(typeof d.discharge_switch_off === 'boolean'){
+    const off = d.discharge_switch_off;
+    const swTip = t(off ? 'switchOffTip' : 'switchOnTip', {raw: d.status_raw || '--'});
+    sw = ` <span class="badge ${off ? 'warn' : 'grp'}" title="${esc(swTip)}">${esc(t(off ? 'switchOff' : 'switchOn'))}</span>`;
   }
   const st = d.full_charge ? 'full' : d.bms_state;
   let state = '';
@@ -193,7 +194,7 @@ function bmsStateBadge(d){
     const cls = st === 'full' ? 'warn' : 'grp';
     state = ` <span class="badge ${cls}" title="${esc(tip)}">${esc(label)}</span>`;
   }
-  return off + state;
+  return sw + state;
 }
 
 function renderGroupAlerts(d){
@@ -209,9 +210,6 @@ function renderGroupAlerts(d){
       return row(t('groupNotDischarging', {
         name: a.name || a.member, cur: ValueFormat.current(a.current_a),
         pack: ValueFormat.voltage(a.pack_v), other: ValueFormat.voltage(a.other_v)}));
-    }
-    if(a.code === 'member_discharge_switch_off'){
-      return row(t('groupSwitchOff', {name: a.name || a.member}));
     }
     if(a.code === 'member_protection'){
       const parts = [];

@@ -590,9 +590,10 @@
   "logMisc": "Actions",
   "logWarning": "Warnings",
   "logError": "Errors",
+  "switchOn": "discharge switch ON",
   "switchOff": "discharge switch OFF",
-  "switchOffTip": "The BMS reports the discharge path open (raw status bytes: {raw}). This can happen by itself after a full charge; turn the discharge switch back on in the brand app.",
-  "groupSwitchOff": "{name}: the BMS reports the discharge switch OFF. This member is not connected to the load - turn the switch back on in the brand app.",
+  "switchOnTip": "The BMS reports the discharge path enabled (raw status bytes: {raw}).",
+  "switchOffTip": "The BMS reports the discharge path disabled (raw status bytes: {raw}). Turn it back on in the brand app.",
   "groupProtection": "{name}: BMS protection or failure is active ({flags}). Open the battery card for details.",
   "groupMemberOffline": "{name}: member is offline. Check power and Bluetooth range."
 }

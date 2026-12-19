@@ -590,9 +590,10 @@
   "logMisc": "Aktionen",
   "logWarning": "Warnungen",
   "logError": "Fehler",
+  "switchOn": "Entladeschalter EIN",
   "switchOff": "Entladeschalter AUS",
-  "switchOffTip": "Das BMS meldet den Entladepfad offen (rohe Statusbytes: {raw}). Das kann nach einer Vollladung von selbst passieren; schalten Sie den Entladeschalter in der Marken-App wieder ein.",
-  "groupSwitchOff": "{name}: Das BMS meldet den Entladeschalter AUS. Dieses Mitglied ist nicht mit der Last verbunden - schalten Sie den Schalter in der Marken-App wieder ein.",
+  "switchOnTip": "Das BMS meldet den Entladepfad aktiviert (rohe Statusbytes: {raw}).",
+  "switchOffTip": "Das BMS meldet den Entladepfad deaktiviert (rohe Statusbytes: {raw}). Schalten Sie ihn in der Marken-App wieder ein.",
   "groupProtection": "{name}: BMS-Schutz oder Fehler ist aktiv ({flags}). Öffnen Sie die Batteriekarte für Details.",
   "groupMemberOffline": "{name}: Mitglied ist offline. Prüfen Sie Stromversorgung und Bluetooth-Reichweite."
 }

@@ -207,19 +207,15 @@ class MemberAlertTest(unittest.TestCase):
         resumed = self._devices(13200, 13040, idle_a=-15.0, load_a=-5.0)
         self.assertEqual(self._aggregate(resumed, 1010.0)["alerts"], [])
 
-    def test_exact_switch_off_alert_replaces_voltage_heuristic(self):
+    def test_exact_switch_off_shows_in_member_state_without_group_banner(self):
         devices = self._devices(13585, 13040)
         devices["a"]["data"]["discharge_switch_off"] = True
-        alerts = self._aggregate(devices, 1000.0)["alerts"]
-        codes = [a["code"] for a in alerts]
-        self.assertEqual(codes, ["member_discharge_switch_off"])
-        self.assertEqual(alerts[0]["member"], "a")
-        self.assertEqual(alerts[0]["name"], "A")
-        # Immediate: no six-second hysteresis needed, and the heuristic is
-        # suppressed while the exact bit is known.
-        alerts = self._aggregate(devices, 1007.0)["alerts"]
-        self.assertEqual([a["code"] for a in alerts],
-                         ["member_discharge_switch_off"])
+        agg = self._aggregate(devices, 1000.0)
+        self.assertEqual(agg["alerts"], [])
+        self.assertTrue(agg["members"][0]["discharge_switch_off"])
+        # Still no heuristic banner after hysteresis: the calm ON/OFF badge on
+        # the battery card is the single indicator.
+        self.assertEqual(self._aggregate(devices, 1007.0)["alerts"], [])
 
     def test_member_protection_alert_uses_raw_masks(self):
         devices = self._devices(13040, 13040, idle_a=-3.0, load_a=-5.0)

@@ -167,10 +167,9 @@ class GroupService:
     def status_alerts(self, members: list) -> list:
         """Exact alerts from decoded member fields, independent of load.
 
-        * ``member_discharge_switch_off``: the BMS frame reports the discharge
-          path open (PQ status byte bit 0x40, real frames ``48 00 00 00``).
-        * ``member_protection``: any live member has a non-zero protect or
-          failure mask.
+        ``member_protection``: any live member has a non-zero protect or
+        failure mask. The discharge switch state is shown as a simple ON/OFF
+        badge on the battery card instead of a repeating group banner.
         """
         alerts = []
         for m in members:
@@ -178,13 +177,6 @@ class GroupService:
                 continue
             mid = str(m.get("id") or "")
             name = m.get("name") or mid
-            if m.get("discharge_switch_off"):
-                alerts.append({
-                    "code": "member_discharge_switch_off",
-                    "member": mid,
-                    "name": name,
-                    "bms_state": m.get("bms_state"),
-                })
             protect = m.get("protect")
             failure = m.get("failure")
             if _mask_active(protect) or _mask_active(failure):

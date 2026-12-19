@@ -13,10 +13,10 @@ const body = name => {
 
 const labels = {
   bmsIdle: 'idle', bmsCharging: 'charging', bmsDischarging: 'discharging',
-  bmsFull: 'full charge', switchOff: 'discharge switch OFF',
+  bmsFull: 'full charge', switchOn: 'discharge switch ON',
+  switchOff: 'discharge switch OFF', switchOnTip: 'on raw {raw}',
   switchOffTip: 'off raw {raw}', bmsStateTip: 'state {state} raw {raw}',
   groupNotDischarging: 'not taking {name} {cur} {pack} {other}',
-  groupSwitchOff: 'switch off {name}',
   groupProtection: 'protection {name} {flags}',
   groupMemberOffline: 'offline {name}',
   groupSeriesCurrents: 'series currents',
@@ -56,23 +56,31 @@ const idle = bmsStateBadge({
 });
 assert.ok(idle.includes('badge grp'));
 assert.ok(idle.includes('>idle<'));
+assert.ok(idle.includes('>discharge switch ON<'));
+assert.ok(idle.includes('on raw 00000000'));
 assert.ok(!idle.includes('discharge switch OFF'));
 
 const off = bmsStateBadge({
   bms_state: 'idle', full_charge: true, discharge_switch_off: true,
   status_raw: '48000000',
 });
-assert.ok(off.includes('badge bad'));
+assert.ok(off.includes('badge warn'));
 assert.ok(off.includes('>discharge switch OFF<'));
 assert.ok(off.includes('off raw 48000000'));
-assert.ok(off.includes('badge warn'));
 assert.ok(off.includes('>full charge<'));
-const offOnly = bmsStateBadge({ discharge_switch_off: true, status_raw: '80000000' });
-assert.ok(offOnly.includes('badge bad'));
-assert.ok(!offOnly.includes('badge grp'));
+assert.ok(!off.includes('badge bad'));
+const unknown = bmsStateBadge({ bms_state: 'idle', status_raw: '80000000' });
+assert.ok(!unknown.includes('discharge switch'));
+assert.ok(!unknown.includes('badge bad'));
 
+// A switch-off member no longer produces a repeating group banner.
 renderGroupAlerts({ alerts: [
   { code: 'member_discharge_switch_off', member: 'a', name: 'A' },
+] });
+assert.strictEqual(box.hidden, true);
+assert.strictEqual(box.innerHTML, '');
+
+renderGroupAlerts({ alerts: [
   { code: 'member_protection', member: 'b', name: 'B',
     protect: '04000000', failure: '000000' },
   { code: 'member_offline', member: 'c', name: 'C' },
@@ -82,7 +90,6 @@ renderGroupAlerts({ alerts: [
   { code: 'series_current_mismatch' },
 ] });
 assert.strictEqual(box.hidden, false);
-assert.ok(box.innerHTML.includes('switch off A'));
 assert.ok(box.innerHTML.includes('protection B P:04000000'));
 assert.ok(!box.innerHTML.includes('F:000000'));
 assert.ok(box.innerHTML.includes('offline C'));
