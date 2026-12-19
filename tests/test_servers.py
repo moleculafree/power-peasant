@@ -1164,6 +1164,22 @@ class ClientIdentityHeadersTest(unittest.TestCase):
         self.assertIn("%", ua)
         self.assertTrue(ua.startswith("PowerPeasant/1.2.3 ("))
 
+    def test_identity_refreshes_during_early_uptime(self):
+        # Fresh CI VMs can have time.monotonic() below 60 seconds; ts=0 must
+        # still trigger an immediate identity refresh.
+        with mock.patch.object(pq._HTTP_CLIENT, "request",
+                               return_value={}) as request, \
+                mock.patch.object(pq, "server_label", return_value="Home"), \
+                mock.patch.object(pq, "about_info",
+                                  return_value={"version": "1.2.3"}), \
+                mock.patch.object(pq.time, "monotonic", return_value=10.0), \
+                mock.patch.dict(pq._CLIENT_IDENTITY,
+                                {"ts": 0, "name": "", "version": ""},
+                                clear=False):
+            pq.http_json("http://pi:8791/api/data", token="secret")
+        headers = request.call_args.kwargs["headers"]
+        self.assertEqual(headers["User-Agent"], "PowerPeasant/1.2.3 (Home)")
+
 
 if __name__ == "__main__":
     unittest.main()

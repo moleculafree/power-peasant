@@ -1075,7 +1075,10 @@ _HTTP_CLIENT = JsonHttpClient()
 def _client_identity() -> tuple[str, str]:
     """This instance's name and version, cached briefly for every poll."""
     now = time.monotonic()
-    if now - float(_CLIENT_IDENTITY.get("ts") or 0) > 60:
+    last = float(_CLIENT_IDENTITY.get("ts") or 0)
+    # ts starts at 0; also refresh immediately on a freshly booted host whose
+    # monotonic clock is still below the 60 s cache window.
+    if last <= 0 or now - last > 60:
         try:
             name = server_label("local")
         except Exception:
