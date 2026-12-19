@@ -111,6 +111,17 @@ class ScopedConfigWritesTest(unittest.TestCase):
         add = function_body("addServerNow")
         self.assertNotIn("saveBtn", add)
 
+    def test_static_i18n_attributes_have_translations(self):
+        keys = set(re.findall(r'data-i18n(?:-[a-z]+)?="([^"]+)"', INDEX))
+        for code, table in I18N.items():
+            missing = sorted(key for key in keys if key not in table)
+            self.assertEqual([], missing, f"{code}.json missing: {missing}")
+
+    def test_forget_battery_button_is_localized(self):
+        self.assertIn('data-i18n="forgetBattery">', HTML)
+        for code, table in I18N.items():
+            self.assertTrue(table.get("forgetBattery", "").strip(), code)
+
     def test_servers_dialog_uses_x_and_has_no_apply(self):
         self.assertNotIn('id="srvSave"', HTML)
         self.assertNotIn('data-i18n="srvApply"', HTML)

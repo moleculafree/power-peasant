@@ -595,5 +595,6 @@
   "switchOnTip": "Das BMS meldet den Entladepfad aktiviert (rohe Statusbytes: {raw}).",
   "switchOffTip": "Das BMS meldet den Entladepfad deaktiviert (rohe Statusbytes: {raw}). Schalten Sie ihn in der Marken-App wieder ein.",
   "groupProtection": "{name}: BMS-Schutz oder Fehler ist aktiv ({flags}). Öffnen Sie die Batteriekarte für Details.",
-  "groupMemberOffline": "{name}: Mitglied ist offline. Prüfen Sie Stromversorgung und Bluetooth-Reichweite."
+  "groupMemberOffline": "{name}: Mitglied ist offline. Prüfen Sie Stromversorgung und Bluetooth-Reichweite.",
+  "forgetBattery": "Vergessen…"
 }
