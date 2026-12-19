@@ -445,6 +445,27 @@ class DashboardBrowserTest(unittest.TestCase):
             "() => [...document.querySelectorAll('#devmodal .hint')]"
             ".every(h => h.textContent.length < 120)"), True)
 
+    def test_device_details_copy_original_name_and_mac(self):
+        self._load()
+        self.page.click(f'.chip[data-id="{A}"]')
+        self.page.click("#edit")
+        self.page.wait_for_selector("#devmodal.show", timeout=10000)
+        self.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+
+        self.page.click("#devoriginrow")
+        self.page.wait_for_function(
+            "() => document.getElementById('toast').textContent"
+            " === 'Original name copied'", timeout=10000)
+        self.assertEqual(
+            self.page.evaluate("() => navigator.clipboard.readText()"), "Battery A")
+
+        self.page.click("#devmacrow")
+        self.page.wait_for_function(
+            "() => document.getElementById('toast').textContent"
+            " === 'MAC copied'", timeout=10000)
+        self.assertEqual(
+            self.page.evaluate("() => navigator.clipboard.readText()"), A)
+
     def test_settings_merge_toggle_persists_and_updates_markers(self):
         self._load()
         self._open_menu("#menusettings")

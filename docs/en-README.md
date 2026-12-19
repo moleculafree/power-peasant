@@ -230,7 +230,8 @@ instead, with a hint to add a remote server. Name fragments on the command line
 
 Known batteries can be edited with **✎ Edit** in the header: the public name and
 **Shared access** are saved in one dialog. **Battery details** shows the original BMS name
-(read-only), the MAC, status and server. Renaming the public name does not change the
+(read-only), the MAC, status and server. Clicking the **Original name** or **MAC** row
+copies that value to the clipboard and confirms with a toast. Renaming the public name does not change the
 CSV/history files: they keep the original name. **Remove from dashboard** in the
 same dialog hides the battery from the main page only - monitoring, group
 membership, CSV data and history are not changed; **Forget…** in the same dialog

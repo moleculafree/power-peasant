@@ -170,6 +170,12 @@ Merged sources are described in
   `ValueFormat.voltage`; the same value in mV (`ValueFormat.millivolts`) is the
   hover `title` tooltip, not a separate column. Android mirrors this with a
   long-press tooltip ([`README.md`](../../power-peasant-android/README.md)).
+- **Battery details copy**: the **Original name** and **MAC** rows in the
+  battery dialog are buttons (`#devoriginrow`, `#devmacrow`) that copy the
+  displayed value via `navigator.clipboard.writeText` (`copyDeviceDetail` in
+  [`devices.js`](../assets/ui/devices.js)) and confirm with a localized toast;
+  blank/placeholder `—` values are ignored. Android mirrors the same base i18n
+  keys and tap-to-copy behavior in `BatteryEditor`.
 - **Docs** for the wire contract remain in [`specs/history.md`](specs/history.md).
 
 ## Single source of truth for visibility

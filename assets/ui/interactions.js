@@ -242,6 +242,8 @@ $('devforget').onclick = forgetDevice;
 $('devrebuild').onclick = openRebuild;
 $('devcancel').onclick = closeDevice;
 $('devclose').onclick = closeDevice;
+$('devoriginrow').onclick = () => copyDeviceDetail('devorigin', 'originalNameCopied');
+$('devmacrow').onclick = () => copyDeviceDetail('devmac', 'macCopied');
 
 $('chkOnlyBat').onchange = async e => {
   if(!cfg) return;

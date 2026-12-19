@@ -350,6 +350,26 @@ class DeviceDetailsTest(unittest.TestCase):
         self.assertLess(HTML.index('class="devgrid"'), HTML.index('id="devmonrow"'))
         self.assertIn(".devpair{display:grid;grid-template-columns:1fr 1fr", CSS)
 
+    def test_details_copy_original_name_and_mac(self):
+        self.assertIn('<button class="devitem devcopy" id="devoriginrow" type="button" '
+                      'data-i18n-title="originalNameCopy">', HTML)
+        self.assertIn('<button class="devitem devcopy" id="devmacrow" type="button" '
+                      'data-i18n-title="macCopy">', HTML)
+        self.assertIn("$('devoriginrow').onclick = () => copyDeviceDetail('devorigin', "
+                      "'originalNameCopied')", HTML)
+        self.assertIn("$('devmacrow').onclick = () => copyDeviceDetail('devmac', "
+                      "'macCopied')", HTML)
+        body = function_body("copyDeviceDetail")
+        self.assertIn("navigator.clipboard.writeText(value)", body)
+        self.assertIn("showToast(t(copiedKey))", body)
+        self.assertIn("value === '—'", body)
+        self.assertIn(".devcopy{width:100%", CSS)
+        self.assertIn(".devcopy:hover .devvalue", CSS)
+        for code, table in I18N.items():
+            for key in ("originalNameCopy", "originalNameCopied",
+                        "macCopy", "macCopied"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+
 
 class MergeSourcesUiTest(unittest.TestCase):
     def test_merge_setting_and_markers_are_wired(self):

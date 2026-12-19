@@ -295,6 +295,18 @@ function openDevice(x){
 
 function closeDevice(){ $('devmodal').classList.remove('show'); editingDevice = null; }
 
+async function copyDeviceDetail(id, copiedKey){
+  const el = $(id);
+  const value = String((el && el.textContent) || '').trim();
+  if(!value || value === '—') return;
+  try{
+    await navigator.clipboard.writeText(value);
+    showToast(t(copiedKey));
+  }catch(e){
+    showToast(t('viewSaveFailed'), true);
+  }
+}
+
 async function saveDevice(){
   const x = editingDevice;
   if(!x || x.remote) return;
