@@ -98,8 +98,7 @@ assert.strictEqual(BmsFlags.isClearMask('000100'), false);
 
 assert.strictEqual(flagsHtml('pq', {protect: '04000000', failure: '000000'}),
   '<span class="badge warn" title="PROTECT overcharge. RAW P:04000000 F:000000.">overcharge</span>');
-assert.strictEqual(flagsHtml('pq', {protect: '00000000', failure: '000000'}),
-  '<span class="badge ok">none</span>');
+assert.strictEqual(flagsHtml('pq', {protect: '00000000', failure: '000000'}), '');
 assert.strictEqual(flagsHtml('pq', {protect: '00000000', failure: '000001'}),
   '<span class="badge bad" title="FAULT 000001. RAW P:00000000 F:000001.">F:000001</span>');
 assert.strictEqual(flagsHtml('pq', {protect: '04000000', failure: '000001'}),

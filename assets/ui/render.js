@@ -3,7 +3,7 @@ function flagsHtml(protocol, d){
   const f = BmsFlags.decode(protocol, d.protect, d.failure);
   if(!f.available) return '<span class="mut">--</span>';
   if(!f.hasProtection && !f.hasFault){
-    return `<span class="badge ok">${esc(t('none'))}</span>`;
+    return '';
   }
   const raw = t('flagsRawTip', {protect: f.protect, failure: f.failure});
   const parts = [];
