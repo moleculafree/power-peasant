@@ -180,29 +180,54 @@ const BMS_STATE_LABELS = {idle:'bmsIdle', charging:'bmsCharging',
 
 function bmsStateBadge(d){
   if(!d) return '';
+  let off = '';
+  if(d.discharge_switch_off){
+    const offTip = t('switchOffTip', {raw: d.status_raw || '--'});
+    off = ` <span class="badge bad" title="${esc(offTip)}">${esc(t('switchOff'))}</span>`;
+  }
   const st = d.full_charge ? 'full' : d.bms_state;
-  if(!st) return '';
-  const label = BMS_STATE_LABELS[st] ? t(BMS_STATE_LABELS[st]) : String(st);
-  const tip = t('bmsStateTip', {state: label, raw: d.status_raw || '--'});
-  const cls = st === 'full' ? 'warn' : 'grp';
-  return ` <span class="badge ${cls}" title="${esc(tip)}">${esc(label)}</span>`;
+  let state = '';
+  if(st){
+    const label = BMS_STATE_LABELS[st] ? t(BMS_STATE_LABELS[st]) : String(st);
+    const tip = t('bmsStateTip', {state: label, raw: d.status_raw || '--'});
+    const cls = st === 'full' ? 'warn' : 'grp';
+    state = ` <span class="badge ${cls}" title="${esc(tip)}">${esc(label)}</span>`;
+  }
+  return off + state;
 }
 
 function renderGroupAlerts(d){
   const box = $('groupalert');
   if(!box) return;
   const list = Array.isArray(d && d.alerts) ? d.alerts : [];
-  const html = list
-    .filter(a => a && a.code === 'member_not_discharging')
-    .map(a => {
-      const text = t('groupNotDischarging', {
+  const row = text => `<div class="alertrow"><span class="alerticon">⚠</span><span>${esc(text)}</span></div>`;
+  const seen = new Set();
+  const html = list.map(a => {
+    if(!a || !a.code || seen.has(a.code === 'series_current_mismatch' ? a.code : a)) return '';
+    if(a.code === 'series_current_mismatch') seen.add(a.code);
+    if(a.code === 'member_not_discharging'){
+      return row(t('groupNotDischarging', {
         name: a.name || a.member, cur: ValueFormat.current(a.current_a),
-        pack: ValueFormat.voltage(a.pack_v), other: ValueFormat.voltage(a.other_v)});
-      return `<div class="alertrow"><span class="alerticon">⚠</span><span>${esc(text)}</span></div>`;
-    }).join('')
-    + (list.some(a => a && a.code === 'series_current_mismatch')
-       ? `<div class="alertrow"><span class="alerticon">⚠</span><span>${esc(t('groupSeriesCurrents'))}</span></div>`
-       : '');
+        pack: ValueFormat.voltage(a.pack_v), other: ValueFormat.voltage(a.other_v)}));
+    }
+    if(a.code === 'member_discharge_switch_off'){
+      return row(t('groupSwitchOff', {name: a.name || a.member}));
+    }
+    if(a.code === 'member_protection'){
+      const parts = [];
+      if(a.protect && !BmsFlags.isClearMask(String(a.protect))) parts.push('P:' + a.protect);
+      if(a.failure && !BmsFlags.isClearMask(String(a.failure))) parts.push('F:' + a.failure);
+      return row(t('groupProtection', {name: a.name || a.member,
+        flags: parts.join(' ') || '--'}));
+    }
+    if(a.code === 'member_offline'){
+      return row(t('groupMemberOffline', {name: a.name || a.member}));
+    }
+    if(a.code === 'series_current_mismatch'){
+      return row(t('groupSeriesCurrents'));
+    }
+    return '';
+  }).join('');
   box.innerHTML = html;
   box.hidden = !html;
 }

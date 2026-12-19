@@ -207,6 +207,63 @@ class MemberAlertTest(unittest.TestCase):
         resumed = self._devices(13200, 13040, idle_a=-15.0, load_a=-5.0)
         self.assertEqual(self._aggregate(resumed, 1010.0)["alerts"], [])
 
+    def test_exact_switch_off_alert_replaces_voltage_heuristic(self):
+        devices = self._devices(13585, 13040)
+        devices["a"]["data"]["discharge_switch_off"] = True
+        alerts = self._aggregate(devices, 1000.0)["alerts"]
+        codes = [a["code"] for a in alerts]
+        self.assertEqual(codes, ["member_discharge_switch_off"])
+        self.assertEqual(alerts[0]["member"], "a")
+        self.assertEqual(alerts[0]["name"], "A")
+        # Immediate: no six-second hysteresis needed, and the heuristic is
+        # suppressed while the exact bit is known.
+        alerts = self._aggregate(devices, 1007.0)["alerts"]
+        self.assertEqual([a["code"] for a in alerts],
+                         ["member_discharge_switch_off"])
+
+    def test_member_protection_alert_uses_raw_masks(self):
+        devices = self._devices(13040, 13040, idle_a=-3.0, load_a=-5.0)
+        devices["a"]["data"]["protect"] = "04000000"
+        devices["a"]["data"]["failure"] = "000000"
+        alerts = self._aggregate(devices, 1000.0)["alerts"]
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["code"], "member_protection")
+        self.assertEqual(alerts[0]["member"], "a")
+        self.assertEqual(alerts[0]["protect"], "04000000")
+        self.assertEqual(alerts[0]["failure"], "000000")
+
+        devices["a"]["data"]["protect"] = "00000000"
+        devices["a"]["data"]["failure"] = "010000"
+        alert = self._aggregate(devices, 1001.0)["alerts"][0]
+        self.assertEqual(alert["code"], "member_protection")
+        self.assertEqual(alert["failure"], "010000")
+
+        devices["a"]["data"]["failure"] = "000000"
+        self.assertEqual(self._aggregate(devices, 1002.0)["alerts"], [])
+
+    def test_offline_alert_only_when_another_member_is_live(self):
+        devices = self._devices(13200, 13000, idle_a=1.0, load_a=1.0)
+        devices["b"]["connected"] = False
+        alerts = self._aggregate(devices, 1000.0)["alerts"]
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["code"], "member_offline")
+        self.assertEqual(alerts[0]["name"], "B")
+
+        devices["a"]["connected"] = False
+        self.assertEqual(self._aggregate(devices, 1001.0)["alerts"], [])
+
+    def test_offline_alert_skips_paused_members_and_reports_missing(self):
+        devices = self._devices(13200, 13000, idle_a=1.0, load_a=1.0)
+        devices["b"]["connected"] = False
+        devices["b"]["paused"] = True
+        g = {"id": "g-paused", "name": "Bank",
+             "members": ["A", "B", "Z"], "mode": "parallel"}
+        with mock.patch.object(pq.REGISTRY, "devices", devices), \
+                mock.patch.object(pq.time, "time", return_value=1000.0):
+            alerts = pq.aggregate(g)["alerts"]
+        self.assertEqual([a["code"] for a in alerts], ["member_offline"])
+        self.assertEqual(alerts[0]["name"], "Z")
+
 
 class GroupTimeTest(unittest.TestCase):
     def test_parallel_discharge_uses_total_capacity_and_current(self):

@@ -793,13 +793,22 @@ class TranslationsTest(unittest.TestCase):
     def test_group_alert_and_bms_state_markup(self):
         self.assertIn('id="groupalert"', HTML)
         self.assertIn("member_not_discharging", HTML)
+        self.assertIn("member_discharge_switch_off", HTML)
+        self.assertIn("member_protection", HTML)
+        self.assertIn("member_offline", HTML)
         self.assertIn("bmsStateBadge", HTML)
+        self.assertIn("switchOff", HTML)
         for code, table in I18N.items():
             self.assertIn("groupNotDischarging", table, code)
             self.assertIn("groupSeriesCurrents", table, code)
+            self.assertIn("groupSwitchOff", table, code)
+            self.assertIn("groupProtection", table, code)
+            self.assertIn("groupMemberOffline", table, code)
             self.assertIn("timeExcluded", table, code)
             self.assertIn("bmsStateTip", table, code)
             self.assertIn("bmsFull", table, code)
+            self.assertIn("switchOff", table, code)
+            self.assertIn("switchOffTip", table, code)
             self.assertIn("bleRtt", table, code)
 
 
@@ -918,6 +927,16 @@ class FlagsUiTest(unittest.TestCase):
             "protectHighTemp1", "protectHighTemp2",
             "protectLowTemp1", "protectLowTemp2", "protectShortCircuit",
             "protectUnknown", "protectTip", "faultTip", "flagsRawTip")
+
+    def test_status_badges_harness_runs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "status_badges_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("ALL STATUS BADGE CHECKS PASSED", proc.stdout)
 
     def test_flags_harness_runs(self):
         node = shutil.which("node")

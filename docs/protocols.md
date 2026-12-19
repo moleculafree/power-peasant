@@ -67,6 +67,7 @@ has no data decoding yet.
 | `protect`, `failure` | raw hex strings for the protection/fault badges; the dashboard decodes the PQ protection mask into named flags (see [protocol.md](protocol.md#protection-and-failure-flags)) |
 | `balance_mask`, `balance_cells` | cell balancing state |
 | `balancing` | boolean: any cell is balancing (JK02 reports only the aggregate action) |
+| `discharge_switch_off` | optional boolean: the BMS reports the discharge path open (PQ `status_raw` byte `[68]` masks `0x40`/`0x80`; see [protocol.md](protocol.md#status-block-and-the-discharge-switch)) |
 | `state` | `"charging"`, `"discharging"` or `"idle"` |
 
 `frame_size()` is the only framing rule the generic reader needs. It returns the

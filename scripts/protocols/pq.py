@@ -17,6 +17,13 @@ VERSION_MIN_LEN = 18
 BMS_STATE_NAMES = {0: "idle", 1: "charging", 2: "discharging", 4: "full"}
 # u16 at [72..73] carries the same "full charge" flag on the PQ 2.0 firmware.
 FULL_CHARGE_CODE = 4
+# Status byte [68] flags that mean the discharge path is disabled. Bit 6
+# (0x40) was observed together with bit 3 as "48 00 00 00" after a full charge
+# while the brand app showed "Discharge Switch OFF"; bit 7 (0x80) appears as
+# "80 00 00 00" while idle at 0 A below 100 % SOC (and is mapped to discharge
+# disabled by the community LiTime BLE decoder). Normal charging/discharging
+# frames have both bits clear. The raw block is kept as `status_raw`.
+DISCHARGE_SWITCH_OFF_BITS = 0x40 | 0x80
 
 _BATTERY_NAME_RE = re.compile(
     r"^(?:[A-Z]-\d{5}|LT-\d|L-\d|S{1,2}-\d)", re.IGNORECASE)
@@ -107,6 +114,7 @@ def decode(fr: bytes) -> dict:
         "bms_state": BMS_STATE_NAMES.get(state_code, "unknown"),
         "bms_state_code": state_code,
         "full_charge": charge_code == FULL_CHARGE_CODE,
+        "discharge_switch_off": bool(fr[68] & DISCHARGE_SWITCH_OFF_BITS),
         "status_raw": fr[68:72].hex().upper(),
     }
 

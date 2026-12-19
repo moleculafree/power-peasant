@@ -218,7 +218,18 @@ class DecodeTest(unittest.TestCase):
                                   status_raw=b"\x48\x00\x00\x00"))
         self.assertEqual(d["bms_state"], "idle")
         self.assertTrue(d["full_charge"])
+        self.assertTrue(d["discharge_switch_off"])
         self.assertEqual(d["status_raw"], "48000000")
+
+    def test_discharge_switch_off_bits(self):
+        for raw, expected in ((b"\x00\x00\x00\x00", False),
+                              (b"\x04\x00\x00\x00", False),
+                              (b"\x08\x00\x00\x00", False),
+                              (b"\x00\x00\x01\x00", False),
+                              (b"\x48\x00\x00\x00", True),
+                              (b"\x80\x00\x00\x00", True)):
+            d = pqp.decode(make_frame(status_raw=raw))
+            self.assertEqual(d["discharge_switch_off"], expected, raw.hex())
 
     def test_unknown_state_code(self):
         d = pqp.decode(make_frame(bms_state=9))

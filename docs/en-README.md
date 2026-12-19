@@ -445,10 +445,19 @@ A parallel member can stay at `0.00 A` with a **higher** pack voltage than the
 loaded ones: its BMS has opened the internal discharge switch, so the monitor sees
 the cell stack instead of the bus. This is a known Power Queen/Redodo/LiTime
 firmware behaviour after a full charge (the brand app shows it as *Discharge
-Switch OFF*). The group banner reports it, and the raw/CSV history keeps the
+Switch OFF*). The monitor also decodes the confirmed status bits
+(`discharge_switch_off`, byte `[68]` masks `0x40`/`0x80`) and shows a
+**discharge switch OFF** badge; the group banner reports the exact condition for
+any member, not only the 0 A voltage heuristic, and the raw/CSV history keeps the
 state. Fix: open the brand app to the battery and switch the discharge path back
 on (or lower the charger absorption to 13.8–14.0 V so it does not trigger).
 The monitor never switches anything itself — it only reads frames.
+
+Other group banners cover a member with active BMS protection/failure
+(`member_protection`), an offline/missing member while others are live
+(`member_offline`), the parallel idle-member heuristic
+(`member_not_discharging`, suppressed when the exact switch-off bit is known),
+and contradictory series currents (`series_current_mismatch`).
 
 ## Settings
 

@@ -14,6 +14,14 @@ from group_math import (group_key, group_times, series_current_mismatch,
                         usable_remaining)
 
 
+def _mask_active(value) -> bool:
+    """True for a present, non-zero BMS protect/failure hex mask."""
+    if value is None:
+        return False
+    text = str(value).strip()
+    return bool(text) and any(ch != "0" for ch in text)
+
+
 class GroupService:
     """In-memory group list plus aggregation and alert hysteresis."""
 
@@ -109,6 +117,10 @@ class GroupService:
         vmax = max(m["pack_v"] for m in acting)
         suspects = {}
         for m in live:
+            # An exact Discharge Switch OFF frame already produces its own
+            # alert; the voltage heuristic is only for unknown status blocks.
+            if m.get("discharge_switch_off"):
+                continue
             if (m.get("current_a") or 0.0) > -self._idle_member_a and \
                     (m["pack_v"] - vmax) * 1000.0 >= self._idle_member_mv:
                 suspects[str(m["id"])] = m
@@ -150,6 +162,55 @@ class GroupService:
             self.idle_active[key] = current
         else:
             self.idle_active.pop(key, None)
+        return alerts
+
+    def status_alerts(self, members: list) -> list:
+        """Exact alerts from decoded member fields, independent of load.
+
+        * ``member_discharge_switch_off``: the BMS frame reports the discharge
+          path open (PQ status byte bit 0x40, real frames ``48 00 00 00``).
+        * ``member_protection``: any live member has a non-zero protect or
+          failure mask.
+        """
+        alerts = []
+        for m in members:
+            if not m.get("connected"):
+                continue
+            mid = str(m.get("id") or "")
+            name = m.get("name") or mid
+            if m.get("discharge_switch_off"):
+                alerts.append({
+                    "code": "member_discharge_switch_off",
+                    "member": mid,
+                    "name": name,
+                    "bms_state": m.get("bms_state"),
+                })
+            protect = m.get("protect")
+            failure = m.get("failure")
+            if _mask_active(protect) or _mask_active(failure):
+                alerts.append({
+                    "code": "member_protection",
+                    "member": mid,
+                    "name": name,
+                    "protect": str(protect or "00000000").upper(),
+                    "failure": str(failure or "000000").upper(),
+                })
+        return alerts
+
+    def offline_alerts(self, members: list, has_live: bool) -> list:
+        """Members that are offline/missing while the rest of the group is live."""
+        if not has_live:
+            return []
+        alerts = []
+        for m in members:
+            if m.get("connected") or m.get("paused"):
+                continue
+            mid = str(m.get("id") or m.get("name") or "")
+            alerts.append({
+                "code": "member_offline",
+                "member": mid,
+                "name": m.get("name") or mid,
+            })
         return alerts
 
     def aggregate(self, g: dict, lookup=None, *, alerts: bool = True,
@@ -235,6 +296,12 @@ class GroupService:
                     updated=e.get("updated"),
                     stale=not m["connected"],
                 )
+                if "discharge_switch_off" in d:
+                    m["discharge_switch_off"] = bool(d.get("discharge_switch_off"))
+                if "protect" in d:
+                    m["protect"] = d.get("protect")
+                if "failure" in d:
+                    m["failure"] = d.get("failure")
                 if m["connected"]:
                     live.append(d)
                 else:
@@ -261,8 +328,10 @@ class GroupService:
 
         found_alerts = []
         if alerts:
-            found_alerts = self.member_alerts(g, members, now if now is not None
-                                         else time.time())
+            found_alerts = self.status_alerts(members)
+            found_alerts += self.offline_alerts(members, bool(live))
+            found_alerts += self.member_alerts(g, members, now if now is not None
+                                               else time.time())
             if live and series_current_mismatch(g, live):
                 found_alerts.append({"code": "series_current_mismatch"})
         base = {"kind": "group", "mode": g["mode"], "members": members,

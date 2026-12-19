@@ -190,6 +190,11 @@ def _read_all(path: Path) -> Iterator[tuple[float, str, bytes]]:
         return
 
 
+def read_records(path: Path) -> Iterator[tuple[float, str, bytes]]:
+    """Read a journal file without migrating or rewriting it (audit/tooling)."""
+    yield from _read_all(Path(path))
+
+
 class RawJournal:
     """Append-only store of raw frames, one file per device and day."""
 

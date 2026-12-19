@@ -53,7 +53,7 @@ history is checked on its first connection instead.
 | `[54..55]` | MOSFET temperature, °C (s16) |
 | `[62..63]` | remaining capacity, 0.01 Ah |
 | `[64..65]` | full charge capacity, 0.01 Ah |
-| `[68..71]` | self-heating / MOS status block (raw) |
+| `[68..71]` | self-heating / MOS status block (raw; see below) |
 | `[72..73]` | charge phase: `4` = full charge (observed) |
 | `[76..79]` | protection state |
 | `[80..82]` | failure state |
@@ -72,17 +72,40 @@ true when any bit in `[84..87]` belongs to a present cell (see
 ### Status block and the discharge switch
 
 The vendor does not document `[68..71]`; community decoders call it the
-"heat"/MOS block. On `P-12100BNNA70` hardware (firmware 2.0.0, hardware
-`T12100-V1.5T12100-V2.0`) it reads `48 00 00 00` while the battery takes no part
-in the load (the discharge path is open inside the BMS), and `00 00 00 00` as
-soon as it discharges again. The same firmware also reports `[72..73] = 4`
-("full charge") for a few hours after the charge ends. This matches a known
-behaviour of these BMS: after a full charge to ~14.2–14.4 V they can open the
-discharge switch on their own (the brand app shows *Discharge Switch OFF* and one
-battery in a parallel bank stops contributing).
+"heat"/MOS block. Two patterns are treated as discharge-disabled by the monitor:
+
+- `48 00 00 00` — confirmed against the brand app as *Discharge Switch OFF*
+  after a full charge on `P-12100BNNA70` hardware (firmware 2.0.0,
+  `T12100-V1.5T12100-V2.0`; also firmware 1.4.0), where a parallel member stops
+  contributing;
+- `80 00 00 00` — observed only while idle at 0 A below 100 % SOC; the community
+  LiTime BLE decoder maps the `0x80` bit to "discharge disabled".
+
+The monitor derives the diagnostic boolean `discharge_switch_off` from status
+byte `[68]` bits `0x40 | 0x80` and shows a **discharge switch OFF** badge; the
+heuristic `member_not_discharging` group alert is suppressed for a member whose
+frame already carries that exact bit. `00 00 00 00`, `04 00 00 00` (charging near
+full), `08 00 00 00` (normal discharging after full charge) and `00 00 01 00` (seen
+on Redodo 12.8 V 280 Ah while discharging at 22 °C) do **not** set the flag.
+The same firmware also reports `[72..73] = 4` ("full charge") for a few hours
+after the charge ends.
+
+The remainder of `[68..71]` is not decoded yet. In particular the community
+hypothesis for the self-heating bits (`[70]` source, `[71]` state) is unconfirmed:
+`00 00 01 00` occurs on a Redodo pack at 22 °C under load, so it cannot be read as
+"heater powered from charger" without a controlled capture. The full capture
+procedure is in
+[`pq_bms_bluetooth-review.md`](../../todo/pq_bms_bluetooth-review.md), and
+[`status_audit.py`](../scripts/status_audit.py) summarizes `status_raw` blocks
+in existing raw journals before/after a brand-app session:
+
+```bash
+python scripts/status_audit.py data/raw
+```
 
 The monitor **records** these bytes (`bms_state`, `full_charge`, `status_raw` in
-the CSV and in the raw journal) but never writes anything to the BMS: the only
+the CSV and in the raw journal), exposes the derived `discharge_switch_off`
+boolean in the live payload, and never writes anything to the BMS: the only
 packets it sends are the `0x13` Inquire request and the `0x16` version request.
 
 ### Protection and failure flags
