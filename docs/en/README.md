@@ -7,7 +7,7 @@ and charts.
 
 The monitor talks to the BMS directly over Bluetooth LE and no control commands are used.
 
-![Dashboard](images/dashboard.jpg)
+![Dashboard](../images/dashboard.jpg)
 
 ## Features
 
@@ -38,33 +38,16 @@ The monitor talks to the BMS directly over Bluetooth LE and no control commands 
 
 ## Supported batteries
 
-Verified on real hardware:
-
-- Power Queen 12.8 V 100 Ah (`P-12100BNNA70`);
-- Power Queen 12 V 140 Ah;
-- Power Queen 24 V / 25.6 V 100 Ah;
-- Redodo 12.8 V 280 Ah (`R-12280BNN200`);
-- LiTime 12.8 V 100 Ah;
-- LiTime 24 V 50 Ah;
-- LiTime 12 V and 36 V.
-
-Likely compatible, but not tested yet:
-
-- other capacities of Power Queen, Redodo and LiTime on the same BMS;
-- Starry Sea batteries with `S-…` / `SS-…` names;
-- 36 V and 48 V packs.
-
-Additional read-only drivers (outside the verified list above):
-
-- **JBD / Jiabaida** (`DD A5` register subset);
-- **JK / Jikong** BLE (`JK02_24S` / `JK02_32S`; JK04, RS485 and UART are not implemented);
-- **BLUETTI** power stations (model+serial name recognition only, no data decoding yet; they appear as not supported and have no Connect action).
+The single source of truth for confirmed models, protocol drivers, BMS/firmware
+versions and hardware is the [Verified batteries](../../README.md#verified-batteries)
+table in the main README. It also lists likely compatible packs and the
+additional read-only drivers.
 
 Batteries from other brands may use a different Bluetooth protocol and are not
 supported.
 
 Protocol details and the compatibility rules are in
-[protocol.md](protocol.md) and [protocols.md](protocols.md).
+[protocol.md](../protocol.md) and [protocols.md](../protocols.md).
 
 ## Requirements
 
@@ -82,28 +65,8 @@ sudo apt install -y python3-venv python3-pip bluez
 
 ## Install
 
-```bash
-git clone https://github.com/moleculafree/power-peasant
-cd power-peasant
-python3 -m venv .venv
-```
-
-Activate the environment:
-
-```powershell
-# Windows
-.venv\Scripts\activate
-```
-
-```bash
-# Linux / macOS
-source .venv/bin/activate
-```
-
-```bash
-pip install --upgrade pip
-pip install -r requirements.txt
-```
+See [Quick start from sources (linux/windows)](../../README.md#quick-start-from-sources-linuxwindows)
+in the main README for the clone, virtual environment and dependency steps.
 
 ## Run and stop
 
@@ -166,8 +129,8 @@ Open **http://127.0.0.1:8791/**
 > Several `msedgewebview2.exe` processes in Task Manager are the standard
 > Chromium process model (browser, GPU, renderer, network, storage, crashpad),
 > not a leak: they exist only while the dashboard window is open. Details of
-> `ui.tray.lazyWindow` are in the [data specification](specs/data.md); the
-> implementation is [`DesktopShell`](../scripts/desktop.py). A minimized window
+> `ui.tray.lazyWindow` are in the [data specification](../specs/data.md); the
+> implementation is [`DesktopShell`](../../scripts/desktop.py). A minimized window
 > pauses its pollers and chart animations (`ppSetHidden`), so it does not waste
 > CPU; restoring it refreshes the data immediately.
 
@@ -291,7 +254,7 @@ both ids to one canonical BLE address:
   the ⧉ markers;
 - **Show/Hide** on the hub is display-only: it hides chips, but groups, merged
   live data and merged charts still use every source the owner shares (see the
-  [visibility rule](README.md#single-source-of-truth-for-visibility));
+  [visibility rule](../README.md#single-source-of-truth-for-visibility));
 - sharing stays per source: the merged stream is local to the hub and is not exported
   through `scope=shared` (chart, rows and export); a remote history is read only from
   sources the owner shares, otherwise the chart is partial;
@@ -533,21 +496,9 @@ changes data or access (sharing, visibility, tokens, scan history).
 
 ## Windows app
 
-Prebuilt Windows builds are on the
-[Releases](https://github.com/moleculafree/power-peasant/releases) page:
-
-- `PowerPeasant-<version>-win64-setup.exe` - installer: defaults to
-  `C:\Program Files\PowerPeasant`, creates Start-menu and desktop shortcuts and an
-  uninstaller (asks for administrator rights). It has a checked **Automatically
-  close the running Power Peasant** option before an in-place upgrade
-  (`/NOCLOSEAPP` opts out) and offers to launch it on the finish page; silent
-  installs use `/RUN` for that;
-
-Building from source: [packaging/BUILD.md](../packaging/BUILD.md). The installer keeps
-everything in its folder: history, `config.json` and the WebView2 cache live in
-`<install folder>\data` (that subfolder is made writable during installation, even
-under `C:\Program Files`). Only if the app runs from a read-only folder without that
-permission does it fall back to `%LOCALAPPDATA%\PowerPeasant`.
+See [Windows desktop installation](../../README.md#windows-desktop-installation)
+in the main README for the prebuilt installer, default folder and silent-install
+options.
 
 
 ## How it works
@@ -584,7 +535,7 @@ permission does it fall back to `%LOCALAPPDATA%\PowerPeasant`.
 
 ## More
 
-- [BLE protocol reference](protocol.md)
-- [HTTP API specifications](specs/README.md)
-- [Documentation index](README.md)
-- [Main README](../README.md)
+- [BLE protocol reference](../protocol.md)
+- [HTTP API specifications](../specs/README.md)
+- [Documentation index](../README.md)
+- [Main README](../../README.md)

@@ -1,7 +1,6 @@
 # Documentation
 
-- [English README](en-README.md)
-- [Українська інструкція](uk-README.md)
+- [User manual](en/README.md)
 - [BLE protocol reference](protocol.md)
 - [JBD BLE protocol reference](protocol-jbd.md)
 - [Adding a BMS protocol driver](protocols.md)
@@ -45,8 +44,8 @@
 | Client identity and sessions | [`scripts/client_identity.py`](../scripts/client_identity.py) (`ClientRegistry`) | stdlib only, `pp_monitor` |
 | Remote JSON transport | [`scripts/http_pool.py`](../scripts/http_pool.py) | `http.client` |
 | Dashboard | [`assets/ui/index.html`](../assets/ui/index.html) + [`assets/ui/*.js`](../assets/ui/) | HTTP API, [`assets/ui/i18n/uk.json`](../assets/ui/i18n/uk.json) |
-| Display precision | [`assets/ui/core.js`](../assets/ui/core.js) (`ValueFormat`) | Android [`ui/ValueFormat.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/ui/ValueFormat.kt) mirrors the names |
-| Protection/failure flags | [`assets/ui/core.js`](../assets/ui/core.js) (`BmsFlags`) + [`assets/ui/render.js`](../assets/ui/render.js) (`flagsHtml`) | Android [`ui/BmsFlags.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/ui/BmsFlags.kt) mirrors the PQ bit map; vectors in [`tests/flags_check.js`](../tests/flags_check.js) |
+| Display precision | [`assets/ui/core.js`](../assets/ui/core.js) (`ValueFormat`) | Android `ui/ValueFormat.kt` mirrors the names |
+| Protection/failure flags | [`assets/ui/core.js`](../assets/ui/core.js) (`BmsFlags`) + [`assets/ui/render.js`](../assets/ui/render.js) (`flagsHtml`) | Android `ui/BmsFlags.kt` mirrors the PQ bit map; vectors in [`tests/flags_check.js`](../tests/flags_check.js) |
 | Tests | [`tests/`](../tests/) | `scripts/`, `assets/`, `packaging/` |
 | Browser smoke test | [`tests/test_e2e.py`](../tests/test_e2e.py) (optional) | real handler + headless Chromium (`playwright`) |
 | Chart behaviour harnesses | [`tests/chart_axis_check.js`](../tests/chart_axis_check.js), [`tests/zoom_check.js`](../tests/zoom_check.js) (run by [`tests/test_ui.py`](../tests/test_ui.py)) | Node.js ≥ 18; **skipped** when `node` is not on `PATH` |
@@ -134,32 +133,27 @@ History bucket chain (the chart scale stays stable across refreshes):
 `drawChart() paints one point density and scales Y from what is painted`
 
 The desktop is the source of truth for that grid; Android ports it in
-[`HistorySampling.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/data/history/HistorySampling.kt)
-with a parity test in
-[`HistorySamplingTest.kt`](../../power-peasant-android/app/src/test/java/com/moleculafree/powerpeasant/contract/HistorySamplingTest.kt).
+`HistorySampling.kt` with a parity test in `HistorySamplingTest.kt`.
 See [`specs/history.md`](specs/history.md) for the API notes.
 
-Merged sources are described in
-[English](en-README.md#one-battery-seen-from-several-servers) and
-[Українська](uk-README.md#одна-батарея-з-кількох-серверів).
+Merged sources are described in the
+[user manual](en/README.md#one-battery-seen-from-several-servers).
 
 ## Single source of truth for display and history
 
 - **Display precision** lives in [`ValueFormat`](../assets/ui/core.js). Dashboard
   metrics call `voltage/current/power/ampHours/soc/millivolts/integer`; no
   `toFixed()` in UI modules outside `core.js`. Android mirrors the same names in
-  [`ValueFormat.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/ui/ValueFormat.kt);
-  parity values are fixed by [`value_format_check.js`](../tests/value_format_check.js)
-  and `ValueFormatTest`.
+  `ValueFormat.kt`; parity values are fixed by
+  [`value_format_check.js`](../tests/value_format_check.js) and `ValueFormatTest`.
 - **Protection/failure flags** live in [`BmsFlags`](../assets/ui/core.js): only
   `protocol === "pq"` decodes the little-endian protection mask into named
   flags; other protocols stay raw and `failure` is never bit-decoded.
   [`flagsHtml`](../assets/ui/render.js) renders the `none` / warn protection /
   red `F:<hex>` badges with raw-value tooltips (see
   [`protocol.md`](protocol.md#protection-and-failure-flags)). Android mirrors
-  the decoder in [`ui/BmsFlags.kt`](../../power-peasant-android/app/src/main/java/com/moleculafree/powerpeasant/ui/BmsFlags.kt);
-  shared vectors are in [`tests/flags_check.js`](../tests/flags_check.js) and
-  `BmsFlagsTest`.
+  the decoder in `ui/BmsFlags.kt`; shared vectors are in
+  [`tests/flags_check.js`](../tests/flags_check.js) and `BmsFlagsTest`.
 - **History reads** go through [`HistoryReader`](../scripts/history_service.py):
   chart, point, rows and CSV export share the merge/`scope=shared` policy.
 - **Canonical sources** are resolved once by [`HistoryService`](../scripts/history_service.py)
@@ -169,7 +163,7 @@ Merged sources are described in
 - **Cell table and tooltips**: the cells table shows voltage in V through
   `ValueFormat.voltage`; the same value in mV (`ValueFormat.millivolts`) is the
   hover `title` tooltip, not a separate column. Android mirrors this with a
-  long-press tooltip ([`README.md`](../../power-peasant-android/README.md)).
+  long-press tooltip.
 - **Battery details copy**: the **Original name** and **MAC** rows in the
   battery dialog are buttons (`#devoriginrow`, `#devmacrow`) that copy the
   displayed value via `navigator.clipboard.writeText` (`copyDeviceDetail` in
@@ -249,9 +243,8 @@ regression suites: [`tests/test_remote_history.py`](../tests/test_remote_history
 [`tests/test_remote_sync.py`](../tests/test_remote_sync.py) and
 [`tests/test_client_identity.py`](../tests/test_client_identity.py).
 
-See the user-facing rules in
-[English](en-README.md#one-battery-seen-from-several-servers) and
-[Українська](uk-README.md#одна-батарея-з-кількох-серверів).
+See the user-facing rules in the
+[user manual](en/README.md#one-battery-seen-from-several-servers).
 
 ## Storage backends
 
@@ -307,8 +300,7 @@ storage-backed.
   and skips identical records already present there, so it is safe to repeat.
   See [storage.md](specs/storage.md#post-apistorageraw-transfer).
 
-See the user-facing notes in [English](en-README.md#storage) and
-[Українська](uk-README.md#сховище).
+See the user-facing notes in the [user manual](en/README.md#storage).
 
 ## Remote archive and connected clients
 
@@ -346,8 +338,7 @@ deleting or rebuilding a remote server never touches local measurements.
   history stays usable without Bluetooth, only the Scan button is gated by the
   radio.
 
-See [English](en-README.md#remote-history-archive) and
-[Українська](uk-README.md#архів-віддаленої-історії).
+See the [user manual](en/README.md#remote-history-archive).
 
 See [protocol.md](protocol.md) for the frame layout and
 [protocols.md](protocols.md) for the driver contract and detection flow.

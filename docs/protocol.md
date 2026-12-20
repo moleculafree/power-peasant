@@ -92,8 +92,7 @@ The remainder of `[68..71]` is not decoded yet. In particular the community
 hypothesis for the self-heating bits (`[70]` source, `[71]` state) is unconfirmed:
 `00 00 01 00` occurs on a Redodo pack at 22 °C under load, so it cannot be read as
 "heater powered from charger" without a controlled capture. The full capture
-procedure is in
-[`pq_bms_bluetooth-review.md`](../../todo/pq_bms_bluetooth-review.md), and
+procedure is kept in internal workspace notes, and
 [`status_audit.py`](../scripts/status_audit.py) summarizes `status_raw` blocks
 in existing raw journals before/after a brand-app session:
 
