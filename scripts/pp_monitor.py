@@ -82,7 +82,7 @@ TRAY_STATE_LABELS = _TRAY_STATE_LABELS
 from devices import DeviceRegistry
 from group_service import GroupService
 from history_service import HistoryExportService, HistoryReader, HistoryService
-from config_service import (ConfigService, clean_config, clean_id_list, clean_servers, clean_servers_report, merge_cfg, norm_server_url)
+from config_service import (ConfigService, about_repo, clean_config, clean_id_list, clean_servers, clean_servers_report, merge_cfg, norm_server_url)
 from csv_history import (CsvHistory, add_bucket as _add_bucket, collect_history,
                          csv_bounds as _csv_bounds, csv_point, history_ttl,
                          iter_csv_lines as _iter_csv_lines, line_ts as _line_ts,
@@ -1263,7 +1263,7 @@ def about_info() -> dict:
         "version": "dev",
         "build": "dev",
         "date": None,
-        "repo": about.get("repo") or "https://github.com/moleculafree/power-peasant",
+        "repo": about_repo(about.get("repo")),
         "donate": donate,
         "funding": funding_links(donate),
         "frozen": bool(getattr(sys, "frozen", False)),
@@ -4982,7 +4982,7 @@ def schedule_restart(delay: float = 0.8) -> None:
     DESKTOP.schedule_restart(delay)
 
 
-def tray_labels() -> tuple[str, str]:
+def tray_labels() -> dict[str, str]:
     return DESKTOP.tray_labels()
 
 
@@ -4998,12 +4998,16 @@ def lazy_window_enabled() -> bool:
     return DESKTOP.lazy_window_enabled()
 
 
-def spawn_ui(host: str, port: int) -> None:
-    DESKTOP.spawn_ui(host, port)
+def spawn_ui(host: str, port: int, settings: bool = False) -> None:
+    DESKTOP.spawn_ui(host, port, settings)
 
 
 def open_dashboard(host: str, port: int) -> None:
     DESKTOP.open_dashboard(host, port)
+
+
+def open_settings(host: str, port: int) -> None:
+    DESKTOP.open_settings(host, port)
 
 
 def close_ui() -> None:
@@ -5018,8 +5022,8 @@ def focus_ui() -> bool:
     return DESKTOP.focus_ui()
 
 
-def run_tray(on_open, on_exit=None, on_ready=None) -> bool:
-    return DESKTOP.run_tray(on_open, on_exit, on_ready)
+def run_tray(on_open, on_exit=None, on_ready=None, on_settings=None) -> bool:
+    return DESKTOP.run_tray(on_open, on_exit, on_ready, on_settings)
 
 
 # ------------------------------------------------------------------- main ---

@@ -74,7 +74,7 @@ Host: 127.0.0.1:8791
     "hiddenDevices": [],
     "scan": {"onlyBatteries": true},
     "about": {
-      "repo": "https://github.com/moleculafree/power-peasant",
+      "repo": "https://moleculafree.github.io/power-peasant/",
       "donate": ""
     }
   },
@@ -208,7 +208,19 @@ the main process and is only hidden on close (the classic behaviour). It has no
 effect in headless server mode. Implementation:
 [`DesktopShell`](../../scripts/desktop.py) and the `--ui-only` branch in
 [`runtime.py`](../../scripts/runtime.py); settings UI — [`index.html`](../../assets/ui/index.html)
-and `settings.js`.
+and `settings.js`. The tray menu has **Open dashboard**, **Settings**, **Project
+page**, **Donations** and **Exit** items separated into three groups. **Settings**
+shows the dashboard's Settings dialog (`#settings` for the lazy UI child, or
+`openSettings()` in the in-process window); **Project page** opens
+`ui.about.repo`; **Donations** opens `ui.about.donate` or, when empty, GitHub's
+sponsor dialog for the FUNDING.yml links.
+
+`ui.about.repo` (default `https://moleculafree.github.io/power-peasant/`) is the
+project website shown in the About dialog and returned as `repo` by
+`/api/about`. The legacy default `https://github.com/moleculafree/power-peasant`
+is normalized to the website when the config is loaded, so existing installs
+pick up the new link while a custom URL is preserved. `ui.about.donate` is an
+optional extra donation URL shown first in the funding list.
 
 Status codes:
 
@@ -587,7 +599,7 @@ Host: 127.0.0.1:8791
   "version": "1.1.14",
   "build": "v1.1.14",
   "date": "2026-12-03",
-  "repo": "https://github.com/moleculafree/power-peasant",
+  "repo": "https://moleculafree.github.io/power-peasant/",
   "donate": "",
   "funding": [
     {"label": "Monobank", "url": "https://send.monobank.ua/2MXeqRNEPw"},
@@ -605,7 +617,7 @@ Host: 127.0.0.1:8791
   "version": "0.1.15",
   "build": "1015",
   "date": null,
-  "repo": "https://github.com/moleculafree/power-peasant",
+  "repo": "https://moleculafree.github.io/power-peasant/",
   "donate": "",
   "funding": [],
   "frozen": false,

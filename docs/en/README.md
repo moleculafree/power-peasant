@@ -122,9 +122,10 @@ Open **http://127.0.0.1:8791/**
 > window when closed** switch in **Settings → Server → Tray and window** turns
 > this off — the window then only hides, and **Keep running in the tray when the
 > window is closed** decides whether closing quits the app. Double-click the tray
-> icon to open the dashboard, or right-click it to open the dashboard or quit the
-> app. The **Settings → Server → Tray and window** block can add the selected
-> group/battery SOC and state to the tray tooltip.
+> icon to open the dashboard, or right-click it for the menu: open the dashboard,
+> settings, the project page, donations, or quit the app (the two separators
+> group navigation, links and exit). The **Settings → Server → Tray and window**
+> block can add the selected group/battery SOC and state to the tray tooltip.
 >
 > Several `msedgewebview2.exe` processes in Task Manager are the standard
 > Chromium process model (browser, GPU, renderer, network, storage, crashpad),
@@ -471,7 +472,7 @@ on first start and is not part of the template.
 | `servers.items[].hiddenDevices` / `hiddenGroups` | remote items removed locally on this hub; reversible via **Show** |
 | `data.mergeSameDevice` | merge local and remote sources of the same BLE address into one data stream (local first, full merge-on-read history; groups count aliases once) |
 | `server.allowRemoteScan` | let other hosts trigger a radio scan on this server (default `false`; local scanning is always allowed) |
-| `ui.about.repo` | GitHub link in the About dialog |
+| `ui.about.repo` | project website link in the About dialog (default `https://moleculafree.github.io/power-peasant/`; the old GitHub default is normalized to it) |
 | `ui.about.donate` | extra donation link (FUNDING.yml links are shown anyway) |
 
 Invalid values fall back to defaults; colors must be `#rgb` / `#rrggbb`.

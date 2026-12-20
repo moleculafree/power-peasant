@@ -565,6 +565,7 @@ async function boot(){
   applyConfig();
   applyStatic();
   applyTheme();
+  openSettingsFromLocation();
   if(d){
     applyData(d);   // bootGate decides whether the mask stays up
   } else {

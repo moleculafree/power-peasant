@@ -20,16 +20,23 @@ def config(language="uk", selected="", **tray):
 
 
 class TrayLabelsTest(unittest.TestCase):
-    def test_every_language_has_both_actions(self):
+    def test_every_language_has_all_actions(self):
+        keys = {"open", "settings", "project", "donate", "exit"}
         for code in ("uk", "en", "de"):
-            open_label, exit_label = pq.TRAY_LABELS[code]
-            self.assertTrue(open_label.strip())
-            self.assertTrue(exit_label.strip())
-            self.assertIn("Power Peasant", exit_label)
+            labels = pq.TRAY_LABELS[code]
+            self.assertEqual(set(labels), keys)
+            for key, label in labels.items():
+                self.assertTrue(label.strip(), f"{code}: {key}")
+            self.assertIn("Power Peasant", labels["exit"])
 
     def test_ukrainian_labels(self):
-        self.assertEqual(pq.TRAY_LABELS["uk"],
-                         ("Відкрити дашборд", "Вийти з Power Peasant"))
+        self.assertEqual(pq.TRAY_LABELS["uk"], {
+            "open": "Відкрити дашборд",
+            "settings": "Налаштування",
+            "project": "Сторінка проекту",
+            "donate": "Донати",
+            "exit": "Вийти з Power Peasant",
+        })
 
     def test_uses_the_configured_language(self):
         for code in ("uk", "en", "de"):
@@ -45,6 +52,27 @@ class TrayLabelsTest(unittest.TestCase):
     def test_missing_config_falls_back_to_english(self):
         with mock.patch.object(pq, "get_config", side_effect=OSError("no config")):
             self.assertEqual(pq.tray_labels(), pq.TRAY_LABELS["en"])
+
+
+class TrayLinksTest(unittest.TestCase):
+    def test_project_url_defaults_to_the_project_website(self):
+        with mock.patch.object(pq, "get_config",
+                               return_value={"ui": {"about": {"repo": ""}}}):
+            self.assertEqual(pq.DESKTOP.project_url(),
+                             "https://moleculafree.github.io/power-peasant/")
+        with mock.patch.object(pq, "get_config", return_value={
+                "ui": {"about": {"repo": "https://example.test/project"}}}):
+            self.assertEqual(pq.DESKTOP.project_url(), "https://example.test/project")
+
+    def test_donate_url_uses_extra_link_or_github_sponsor(self):
+        with mock.patch.object(pq, "get_config",
+                               return_value={"ui": {"about": {"donate": ""}}}):
+            self.assertEqual(
+                pq.DESKTOP.donate_url(),
+                "https://github.com/moleculafree/power-peasant?sponsor=1")
+        with mock.patch.object(pq, "get_config", return_value={
+                "ui": {"about": {"donate": "https://example.test/give"}}}):
+            self.assertEqual(pq.DESKTOP.donate_url(), "https://example.test/give")
 
 
 class TrayTooltipTest(unittest.TestCase):

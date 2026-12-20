@@ -22,12 +22,16 @@ function finishBoot(){
 }
 
 let emptyProbeTried = false, emptyProbeRunning = false;
+function emptyModalOpen(){
+  return $('bmodal').classList.contains('show') || $('smodal').classList.contains('show')
+    || $('srvmodal').classList.contains('show') || $('devmodal').classList.contains('show')
+    || $('cfgmodal').classList.contains('show');
+}
 async function maybePromptEmpty(){
   if(emptyPrompted || !booted || serverDown || emptyProbeRunning) return;
   if((servers || []).some(s => s.id !== 'local' && (!s.status || s.status === 'starting'))) return;
   if(devices.length || groups.length) return;
-  if($('bmodal').classList.contains('show') || $('smodal').classList.contains('show')
-     || $('srvmodal').classList.contains('show') || $('devmodal').classList.contains('show')) return;
+  if(emptyModalOpen()) return;
   const remotes = (servers || []).filter(s => s.id !== 'local');
   const local = (servers || []).find(s => s.id === 'local') || {};
   let bt = local.bluetooth || {};
@@ -45,6 +49,7 @@ async function maybePromptEmpty(){
   }
   emptyPrompted = true;
   setTimeout(() => {
+    if(emptyModalOpen()) return;
     if(remotes.length) openServers();
     else if(bt.ok === false) openServers('no-bluetooth');
     else openBatteryModal();

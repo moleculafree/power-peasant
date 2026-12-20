@@ -110,6 +110,20 @@ class AboutInfoTest(unittest.TestCase):
             self.assertEqual(info["version"], "dev")
             self.assertEqual(info["build"], "dev")
 
+    def test_repo_defaults_and_legacy_default_point_to_project_website(self):
+        for about in ({}, {"repo": "https://github.com/moleculafree/power-peasant"}):
+            with mock.patch.object(pq, "get_config",
+                                   return_value={"ui": {"about": about}}):
+                info = pq.about_info()
+            self.assertEqual(info["repo"],
+                             "https://moleculafree.github.io/power-peasant/")
+
+    def test_custom_repo_is_preserved(self):
+        with mock.patch.object(pq, "get_config", return_value={
+                "ui": {"about": {"repo": "https://example.test/project"}}}):
+            info = pq.about_info()
+        self.assertEqual(info["repo"], "https://example.test/project")
+
 
 if __name__ == "__main__":
     unittest.main()

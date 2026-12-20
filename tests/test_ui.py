@@ -805,6 +805,23 @@ class AboutUiTest(unittest.TestCase):
         self.assertIn('<div class="about-copy">(c) 2026 moleculafree</div>', HTML)
         self.assertIn(".about-copy{", CSS)
 
+    def test_repo_link_points_at_the_localised_project_website(self):
+        self.assertIn('href="https://moleculafree.github.io/power-peasant/"', HTML)
+        for code, label in (("uk", "Сайт проекту"), ("en", "Project website"),
+                            ("de", "Projektwebsite")):
+            self.assertEqual(I18N[code]["aboutRepo"], label)
+
+
+class SettingsDeepLinkUiTest(unittest.TestCase):
+    def test_settings_hash_opens_the_settings_modal(self):
+        body = function_body("openSettingsFromLocation")
+        self.assertIn("location.hash", body)
+        self.assertIn("openSettings()", body)
+        self.assertIn("hashchange", HTML)
+        self.assertIn("openSettingsFromLocation()", function_body("boot"))
+        self.assertIn("cfgmodal", function_body("emptyModalOpen"))
+        self.assertIn("if(emptyModalOpen()) return", function_body("maybePromptEmpty"))
+
 
 class TranslationsTest(unittest.TestCase):
     def test_all_languages_have_the_same_keys(self):

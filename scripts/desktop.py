@@ -9,13 +9,37 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 from pathlib import Path
 
+from config_service import about_repo
+
 TRAY_LABELS = {
-    "uk": ("Відкрити дашборд", "Вийти з Power Peasant"),
-    "en": ("Open dashboard", "Exit Power Peasant"),
-    "de": ("Dashboard öffnen", "Power Peasant beenden"),
+    "uk": {
+        "open": "Відкрити дашборд",
+        "settings": "Налаштування",
+        "project": "Сторінка проекту",
+        "donate": "Донати",
+        "exit": "Вийти з Power Peasant",
+    },
+    "en": {
+        "open": "Open dashboard",
+        "settings": "Settings",
+        "project": "Project page",
+        "donate": "Donations",
+        "exit": "Exit Power Peasant",
+    },
+    "de": {
+        "open": "Dashboard öffnen",
+        "settings": "Einstellungen",
+        "project": "Projektseite",
+        "donate": "Spenden",
+        "exit": "Power Peasant beenden",
+    },
 }
+# Funding.yml custom links open through GitHub's sponsor dialog; ui.about.donate
+# overrides this when the user configured an extra donation URL.
+DONATE_URL = "https://github.com/moleculafree/power-peasant?sponsor=1"
 
 TRAY_STATE_LABELS = {
     "uk": {"charging": "заряд", "discharging": "розряд",
@@ -56,7 +80,7 @@ class DesktopShell:
             lang = "en"
         return lang if lang in TRAY_LABELS else "en"
 
-    def tray_labels(self) -> tuple[str, str]:
+    def tray_labels(self) -> dict[str, str]:
         return TRAY_LABELS[self.tray_language()]
 
     def tray_state_label(self, state: str) -> str:
@@ -169,7 +193,7 @@ class DesktopShell:
     @staticmethod
     def _inherited_args() -> list[str]:
         """argv without our own window/tray flags (they are re-added)."""
-        skip = {"--ui-only", "--tray"}
+        skip = {"--ui-only", "--ui-settings", "--tray"}
         out = []
         argv = list(sys.argv[1:])
         index = 0
@@ -222,13 +246,16 @@ class DesktopShell:
         except Exception:
             return True
 
-    def ui_command(self, host: str, port: int) -> list[str]:
+    def ui_command(self, host: str, port: int, settings: bool = False) -> list[str]:
         """Command line of the lightweight dashboard window process."""
         if getattr(sys, "frozen", False):
             base = [sys.executable]
         else:
             base = [sys.executable, sys.argv[0]]
-        return base + ["--ui-only", "--host", host, "--port", str(port)]
+        command = base + ["--ui-only", "--host", host, "--port", str(port)]
+        if settings:
+            command.append("--ui-settings")
+        return command
 
     def ui_alive(self) -> bool:
         proc = self._ui_proc
@@ -243,7 +270,7 @@ class DesktopShell:
         except Exception as exc:
             print(f"[-] window: cannot pause pollers: {exc}")
 
-    def spawn_ui(self, host: str, port: int) -> None:
+    def spawn_ui(self, host: str, port: int, settings: bool = False) -> None:
         """Start the dashboard in its own process so WebView2 dies with it."""
         if self.ui_alive():
             return
@@ -252,8 +279,8 @@ class DesktopShell:
             if sys.platform == "win32":
                 kwargs["creationflags"] = getattr(
                     subprocess, "CREATE_NO_WINDOW", 0)
-            self._ui_proc = subprocess.Popen(self.ui_command(host, port),
-                                             **kwargs)
+            command = self.ui_command(host, port, settings)
+            self._ui_proc = subprocess.Popen(command, **kwargs)
         except Exception as exc:
             print(f"[-] window: cannot start {type(exc).__name__}: {exc}")
             self._ui_proc = None
@@ -326,7 +353,46 @@ class DesktopShell:
         except Exception as exc:
             print(f"[-] window: cannot close: {exc}")
 
+    def _wait_ui_closed(self, timeout: float = 3.0) -> None:
+        """Give a killed UI child a moment to release its window handle."""
+        deadline = time.monotonic() + timeout
+        while self.ui_window_exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+    def open_settings(self, host: str, port: int) -> None:
+        """Tray Settings for lazy/tray processes: reopen the window on #settings."""
+        self.close_ui()
+        self._wait_ui_closed()
+        self.spawn_ui(host, port, settings=True)
+
     # ------------------------------------------------------------- tray ---
+    def project_url(self) -> str:
+        try:
+            about = (self.config_fn().get("ui") or {}).get("about") or {}
+        except Exception:
+            about = {}
+        return about_repo(about.get("repo"))
+
+    def donate_url(self) -> str:
+        try:
+            about = (self.config_fn().get("ui") or {}).get("about") or {}
+        except Exception:
+            about = {}
+        extra = str(about.get("donate") or "").strip()
+        return extra or DONATE_URL
+
+    def open_url(self, url: str) -> None:
+        try:
+            webbrowser.open(url)
+        except Exception as exc:
+            print(f"[-] tray: cannot open {url}: {exc}")
+
+    def open_project(self) -> None:
+        self.open_url(self.project_url())
+
+    def open_donate(self) -> None:
+        self.open_url(self.donate_url())
+
     def _tray_image(self):
         from PIL import Image
         try:
@@ -338,7 +404,7 @@ class DesktopShell:
             print(f"[-] tray icon: {exc}")
             return Image.new("RGBA", (64, 64), (88, 166, 255, 255))
 
-    def create_tray(self, on_open, on_exit=None):
+    def create_tray(self, on_open, on_exit=None, on_settings=None):
         """Create the pystray icon and start its tooltip thread.
 
         Returns ``(icon, state, setup)``; the caller runs ``icon.run(setup=...)``
@@ -384,12 +450,23 @@ class DesktopShell:
                 except Exception as exc:
                     print(f"[-] tray: {exc}")
 
-        open_label, exit_label = self.tray_labels()
+        labels = self.tray_labels()
         icon = TrayIcon("PowerPeasant", self._tray_image(), "Power Peasant",
                         pystray.Menu(
-                            pystray.MenuItem(open_label,
-                                             lambda *_args: on_open()),
-                            pystray.MenuItem(exit_label, quit_app),
+                            pystray.MenuItem(
+                                labels["open"], lambda *_args: on_open()),
+                            pystray.Menu.SEPARATOR,
+                            pystray.MenuItem(
+                                labels["settings"],
+                                lambda *_args: (on_settings or on_open)()),
+                            pystray.MenuItem(
+                                labels["project"],
+                                lambda *_args: self.open_project()),
+                            pystray.MenuItem(
+                                labels["donate"],
+                                lambda *_args: self.open_donate()),
+                            pystray.Menu.SEPARATOR,
+                            pystray.MenuItem(labels["exit"], quit_app),
                         ))
         state["icon"] = icon
 
@@ -415,10 +492,12 @@ class DesktopShell:
                          name="tray-status").start()
         return icon, state, tray_setup
 
-    def run_tray(self, on_open, on_exit=None, on_ready=None) -> bool:
+    def run_tray(self, on_open, on_exit=None, on_ready=None,
+                 on_settings=None) -> bool:
         """Blocking tray loop without a WebView2 window (lazy mode)."""
         try:
-            icon, state, tray_setup = self.create_tray(on_open, on_exit)
+            icon, state, tray_setup = self.create_tray(
+                on_open, on_exit, on_settings=on_settings)
         except Exception as exc:
             print(f"[-] tray unavailable ({exc}); using the window mode")
             return False
@@ -507,6 +586,13 @@ class DesktopShell:
             except Exception as exc:
                 print(f"[-] tray: cannot show the window: {exc}")
 
+        def show_settings(*_args):
+            show_window()
+            try:
+                window.evaluate_js("openSettings()")
+            except Exception as exc:
+                print(f"[-] tray: cannot open settings: {exc}")
+
         def quit_app(*_args):
             try:
                 window.destroy()
@@ -515,7 +601,8 @@ class DesktopShell:
             os._exit(0)
 
         try:
-            icon, state, tray_setup = self.create_tray(show_window, quit_app)
+            icon, state, tray_setup = self.create_tray(
+                show_window, quit_app, on_settings=show_settings)
         except Exception as exc:
             print(f"[-] tray unavailable ({exc}); closing the window exits the app")
             webview.start(**webview_kwargs)

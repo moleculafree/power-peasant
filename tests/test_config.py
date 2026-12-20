@@ -55,6 +55,8 @@ class DefaultConfigSourceTest(unittest.TestCase):
         self.assertEqual(pq.DEFAULT_CONFIG["server"]["host"], assets["server"]["host"])
         self.assertEqual(pq.DEFAULT_CONFIG["server"]["port"], assets["server"]["port"])
         self.assertEqual(pq.DEFAULT_CONFIG["server"]["token"], "")
+        self.assertEqual(assets["ui"]["about"]["repo"],
+                         "https://moleculafree.github.io/power-peasant/")
 
 
 class CleanConfigTest(unittest.TestCase):
@@ -191,6 +193,19 @@ class CleanConfigTest(unittest.TestCase):
     def test_unknown_language_defaults(self):
         cfg = self.clean({"ui": {"language": "xx"}})
         self.assertEqual(cfg["ui"]["language"], "en")
+
+    def test_legacy_github_about_repo_moves_to_project_website(self):
+        cfg = self.clean({"ui": {"about": {
+            "repo": "https://github.com/moleculafree/power-peasant"}}})
+        self.assertEqual(cfg["ui"]["about"]["repo"],
+                         "https://moleculafree.github.io/power-peasant/")
+
+    def test_custom_about_links_are_kept_and_trimmed(self):
+        cfg = self.clean({"ui": {"about": {
+            "repo": "  https://example.test/project  ",
+            "donate": " https://example.test/give "}}})
+        self.assertEqual(cfg["ui"]["about"]["repo"], "https://example.test/project")
+        self.assertEqual(cfg["ui"]["about"]["donate"], "https://example.test/give")
 
 
 class ViewConfigTest(unittest.TestCase):

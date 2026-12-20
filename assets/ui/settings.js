@@ -83,6 +83,17 @@ function syncArchiveControls(){
 }
 $('cfgAutoSync').onchange = syncArchiveControls;
 
+// Tray "Settings" opens this dashboard with #settings; the classic in-process
+// window instead evaluates openSettings() directly after showing itself.
+function openSettingsFromLocation(){
+  const want = (location.hash || '').replace(/^#/, '').toLowerCase();
+  if(want !== 'settings' || !cfg) return false;
+  openSettings();
+  try{ history.replaceState(null, '', location.pathname + location.search); }catch(e){}
+  return true;
+}
+window.addEventListener('hashchange', openSettingsFromLocation);
+
 function openSettings(){
   const u = (cfg && cfg.ui) || {}, c = u.colors || {}, cells = u.cells || {},
         th = u.thresholds || {}, ch = u.chart || {}, srv = (cfg && cfg.server) || {},

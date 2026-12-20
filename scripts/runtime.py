@@ -88,6 +88,7 @@ def main():
     ap.add_argument('--no-window', action='store_true', help='never open the embedded window (server mode)')
     ap.add_argument('--tray', action='store_true', help='keep running in the tray without opening a window')
     ap.add_argument('--ui-only', action='store_true', help=argparse.SUPPRESS)
+    ap.add_argument('--ui-settings', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--restart-delay', type=float, default=0.0, help=argparse.SUPPRESS)
     raw = ap.add_mutually_exclusive_group()
     raw.add_argument('--raw-log', dest='raw_log', action='store_true', help='store raw BMS frames in data/raw (diagnostics)')
@@ -155,7 +156,8 @@ def main():
             print(f'[i] dashboard already open - focused ({url})')
             return
         print(f'[i] already listening on port {args.port} - opening window')
-        app.open_window(url, tray=False)
+        open_url = url + ('#settings' if args.ui_settings else '')
+        app.open_window(open_url, tray=False)
         return
     setup_logging(name='monitor.log')
     if args.list:
@@ -242,7 +244,8 @@ def main():
             # releases every WebView2 process as soon as it is closed.
             served = app.run_tray(
                 open_dashboard, app.close_ui,
-                on_ready=lambda: app.spawn_ui(local, args.port))
+                on_ready=lambda: app.spawn_ui(local, args.port),
+                on_settings=lambda: app.open_settings(local, args.port))
             if served:
                 server.shutdown()
                 return
@@ -259,7 +262,9 @@ def main():
                 server.shutdown()
             return
         try:
-            app.run_tray(open_dashboard, app.close_ui)
+            app.run_tray(
+                open_dashboard, app.close_ui,
+                on_settings=lambda: app.open_settings(local, args.port))
         finally:
             server.shutdown()
         return

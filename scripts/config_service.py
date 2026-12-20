@@ -19,6 +19,18 @@ from storage import (DEFAULT_LOCAL_BACKEND, DEFAULT_RAW_BACKEND,
 
 SERVER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_LIMIT = 16
+DEFAULT_ABOUT_REPO = "https://moleculafree.github.io/power-peasant/"
+LEGACY_ABOUT_REPO = "https://github.com/moleculafree/power-peasant"
+
+
+def about_repo(value) -> str:
+    """Normalize ``ui.about.repo``: the old GitHub default now points to the site."""
+    repo = str(value or "").strip()
+    if not repo or repo.rstrip("/") == LEGACY_ABOUT_REPO:
+        return DEFAULT_ABOUT_REPO
+    return repo
+
+
 _HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 VIEW_METRICS = ("cells", "pack", "current", "soc")
 VIEW_STYLES = ("line", "area", "step", "bars", "dots")
@@ -282,6 +294,11 @@ def clean_config(cfg: dict, default_config: dict, nearest_window) -> dict:
     data = cfg.get("data")
     if isinstance(data, dict):
         data["mergeSameDevice"] = bool(data.get("mergeSameDevice", False))
+    about = ui.get("about")
+    if not isinstance(about, dict):
+        about = ui["about"] = {}
+    about["repo"] = about_repo(about.get("repo"))[:300]
+    about["donate"] = str(about.get("donate") or "").strip()[:300]
     if ui.get("language") not in ("uk", "en", "de"):
         ui["language"] = "en"
     return cfg

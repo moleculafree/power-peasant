@@ -65,6 +65,13 @@ class UiCommandTest(unittest.TestCase):
                                    "--ui-only", "--host", "0.0.0.0",
                                    "--port", "9000"])
 
+    def test_settings_flag_opens_the_child_into_settings(self):
+        with mock.patch.object(sys, "frozen", True, create=True):
+            command = make_shell({}).ui_command("127.0.0.1", 8791, settings=True)
+        self.assertEqual(command, [sys.executable, "--ui-only",
+                                   "--host", "127.0.0.1", "--port", "8791",
+                                   "--ui-settings"])
+
 
 class SpawnUiTest(unittest.TestCase):
     def test_spawns_one_child_and_reuses_it(self):
@@ -97,6 +104,15 @@ class SpawnUiTest(unittest.TestCase):
         self.assertFalse(shell.ui_alive())
         self.assertTrue(printed.called)
 
+    def test_settings_spawn_passes_the_deep_link_flag(self):
+        shell = make_shell({})
+        proc = mock.Mock()
+        proc.poll.return_value = None
+        with mock.patch.object(desktop_module.subprocess, "Popen",
+                               return_value=proc) as popen:
+            shell.spawn_ui("127.0.0.1", 8791, settings=True)
+        self.assertIn("--ui-settings", popen.call_args[0][0])
+
 
 class OpenDashboardTest(unittest.TestCase):
     def test_focuses_an_open_window_instead_of_spawning(self):
@@ -112,6 +128,17 @@ class OpenDashboardTest(unittest.TestCase):
                 mock.patch.object(shell, "spawn_ui") as spawn:
             shell.open_dashboard("127.0.0.1", 8791)
         spawn.assert_called_once_with("127.0.0.1", 8791)
+
+
+class OpenSettingsTest(unittest.TestCase):
+    def test_reopens_the_window_on_the_settings_page(self):
+        shell = make_shell({})
+        with mock.patch.object(shell, "close_ui") as close, \
+                mock.patch.object(shell, "ui_window_exists", return_value=False), \
+                mock.patch.object(shell, "spawn_ui") as spawn:
+            shell.open_settings("127.0.0.1", 8791)
+        close.assert_called_once()
+        spawn.assert_called_once_with("127.0.0.1", 8791, settings=True)
 
 
 class CloseUiTest(unittest.TestCase):
@@ -247,7 +274,7 @@ class RunTrayTest(unittest.TestCase):
 
 class InheritedArgsTest(unittest.TestCase):
     def test_control_flags_are_not_inherited(self):
-        argv = [r"C:\PowerPeasant.exe", "--tray", "--ui-only",
+        argv = [r"C:\PowerPeasant.exe", "--tray", "--ui-only", "--ui-settings",
                 "--restart-delay", "5", "--port", "8791"]
         with mock.patch.object(sys, "argv", argv):
             self.assertEqual(desktop_module.DesktopShell._inherited_args(),
@@ -332,6 +359,8 @@ class CreateTrayTest(unittest.TestCase):
             self.action = action
 
     class Menu:
+        SEPARATOR = object()
+
         def __init__(self, *items):
             self.items = items
 
@@ -346,21 +375,28 @@ class CreateTrayTest(unittest.TestCase):
         def stop(self):
             self.stopped = True
 
-    def create(self, on_open=None, on_exit=None):
-        shell = make_shell({})
+    def create(self, on_open=None, on_exit=None, on_settings=None, config=None):
+        shell = make_shell({} if config is None else config)
         fake = types.SimpleNamespace(Icon=self.Icon, Menu=self.Menu,
                                      MenuItem=self.MenuItem)
         with mock.patch.dict(sys.modules, {"pystray": fake}), \
                 mock.patch.object(shell, "_tray_image", return_value="img"):
             icon, state, setup = shell.create_tray(
-                on_open or mock.Mock(), on_exit)
+                on_open or mock.Mock(), on_exit, on_settings=on_settings)
         return shell, icon, state, setup
 
-    def test_menu_items_are_localised(self):
+    def test_menu_items_are_localised_and_grouped_by_separators(self):
         _shell, icon, _state, _setup = self.create()
         labels = pq.TRAY_LABELS["en"]
-        self.assertEqual(icon.menu.items[0].text, labels[0])
-        self.assertEqual(icon.menu.items[1].text, labels[1])
+        items = icon.menu.items
+        self.assertEqual(len(items), 7)
+        self.assertEqual(items[0].text, labels["open"])
+        self.assertIs(items[1], self.Menu.SEPARATOR)
+        self.assertEqual(items[2].text, labels["settings"])
+        self.assertEqual(items[3].text, labels["project"])
+        self.assertEqual(items[4].text, labels["donate"])
+        self.assertIs(items[5], self.Menu.SEPARATOR)
+        self.assertEqual(items[6].text, labels["exit"])
         self.assertEqual(icon.title, "Power Peasant")
 
     def test_double_click_opens_the_dashboard(self):
@@ -372,10 +408,39 @@ class CreateTrayTest(unittest.TestCase):
             icon()
         opened.assert_called_once()
 
+    def test_settings_action_uses_its_callback(self):
+        on_settings = mock.Mock()
+        _shell, icon, _state, _setup = self.create(on_settings=on_settings)
+        icon.menu.items[2].action()
+        on_settings.assert_called_once()
+
+    def test_project_and_donate_open_their_links_in_the_browser(self):
+        config = {"ui": {"about": {
+            "repo": "https://example.test/project",
+            "donate": "https://example.test/give"}}}
+        _shell, icon, _state, _setup = self.create(config=config)
+        with mock.patch.object(desktop_module.webbrowser, "open") as opened:
+            icon.menu.items[3].action()
+            icon.menu.items[4].action()
+        self.assertEqual(opened.call_args_list, [
+            mock.call("https://example.test/project"),
+            mock.call("https://example.test/give"),
+        ])
+
+    def test_project_and_donate_fall_back_to_default_urls(self):
+        _shell, icon, _state, _setup = self.create(config={})
+        with mock.patch.object(desktop_module.webbrowser, "open") as opened:
+            icon.menu.items[3].action()
+            icon.menu.items[4].action()
+        self.assertEqual(opened.call_args_list, [
+            mock.call("https://moleculafree.github.io/power-peasant/"),
+            mock.call("https://github.com/moleculafree/power-peasant?sponsor=1"),
+        ])
+
     def test_exit_action_stops_the_icon_and_runs_the_callback(self):
         on_exit = mock.Mock()
         _shell, icon, state, _setup = self.create(on_exit=on_exit)
-        icon.menu.items[1].action()
+        icon.menu.items[6].action()
         on_exit.assert_called_once()
         self.assertTrue(icon.stopped)
         self.assertTrue(state["quitting"])
@@ -424,8 +489,9 @@ class OpenWindowTrayTest(unittest.TestCase):
         icon.run.side_effect = lambda setup: setup(icon)
         captured = {}
 
-        def fake_create_tray(on_open, on_exit=None):
+        def fake_create_tray(on_open, on_exit=None, on_settings=None):
             captured["open"] = on_open
+            captured["settings"] = on_settings
             captured["exit"] = on_exit
             state["ready"] = True
             return icon, state, lambda _icon: None
@@ -479,6 +545,14 @@ class OpenWindowTrayTest(unittest.TestCase):
         window.hide.assert_not_called()
         window.evaluate_js.assert_not_called()
 
+    def test_tray_settings_shows_the_window_and_opens_settings(self):
+        def during(_window, _state, captured):
+            captured["settings"]()
+
+        window, _state, _captured = self.open_window(during_start=during)
+        window.show.assert_called_once()
+        window.evaluate_js.assert_any_call("openSettings()")
+
     def test_minimized_window_pauses_pollers_without_a_tray(self):
         def during(window, _state, _captured):
             window.events.minimized[0]()
@@ -512,6 +586,11 @@ class RuntimeAttachTest(unittest.TestCase):
         app.open_window.assert_called_once_with("http://127.0.0.1:8791/",
                                                 tray=False)
         app.migrate_storage_layout.assert_not_called()
+
+    def test_ui_only_settings_opens_the_window_on_the_settings_hash(self):
+        app = self.run_main(["--ui-only", "--ui-settings"])
+        app.open_window.assert_called_once_with(
+            "http://127.0.0.1:8791/#settings", tray=False)
 
     def test_ui_only_fails_softly_without_a_server(self):
         app = self.run_main(["--ui-only"], port_open=False)
