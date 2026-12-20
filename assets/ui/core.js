@@ -7,11 +7,55 @@ function ppSetHidden(v){
   v = !!v;
   if(v === ppHidden) return;
   ppHidden = v;
+  if(typeof ppSyncMotion === 'function') ppSyncMotion();
   if(v) return;
   if(typeof resetAxisAnimation === 'function') resetAxisAnimation();
   if(typeof poll === 'function') poll();
   try{ if(sel) loadHistory(sel); }catch(e){}
 }
+
+// One low-frequency motion driver for every looped UI animation (status-dot
+// rings, the live-freshness pulse and balancing stripes).  An infinite CSS
+// animation keeps WebView2's compositor awake at display refresh rate even for
+// an 8 px bar; a single ~15 fps timer stops completely when nothing is visible
+// or moving and otherwise publishes phase through a few root CSS variables.
+let ppMotionTimer = null;
+function ppReducedMotion(){
+  return !!(window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function ppMotionActive(){
+  if(ppHidden || document.visibilityState === 'hidden' || ppReducedMotion()) return false;
+  return !!document.querySelector(
+    '.dot.orbit-charge,.dot.orbit-discharge,.dot.orbit-balance,.bar.balancing,.freshness.live i');
+}
+function ppMotionTick(now){
+  if(!ppMotionActive()){ ppSyncMotion(); return; }
+  const t = Number.isFinite(now) ? now : performance.now();
+  const root = document.documentElement.style;
+  const spin = ((t % 1100) / 1100) * 360;
+  const bal = ((t % 2400) / 2400) * 360;
+  const shift = ((t % 1050) / 1050) * 15.45;
+  const pulse = Math.sin(Math.PI * ((t % 1900) / 1900));
+  root.setProperty('--pp-angle-charge', spin.toFixed(1) + 'deg');
+  root.setProperty('--pp-angle-balance', bal.toFixed(1) + 'deg');
+  root.setProperty('--pp-bal-charge', shift.toFixed(2) + 'px');
+  root.setProperty('--pp-bal-discharge', (-shift).toFixed(2) + 'px');
+  root.setProperty('--pp-pulse-scale', (1 + 0.22 * Math.max(0, pulse)).toFixed(3));
+}
+function ppSyncMotion(){
+  const need = ppMotionActive();
+  if(need && ppMotionTimer === null){
+    ppMotionTick(performance.now());
+    ppMotionTimer = setInterval(() => ppMotionTick(performance.now()), 66);
+  } else if(!need && ppMotionTimer !== null){
+    clearInterval(ppMotionTimer);
+    ppMotionTimer = null;
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if(typeof ppSyncMotion === 'function') ppSyncMotion();
+});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (v,d=2) => (v===null||v===undefined||Number.isNaN(v)) ? '--' : Number(v).toFixed(d);
 // One place for dashboard display precision. Android mirrors these names in

@@ -40,8 +40,8 @@ class ServerRoutes:
         self.wake_remote_poller = wake_remote_poller
 
     def read_servers(self, handler):
-        if self.bt_status().get("ok") is not True:
-            self.request_bluetooth_probe(force=True)
+        # Opening the Servers dialog does not need the local radio. A local
+        # battery scan/add probes Bluetooth explicitly when the user asks.
         cfg_srv = self.get_config().get("servers") or {}
         handler._reply({"ok": True,
                         "pollIntervalSec": cfg_srv.get("pollIntervalSec", 2.0),

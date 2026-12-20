@@ -270,7 +270,7 @@
   "btShortDenied": "denied",
   "btShortError": "BT error",
   "srvUnreachableShort": "server unreachable",
-  "srvIncompatible": "incompatible server version",
+  "srvIncompatible": "Not a Power Peasant server: {url}",
   "secColors": "Colors",
   "colMax": "Highest cell",
   "colMin": "Lowest cell",
@@ -524,7 +524,6 @@
   "srvUnreachable": "Server unreachable — added, will retry later: {list}",
   "srvWarnings": "Could not check: {list}",
   "srvBadUrl": "Invalid URL: {url}",
-  "srvIncompatible": "Not a Power Peasant server: {url}",
   "serverLabel": "Server",
   "allServers": "All servers",
   "serverOfflineList": "Server unreachable: {list}",
@@ -595,5 +594,10 @@
   "switchOffTip": "The BMS reports the discharge path disabled (raw status bytes: {raw}). Turn it back on in the brand app.",
   "groupProtection": "{name}: BMS protection or failure is active ({flags}). Open the battery card for details.",
   "groupMemberOffline": "{name}: member is offline. Check power and Bluetooth range.",
-  "forgetBattery": "Forget…"
+  "forgetBattery": "Forget…",
+  "balancingFlow": "balancing: {from} → {to} (cell {cells})",
+  "balancingTip": "BMS balancing cells: {cells}. Equalising from the highest cell {from} ({vmax} V) to the lowest {to} ({vmin} V), Δ {delta} mV.",
+  "balancingCellTip": "Cell {n}: balancing. Equalising from the highest cell {from} ({vmax} V) to the lowest {to} ({vmin} V), Δ {delta} mV.",
+  "balancingSourceTip": "Cell {n} (highest, {vmax} V): gives charge while balancing. Lowest cell {to} ({vmin} V), Δ {delta} mV.",
+  "balancingSinkTip": "Cell {n} (lowest, {vmin} V): receives charge while balancing. Highest cell {from} ({vmax} V), Δ {delta} mV."
 }

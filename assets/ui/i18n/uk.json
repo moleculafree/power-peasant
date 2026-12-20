@@ -270,7 +270,7 @@
   "btShortDenied": "заборонено",
   "btShortError": "помилка BT",
   "srvUnreachableShort": "сервер недоступний",
-  "srvIncompatible": "несумісна версія сервера",
+  "srvIncompatible": "Це не сервер Power Peasant: {url}",
   "secColors": "Кольори",
   "colMax": "Найвища комірка",
   "colMin": "Найнижча комірка",
@@ -524,7 +524,6 @@
   "srvUnreachable": "Сервер недоступний — додано, спробуємо пізніше: {list}",
   "srvWarnings": "Не вдалося перевірити: {list}",
   "srvBadUrl": "Некоректна адреса: {url}",
-  "srvIncompatible": "Це не сервер Power Peasant: {url}",
   "serverLabel": "Сервер",
   "allServers": "Усі сервери",
   "serverOfflineList": "Немає зв'язку з сервером: {list}",
@@ -595,5 +594,10 @@
   "switchOffTip": "BMS повідомляє, що шлях розряду вимкнено (сирі байти стану: {raw}). Увімкніть його назад у фірмовому застосунку.",
   "groupProtection": "{name}: активний захист або помилка BMS ({flags}). Відкрийте картку батареї для деталей.",
   "groupMemberOffline": "{name}: член групи офлайн. Перевірте живлення й дальність Bluetooth.",
-  "forgetBattery": "Забути…"
+  "forgetBattery": "Забути…",
+  "balancingFlow": "Балансування: {from} → {to} (ком. {cells})",
+  "balancingTip": "BMS балансує комірки: {cells}. Вирівнювання від вищої комірки {from} ({vmax} В) до нижчої {to} ({vmin} В), Δ {delta} мВ.",
+  "balancingCellTip": "Комірка {n}: балансування. Вирівнювання від вищої комірки {from} ({vmax} В) до нижчої {to} ({vmin} В), Δ {delta} мВ.",
+  "balancingSourceTip": "Комірка {n} (вища, {vmax} В): віддає заряд під час балансування. Найнижча комірка {to} ({vmin} В), Δ {delta} мВ.",
+  "balancingSinkTip": "Комірка {n} (нижча, {vmin} В): приймає заряд під час балансування. Найвища комірка {from} ({vmax} В), Δ {delta} мВ."
 }

@@ -14,8 +14,6 @@ app = None  # set by pp_monitor's __main__ guard
 
 async def run(args):
     app.MAIN_LOOP = asyncio.get_running_loop()
-    if sys.platform == 'win32':
-        asyncio.create_task(app.bluetooth_radio_watch())
     count = 0
     restored = app.restored_records()
     if args.device:
@@ -44,6 +42,9 @@ async def run(args):
             g['data'] = app.aggregate(g, lookup)
     if not count:
         print("[i] no batteries configured - use '+ Battery' in the dashboard")
+    # Started after restore so a remote-only hub never touches the local radio.
+    if sys.platform == 'win32':
+        asyncio.create_task(app.bluetooth_radio_watch())
     while True:
         await asyncio.sleep(3600)
 

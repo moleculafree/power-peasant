@@ -151,6 +151,15 @@ Open **http://127.0.0.1:8791/**
   warning;
 - per-cell voltages (V; millivolts are shown as a hover tooltip), delta max−min, balancing state;
 - the highest cell is green, the lowest is orange, a critically low cell (<3.05 V) is red;
+- while balancing is active the source (highest) and sink (lowest) cell bars are
+  always animated - plus any cells reported by the BMS - and no badge can wrap the
+  row; the bar keeps its own level colour, while the animated stripes use the
+  configured charge / discharge (or idle) colour with dark and light edges so they
+  stay visible. The giving cell (highest, source) discharges with stripes flowing
+  right → left in the discharge colour; the receiving cell (lowest, sink) charges
+  with stripes flowing left → right in the charge colour; other flagged cells follow
+  the pack direction. The balancing badge shows `highest → lowest` and lists the
+  reported cells, with the voltages in its tooltip;
 - for groups: pack spread between members;
 - remaining/full capacity, SOH, cycles, “total discharged” Ah (a lifetime BMS
   counter - Ah delivered since manufacture; it does not change while charging);
@@ -274,9 +283,13 @@ both ids to one canonical BLE address:
   dialog, and its batteries keep the last received values as an archive;
 - Bluetooth warnings belong to a specific server. A hub with no local adapter and
   no local batteries does not show a global warning; its Bluetooth state is visible
-  in the **Servers** dialog;
+  in the **Servers** dialog. The local radio is probed/supervised only while at
+  least one unpaused local battery is configured (or the user explicitly opens
+  **＋ Battery** / **Scan**), so a remote-only hub never scans or polls the local
+  adapter; opening **Servers** does not probe it either;
 - important warnings (Bluetooth, unreachable server) open a dialog that closes by
-  itself after 12 seconds or with **Close**; routine errors stay as short toasts;
+  itself after 12 seconds or with **Close**; a dismissed warning stays dismissed
+  across reloads until its condition clears; routine errors stay as short toasts;
 - the local server is always the first registry entry and cannot be removed.
 
 `servers.pollIntervalSec` controls how often remote servers are polled; it is also

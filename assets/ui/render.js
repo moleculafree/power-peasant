@@ -147,18 +147,55 @@ function render(){
       $('bal').style.display='';
     } else {
       const max = Math.max(...cells), min = Math.min(...cells);
-      $('cells').innerHTML = `<div class="row head"><div>#</div><div>${t('level')}</div>
-        <div class="num">${t('voltage')}</div></div>` +
-        cells.map((mv,i)=>cellRow(i,mv,min,max,(d.balance_mask>>i)&1)).join('');
       const dmv = d.delta_mv;
+      const hi = cells.indexOf(max) + 1, lo = cells.indexOf(min) + 1;
+      // Balancing bars keep the cell level colour; the animated stripes use
+      // the configured charge / discharge (or idle) colour. The source (highest)
+      // and sink (lowest) cells are always animated, plus any BMS-flagged cells.
+      const cur = Number(d.current_a);
+      const fallbackDir = cur > 0.005 ? 'charge'
+        : (cur < -0.005 ? 'discharge'
+          : ((d.state === 'discharging' || d.bms_state === 'discharging') ? 'discharge'
+            : ((d.state === 'charging' || d.bms_state === 'charging') ? 'charge' : 'idle')));
+      const bal = d.balance_cells || [];
+      const balActive = bal.length > 0;
+      const roleAt = (i) => {
+        if(!balActive) return '';
+        if(max > min && cells[i] === max) return 'source';
+        if(max > min && cells[i] === min) return 'sink';
+        return ((d.balance_mask >> i) & 1) ? 'flag' : '';
+      };
+      // The giving cell (highest, source) discharges -> right to left; the
+      // receiving cell (lowest, sink) charges -> left to right. Other flagged
+      // cells follow the pack current direction.
+      const dirFor = (role) => role === 'source' ? 'discharge'
+        : (role === 'sink' ? 'charge' : fallbackDir);
+      const stripeFor = (dir) => dir === 'charge' ? 'var(--soc-charge)'
+        : (dir === 'discharge' ? 'var(--soc-discharge)' : 'var(--soc-idle)');
+      $('cells').innerHTML = `<div class="row head cellrow"><div>#</div><div>${t('level')}</div>
+        <div class="num">${t('voltage')}</div></div>` +
+        cells.map((mv,i)=>{
+          const role = roleAt(i), dir = dirFor(role);
+          return cellRow(i,mv,min,max,role,{hi, lo, dmv, dir, stripe:stripeFor(dir)});
+        }).join('');
       $('delta').textContent = t('deltaVal', {v:dmv});
       $('delta').className = 'badge ' + (dmv<=T.dOk?'ok':(dmv<=T.dWarn?'warn':'bad'));
       // an idle balancer says nothing useful; show the badge only when cells
       // are actually being balanced
-      const bal = d.balance_cells || [];
       $('bal').style.display = bal.length ? '' : 'none';
-      $('bal').textContent = bal.length ? t('balancing', {list:bal.join(', ')}) : '';
       $('bal').className = 'badge ' + (bal.length?'warn':'');
+      if(bal.length){
+        $('bal').textContent = max > min
+          ? t('balancingFlow', {cells:bal.join(', '), from:hi, to:lo})
+          : t('balancing', {list:bal.join(', ')});
+        $('bal').title = t('balancingTip', {
+          cells:bal.join(', '), from:hi, to:lo,
+          vmax:ValueFormat.voltage(max/1000), vmin:ValueFormat.voltage(min/1000),
+          delta:dmv});
+      } else {
+        $('bal').textContent = '';
+        $('bal').title = '';
+      }
     }
   }
   const cellsBtn = $('metrics').querySelector('[data-m="cells"]');
@@ -168,4 +205,5 @@ function render(){
   syncMetricButtons();
   drawChart();
   updateBusy();
+  if(typeof ppSyncMotion === 'function') ppSyncMotion();
 }

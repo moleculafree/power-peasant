@@ -892,6 +892,32 @@ class RemoteScanStateTest(unittest.TestCase):
         self.assertEqual(item["scan_reason"], "")
 
 
+class LocalBleGateTest(unittest.TestCase):
+    def test_only_unpaused_local_batteries_need_the_local_radio(self):
+        with mock.patch.object(pq.REGISTRY, "devices", {}):
+            self.assertFalse(pq.local_ble_needed())
+        with mock.patch.object(pq.REGISTRY, "devices",
+                               {"AA": {"paused": True}}):
+            self.assertFalse(pq.local_ble_needed())
+        with mock.patch.object(pq.REGISTRY, "devices",
+                               {"AA": {"paused": True}, "BB": {"paused": False}}):
+            self.assertTrue(pq.local_ble_needed())
+
+    def test_servers_payload_reports_whether_local_ble_is_needed(self):
+        registry = [LOCAL]
+        local_bt = {"ok": False, "reason": "no_adapter", "message": None, "checked": 1.0}
+        with mock.patch.object(pq, "configured_servers", return_value=registry), \
+                mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status", local_bt), \
+                mock.patch.object(pq, "about_info", return_value={"version": "1.2.3"}):
+            self.assertFalse(pq.servers_payload()[0]["ble_needed"])
+        with mock.patch.object(pq, "configured_servers", return_value=registry), \
+                mock.patch.object(pq.REGISTRY, "devices", {"AA": {"paused": False}}), \
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status", local_bt), \
+                mock.patch.object(pq, "about_info", return_value={"version": "1.2.3"}):
+            self.assertTrue(pq.servers_payload()[0]["ble_needed"])
+
+
 class ProbeBluetoothTest(unittest.TestCase):
     def test_failure_is_classified(self):
         with mock.patch.object(pq.BleakScanner, "discover",

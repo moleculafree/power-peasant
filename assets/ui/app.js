@@ -216,7 +216,10 @@ let devices = [], groups = [], sel = null, metric = 'cells', winSec = 600;
 let servers = [], emptyPrompted = false, srvDraft = [], hiddenGroups = [];
 let visServer = null, visData = null;
 let tokenIndex = null;
-let infoTimer = null, infoSig = '', infoDismissed = '', infoShownAt = 0;
+let infoTimer = null, infoSig = '', infoShownAt = 0;
+let infoDismissed = (() => {
+  try{ return localStorage.getItem('pp_info_dismissed') || ''; }catch(e){ return ''; }
+})();
 const INFO_TIMEOUT_MS = 12000;
 let lastDeviceMetric = 'cells';   // remember the tab used for batteries, not groups
 let chartStyle = 'line';

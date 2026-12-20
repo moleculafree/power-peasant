@@ -3734,6 +3734,7 @@ def servers_payload(include_secret: bool = False) -> list:
                         groups_total=len(GROUPS_SERVICE.groups),
                         scan_ts=SCAN_SERVICE.scan.get("ts") or 0,
                         bluetooth=dict(SCAN_SERVICE.bt_status), has_token=local_token,
+                        ble_needed=local_ble_needed(),
                         scan_allowed=bt_ok,
                         scan_reason="" if bt_ok else "no_bluetooth",
                         version=about_info().get("version"))
@@ -4033,6 +4034,14 @@ def mark_bluetooth_ok() -> None:
                              checked=time.time())
 
 
+def local_ble_needed() -> bool:
+    """Whether this process needs its own radio: at least one unpaused local
+    battery.  A hub that only aggregates remote servers never probes BLE."""
+    with LOCK:
+        return any(not entry.get("paused")
+                   for entry in REGISTRY.devices.values())
+
+
 BT_PROBE_MIN_GAP = 5.0
 _BT_PROBE = {"running": False, "last": 0.0}
 _BT_PROBE_LOCK = threading.Lock()
@@ -4137,6 +4146,12 @@ async def bluetooth_radio_watch():
     last = None
     while True:
         try:
+            # Remote-only hubs have no local batteries: do not touch the local
+            # Bluetooth stack (and do not report a missing adapter).
+            if not local_ble_needed():
+                last = None
+                await asyncio.sleep(5.0)
+                continue
             state = await windows_bluetooth_radio_state()
             if state is not None:
                 if apply_radio_state(state, last):

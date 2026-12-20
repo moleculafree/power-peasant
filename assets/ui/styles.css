@@ -70,28 +70,20 @@ padding:5px 8px;font-size:13px;outline:none;cursor:pointer}
 .dot.orbit-charge::after,
 .dot.orbit-discharge::after,
 .dot.orbit-idle::after{content:"";position:absolute;inset:-4px;
- border:2px solid transparent;border-radius:50%;animation:pp-spin 1.1s linear infinite;
- animation-delay:var(--pp-spin-delay,0s);will-change:transform}
+ border:2px solid transparent;border-radius:50%;
+ transform:rotate(var(--pp-angle-charge,0deg))}
 .dot.orbit-charge::after{border-top-color:var(--soc-charge);
  border-right-color:var(--soc-charge)}
 .dot.orbit-discharge::after{border-top-color:var(--soc-discharge);
- border-right-color:var(--soc-discharge);animation-direction:reverse}
-.dot.orbit-idle::after{border-color:var(--soc-idle);animation:none;opacity:.6}
+ border-right-color:var(--soc-discharge);
+ transform:rotate(calc(var(--pp-angle-charge,0deg) * -1))}
+.dot.orbit-idle::after{border-color:var(--soc-idle);opacity:.6;transform:none}
 .dot.orbit-balance::after{content:"";position:absolute;inset:-4px;border:0;border-radius:50%;
  background:conic-gradient(from -45deg,var(--blu) 0 25%,var(--grn) 0 50%,
  var(--org) 0 75%,var(--red) 0 100%);
  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px));
  mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px));
- animation:pp-spin 2.4s linear infinite;animation-delay:var(--pp-spin-delay,0s);
- will-change:transform}
-@keyframes pp-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){
- .dot.orbit-charge::after,
- .dot.orbit-discharge::after,
- .dot.orbit-idle::after,
- .dot.orbit-balance::after{animation:none}
- .freshness.live i{animation:none}
-}
+ transform:rotate(var(--pp-angle-balance,0deg))}
 .dot.paused{width:.7em;height:.7em;background:none;border-radius:.12em;position:relative;vertical-align:-.06em}
 .dot.paused::before,.dot.paused::after{content:"";position:absolute;top:0;bottom:0;width:30%;
 border-radius:.1em;background:var(--mut)}
@@ -242,6 +234,21 @@ line-height:1;padding:0 2px;cursor:pointer;opacity:.5;border-radius:5px}
 .grid.stale .v{opacity:.62}
 .tbl.stale .row:not(.head) .num{opacity:.72}
 .row.mem.stale .num{opacity:.72}
+.row.cellrow{grid-template-columns:92px minmax(0,1fr) 92px}
+.row.cellrow>div:first-child{white-space:nowrap}
+/* The cell keeps its own level colour; balancing adds animated stripes in the
+   charge / discharge / idle colour from Settings, with dark and light edges
+   so the stripes stay visible even on a matching fill.  The stripe tile is one
+   horizontal period (15.45 px), so shifting background-position by one period
+   loops seamlessly without a composited pseudo-element layer:
+   charge left -> right, discharge right -> left. */
+.bar.balancing i{background-image:repeating-linear-gradient(115deg,
+    rgba(0,0,0,.45) 0 1.5px,var(--bal-stripe,var(--soc-idle)) 1.5px 7px,
+    rgba(255,255,255,.75) 7px 8.5px,rgba(255,255,255,0) 8.5px 14px);
+  background-size:15.45px 100%;background-repeat:repeat;
+  background-position:var(--pp-bal-charge,0px) 0}
+.bar.balancing.charge i{background-position:var(--pp-bal-charge,0px) 0}
+.bar.balancing.discharge i{background-position:var(--pp-bal-discharge,0px) 0}
 .chip .nm{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chip .dot{flex:none}
 .addmenu{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:16;
@@ -307,12 +314,12 @@ h2 .badge{text-transform:none;letter-spacing:0}
 .tbl{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .row{display:grid;grid-template-columns:74px 1fr 92px;gap:10px;align-items:center;
 padding:11px 16px;border-top:1px solid var(--line)}
-.row.mem{grid-template-columns:1fr 78px 78px 64px 64px 58px;cursor:pointer}
+.row.mem{grid-template-columns:minmax(0,1fr) 78px 78px 64px 64px 58px;cursor:pointer}
 .row.mem:hover{background:var(--hover)}
-.row.mem .memcell{display:flex;align-items:center;gap:5px;min-width:0;
-  flex-wrap:nowrap;overflow:hidden}
+.row.mem .memcell{display:flex;align-items:center;gap:6px;min-width:0;
+  flex-wrap:nowrap;overflow:visible}
 .row.mem .memcell .dot{flex:none}
-.row.mem .memname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+.row.mem .memname{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
   white-space:nowrap}
 .row.mem .memver{display:inline;flex:0 1 auto;min-width:0;margin-left:0;font-size:11px;
   color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap;
@@ -429,11 +436,8 @@ margin:0 2px 8px;font-size:12px;min-height:16px}
   background:none;border:0;padding:0;font:inherit;cursor:default}
 .freshness i{width:7px;height:7px;border-radius:50%;background:var(--mut)}
 .freshness.live{color:var(--txt)}
-.freshness.live i{background:var(--grn);animation:pp-pulse 1.9s ease-in-out infinite}
-@keyframes pp-pulse{
- 0%,100%{box-shadow:0 0 0 0 var(--grn);transform:scale(1)}
- 55%{box-shadow:0 0 0 5px transparent;transform:scale(1.22)}
-}
+.freshness.live i{background:var(--grn);
+  transform:scale(var(--pp-pulse-scale,1))}
 .freshness.clickable{cursor:pointer}
 .freshness.clickable:hover{color:var(--txt);text-decoration:underline}
 .freshness:focus-visible{outline:2px solid var(--blu);outline-offset:2px}

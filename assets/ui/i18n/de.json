@@ -270,7 +270,7 @@
   "btShortDenied": "verweigert",
   "btShortError": "BT-Fehler",
   "srvUnreachableShort": "Server nicht erreichbar",
-  "srvIncompatible": "inkompatible Serverversion",
+  "srvIncompatible": "Kein Power-Peasant-Server: {url}",
   "secColors": "Farben",
   "colMax": "Höchste Zelle",
   "colMin": "Niedrigste Zelle",
@@ -524,7 +524,6 @@
   "srvUnreachable": "Server nicht erreichbar — hinzugefügt, später erneut: {list}",
   "srvWarnings": "Prüfung fehlgeschlagen: {list}",
   "srvBadUrl": "Ungültige Adresse: {url}",
-  "srvIncompatible": "Kein Power-Peasant-Server: {url}",
   "serverLabel": "Server",
   "allServers": "Alle Server",
   "serverOfflineList": "Server nicht erreichbar: {list}",
@@ -595,5 +594,10 @@
   "switchOffTip": "Das BMS meldet den Entladepfad deaktiviert (rohe Statusbytes: {raw}). Schalten Sie ihn in der Marken-App wieder ein.",
   "groupProtection": "{name}: BMS-Schutz oder Fehler ist aktiv ({flags}). Öffnen Sie die Batteriekarte für Details.",
   "groupMemberOffline": "{name}: Mitglied ist offline. Prüfen Sie Stromversorgung und Bluetooth-Reichweite.",
-  "forgetBattery": "Vergessen…"
+  "forgetBattery": "Vergessen…",
+  "balancingFlow": "Balancing: {from} → {to} (Zelle {cells})",
+  "balancingTip": "BMS balanciert Zellen: {cells}. Ausgleich von der höchsten Zelle {from} ({vmax} V) zur niedrigsten {to} ({vmin} V), Δ {delta} mV.",
+  "balancingCellTip": "Zelle {n}: Balancing. Ausgleich von der höchsten Zelle {from} ({vmax} V) zur niedrigsten {to} ({vmin} V), Δ {delta} mV.",
+  "balancingSourceTip": "Zelle {n} (höchste, {vmax} V): gibt beim Balancing Ladung ab. Niedrigste Zelle {to} ({vmin} V), Δ {delta} mV.",
+  "balancingSinkTip": "Zelle {n} (niedrigste, {vmin} V): nimmt beim Balancing Ladung auf. Höchste Zelle {from} ({vmax} V), Δ {delta} mV."
 }

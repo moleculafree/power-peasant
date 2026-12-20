@@ -197,7 +197,7 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertIn("overflow-x:auto", CSS)
         self.assertIn(".chips #chipitems{display:flex;flex-direction:column;flex-wrap:wrap", CSS)
         self.assertIn("--soc-charge", CSS)
-        self.assertIn("@keyframes pp-spin", CSS)
+        self.assertIn("--pp-angle-charge", CSS)
         self.assertIn(".dot.orbit-discharge::after", CSS)
         self.assertIn("prefers-reduced-motion", CSS)
         self.assertIn("scrollbar-color:var(--sb-thumb) var(--sb-track)", CSS)
@@ -234,17 +234,25 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertIn("orbit-balance", motion)
         self.assertIn("data.balancing === true", function_body("isBalancingData"))
         self.assertIn("dotMotionClass(m, on)", function_body("memberRow"))
-        self.assertIn("dotSpinStyle(dotMotion)", function_body("memberRow"))
-        self.assertIn("dotSpinStyle(dotMotion)", function_body("chip"))
+        self.assertNotIn("dotSpinStyle", function_body("memberRow"))
+        self.assertNotIn("dotSpinStyle", function_body("chip"))
         self.assertNotIn("balanceClass", function_body("memberRow"))
         self.assertIn("x.data ? x.data : x", function_body("socStateClass"))
         self.assertIn("if($('dot').className !== dotClass)", function_body("render"))
         self.assertIn(".dot.orbit-balance::after", CSS)
         self.assertIn("conic-gradient", CSS)
         self.assertIn("mask:radial-gradient", CSS)
-        self.assertIn("animation-delay:var(--pp-spin-delay,0s)", CSS)
-        self.assertIn("will-change:transform", CSS)
-        self.assertIn(".dot.orbit-balance::after{animation:none}", CSS)
+        self.assertIn("transform:rotate(var(--pp-angle-charge,0deg))", CSS)
+        self.assertIn("transform:rotate(calc(var(--pp-angle-charge,0deg) * -1))", CSS)
+        self.assertIn("transform:rotate(var(--pp-angle-balance,0deg))", CSS)
+        self.assertNotIn("animation:pp-spin", CSS)
+        self.assertNotIn("will-change:transform", CSS)
+        self.assertIn("function ppMotionTick", HTML)
+        self.assertIn("function ppSyncMotion", HTML)
+        self.assertIn("document.visibilityState === 'hidden'", function_body("ppMotionActive"))
+        self.assertIn("prefers-reduced-motion: reduce", function_body("ppReducedMotion"))
+        self.assertIn("setInterval(() => ppMotionTick(performance.now()), 66)", HTML)
+        self.assertIn("ppSyncMotion()", function_body("render"))
 
     def test_cells_table_keeps_mv_as_a_tooltip_not_a_column(self):
         row = function_body("cellRow")
@@ -254,6 +262,46 @@ class ScopedConfigWritesTest(unittest.TestCase):
         render = function_body("render")
         self.assertNotIn('<div class="num"><span class="unit">mV</span></div>', render)
         self.assertIn("grid-template-columns:74px 1fr 92px;", CSS)
+
+    def test_balancing_cells_animate_the_bar_without_breaking_the_row(self):
+        row = function_body("cellRow")
+        self.assertNotIn('badge ok">B</span>', row)
+        self.assertIn("row cellrow", row)
+        self.assertIn("' balancing' + roleClass + dirClass", row)
+        self.assertIn("background-color:${col}", row)
+        self.assertIn("--bal-stripe:${stripe}", row)
+        self.assertIn("balancingCellTip", row)
+        self.assertIn("balancingSourceTip", row)
+        self.assertIn("balancingSinkTip", row)
+        self.assertIn(".row.cellrow{grid-template-columns:92px minmax(0,1fr) 92px}", CSS)
+        self.assertIn(".row.cellrow>div:first-child{white-space:nowrap}", CSS)
+        self.assertNotIn("@keyframes cellbalance", CSS)
+        self.assertNotIn("animation:cellbalance", CSS)
+        self.assertIn(".bar.balancing i{background-image:repeating-linear-gradient", CSS)
+        self.assertIn("background-position:var(--pp-bal-charge,0px) 0", CSS)
+        self.assertIn(".bar.balancing.discharge i{background-position:var(--pp-bal-discharge,0px) 0}", CSS)
+        self.assertNotIn(".bar.balancing i::after", CSS)
+        self.assertIn("background-size:15.45px 100%", CSS)
+        self.assertIn("--pp-bal-charge", function_body("ppMotionTick"))
+        self.assertIn("--pp-bal-discharge", function_body("ppMotionTick"))
+        self.assertIn("var(--bal-stripe,var(--soc-idle))", CSS)
+        self.assertIn("rgba(0,0,0,.45)", CSS)
+        self.assertIn("rgba(255,255,255,.75)", CSS)
+        render = function_body("render")
+        self.assertIn("balancingFlow", render)
+        self.assertIn("balancingTip", render)
+        self.assertIn("var(--soc-charge)", render)
+        self.assertIn("var(--soc-discharge)", render)
+        self.assertIn("'charge'", render)
+        self.assertIn("'discharge'", render)
+        self.assertIn("return 'source'", render)
+        self.assertIn("return 'sink'", render)
+        self.assertIn("role === 'source' ? 'discharge'", render)
+        self.assertIn("role === 'sink' ? 'charge'", render)
+        for code, table in I18N.items():
+            for key in ("balancingFlow", "balancingTip", "balancingCellTip",
+                        "balancingSourceTip", "balancingSinkTip"):
+                self.assertIn(key, table, f"{key} missing in {code}")
 
     def test_clear_history_surfaces_remote_failures(self):
         self.assertIn("postJson('/api/scan/clear'", HTML)
@@ -431,7 +479,12 @@ class GroupMemberFocusTest(unittest.TestCase):
         self.assertIn('class="memcell"', body)
         self.assertIn('class="memname"', body)
         self.assertIn(".row.mem .memcell{display:flex;align-items:center", CSS)
+        self.assertIn(".row.mem .memcell{display:flex;align-items:center;gap:6px;min-width:0;\n  flex-wrap:nowrap;overflow:visible}", CSS)
         self.assertIn(".row.mem .srvbadge{flex:none;align-self:center", CSS)
+        # Member metadata follows the name instead of being pushed to the
+        # column edge, and the first track may shrink below its content width.
+        self.assertIn(".row.mem{grid-template-columns:minmax(0,1fr)", CSS)
+        self.assertIn(".row.mem .memname{flex:0 1 auto", CSS)
 
 
 class SettingsPeriodLabelTest(unittest.TestCase):
@@ -930,6 +983,16 @@ class BluetoothRecoveryUiTest(unittest.TestCase):
         body = function_body("applyData")
         self.assertIn("syncScanButtons()", body)
 
+    def test_remote_only_hub_does_not_probe_or_warn_about_local_bluetooth(self):
+        warnings = function_body("renderServerWarnings")
+        self.assertIn("const needsBle = s.ble_needed", warnings)
+        self.assertIn("b.ok === false && Number(b.checked || 0) > 0 && needsBle", warnings)
+        empty = function_body("maybePromptEmpty")
+        self.assertIn("if(!remotes.length && !bt.checked", empty)
+        self.assertIn("if(remotes.length) openServers()", empty)
+        self.assertIn("localStorage.setItem('pp_info_dismissed'", function_body("closeInfo"))
+        self.assertIn("localStorage.getItem('pp_info_dismissed'", HTML)
+
 
 class FlagsUiTest(unittest.TestCase):
     """Protection/failure masks decode into named flags mirrored by Android."""
@@ -1098,9 +1161,10 @@ class ChartScaleTest(unittest.TestCase):
         self.assertIn("freshLive", body)
         self.assertIn("clickable", body)
         self.assertIn("$('freshness').onclick", HTML)
-        self.assertIn(".freshness.live i{background:var(--grn);animation:pp-pulse",
-                      CSS)
-        self.assertIn("@keyframes pp-pulse", CSS)
+        self.assertIn(".freshness.live i{background:var(--grn);", CSS)
+        self.assertIn("transform:scale(var(--pp-pulse-scale,1))", CSS)
+        self.assertNotIn("@keyframes pp-pulse", CSS)
+        self.assertIn("--pp-pulse-scale", function_body("ppMotionTick"))
         for code, table in I18N.items():
             self.assertIn("backToLive", table, f"backToLive missing in {code}")
 

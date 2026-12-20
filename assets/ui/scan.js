@@ -162,15 +162,27 @@ function select(id){
   loadHistory(sel);
 }
 
-function cellRow(i, mv, min, max, balancing){
+function cellRow(i, mv, min, max, role, meta){
   const v = mv/1000;
   const pct = Math.max(2, Math.min(100, (v-T.scaleMin)/(T.scaleMax-T.scaleMin)*100));
   const col = mv < T.critMv ? 'var(--red)'
             : (min !== max && mv === min) ? 'var(--org)'
             : (mv >= max ? 'var(--grn)' : 'var(--blu)');
-  return `<div class="row">
-    <div>${t('cellN', {n:i+1})}${balancing ? ' <span class="badge ok">B</span>' : ''}</div>
-    <div class="bar"><i style="width:${pct}%;background:${col}"></i></div>
+  const balancing = !!role;
+  const m = meta || {};
+  const stripe = m.stripe || 'var(--soc-idle)';
+  const dirClass = balancing ? ' ' + (m.dir || 'idle') : '';
+  const barStyle = balancing ? ` style="--bal-stripe:${stripe}"` : '';
+  const roleClass = role === 'source' ? ' source' : (role === 'sink' ? ' sink' : '');
+  const tipKey = role === 'source' ? 'balancingSourceTip'
+    : (role === 'sink' ? 'balancingSinkTip' : 'balancingCellTip');
+  const barTitle = balancing ? ` title="${esc(t(tipKey, {
+    n:i+1, from:m.hi, to:m.lo,
+    vmax:ValueFormat.voltage(max/1000), vmin:ValueFormat.voltage(min/1000),
+    delta:m.dmv}))}"` : '';
+  return `<div class="row cellrow">
+    <div>${t('cellN', {n:i+1})}</div>
+    <div class="bar${balancing ? ' balancing' + roleClass + dirClass : ''}"${barStyle}${barTitle}><i style="width:${pct}%;background-color:${col}"></i></div>
     <div class="num" title="${ValueFormat.millivolts(mv)} mV">${ValueFormat.voltage(v)} V</div>
   </div>`;
 }
@@ -282,7 +294,7 @@ function memberRow(m){
        data-known="${known ? 1 : 0}" data-server="${esc(m.server || 'local')}"
        data-name="${esc(m.name || '')}"
        title="${has && !on ? esc(archiveTitle(m)) : ''}">
-    <div class="memcell"><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}${dotMotion}"${dotSpinStyle(dotMotion)}></span><span class="memname" title="${esc(m.name || '')}">${esc(m.name || '')}</span>${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}${mergeBadge}</div>
+    <div class="memcell"><span class="dot ${paused ? 'paused' : (on ? 'on' : 'off')}${dotMotion}"></span><span class="memname" title="${esc(m.name || '')}">${esc(m.name || '')}</span>${meta ? `<span class="memver" title="${esc(t('srvVersion'))} ${esc(m.bms_version || '')}">${esc(meta)}</span>` : ''}${serverBadge(m)}${mergeBadge}</div>
     <div class="num">${has ? ValueFormat.voltage(m.pack_v)+' V' : '--'}</div>
     <div class="num">${has ? ValueFormat.current(m.current_a)+' A' : '--'}</div>
     <div class="num">${has ? ValueFormat.soc(m.soc)+' %' : '--'}</div>

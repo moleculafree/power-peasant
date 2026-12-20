@@ -806,13 +806,19 @@ function closeInfo(dismiss){
   modal.classList.remove('show');
   clearTimeout(infoTimer);
   infoTimer = null;
-  if(dismiss) infoDismissed = infoSig;
+  if(dismiss){
+    infoDismissed = infoSig;
+    try{ localStorage.setItem('pp_info_dismissed', infoSig); }catch(e){}
+  }
 }
 
 function resetInfo(){
   if($('infomodal') && $('infomodal').classList.contains('show')) closeInfo(false);
   infoSig = '';
-  infoDismissed = '';
+  if(infoDismissed){
+    infoDismissed = '';
+    try{ localStorage.removeItem('pp_info_dismissed'); }catch(e){}
+  }
 }
 
 function showInfoLines(lines){
@@ -839,13 +845,13 @@ function showInfoLines(lines){
 
 function renderServerWarnings(){
   const lines = [];
-  const remotes = (servers || []).filter(s => s.id !== 'local');
   for(const s of servers || []){
     if(s.id === 'local'){
       const b = s.bluetooth || {};
-      // a pure hub without local batteries must not nag about its own adapter
-      if(b.ok === false && Number(b.checked || 0) > 0
-         && (!remotes.length || Number(s.devices || 0) > 0)){
+      // A pure hub without local batteries must not nag about its own adapter.
+      const needsBle = s.ble_needed !== undefined
+        ? !!s.ble_needed : (Number(s.devices_total ?? s.devices ?? 0) > 0);
+      if(b.ok === false && Number(b.checked || 0) > 0 && needsBle){
         lines.push(btMessage(b));
       }
       continue;
