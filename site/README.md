@@ -79,6 +79,11 @@ configure DNS and update the canonical/OG/twitter URLs in `site/index.html`, the
   crop of one) from the desktop/Android apps. `dashboard.jpg`, `dashboard-group.jpg`,
   `dashboard-strip.jpg` and `chart-crop.jpg` come from `docs/images/`; do not replace
   them with drawn mockups, fake telemetry cards or recreated charts.
+* **Hyphen only.** Use the ASCII hyphen-minus `-` instead of em/en dashes (`—`, `–`)
+  in all landing copy, including ranges (`100-280 Ah`) and translations.
+* **Ukrainian is the editorial source.** When Ukrainian copy changes, update `en` and
+  `de` in `i18n.js` and the static English fallback in `index.html` together so the
+  meaning and layout stay aligned.
 * Version, Windows installer link and GitHub star count are fetched from the public
   GitHub API and cached in `sessionStorage` for 6 hours. Static fallbacks are kept in
   the markup, so the page still works if the API is rate-limited or offline.

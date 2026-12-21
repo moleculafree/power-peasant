@@ -213,7 +213,8 @@ class LandingPageTest(unittest.TestCase):
         self.assertNotEqual(start, -1)
         end = html.find("</section>", start)
         donate = html[start:end]
-        self.assertIn("Donate", donate)
+        self.assertIn('data-i18n="donate.eyebrow"', donate)
+        self.assertIn("Support the project", donate)
         self.assertIn("https://send.monobank.ua/2MXeqRNEPw", donate)
         self.assertIn(
             "https://www.paypal.com/donate/?hosted_button_id=J6SPY3YL5RLGE", donate
@@ -285,6 +286,34 @@ class LandingPageTest(unittest.TestCase):
             html,
         ))
         self.assertEqual(sorted(used_keys - all_keys), [])
+
+    def test_landing_copy_uses_hyphen_and_matches_approved_ukrainian(self) -> None:
+        html = INDEX.read_text(encoding="utf-8")
+        i18n = (SITE / "i18n.js").read_text(encoding="utf-8")
+        for text in (html, i18n):
+            self.assertNotIn("\u2014", text)
+            self.assertNotIn("\u2013", text)
+        self.assertNotIn("&mdash;", html)
+        self.assertNotIn("&ndash;", html)
+        for expected in (
+            '"hero.offline": "100% Без хмар"',
+            '"hero.title1": "Досить тицяти в батарею."',
+            '"hero.title2": "Читайте BMS правильно."',
+            '"hero.lead": "Power Peasant - невелика програма',
+            '"donate.title1": "Жодних підписок."',
+            '"donate.title2": "Лише кава та ентузіазм."',
+            '"footer.backToTop": "Нагору"',
+            '"nav.brandAria": "Power Peasant - нагору"',
+        ):
+            self.assertIn(expected, i18n)
+        for old_typo in (
+            "забудь-якій",
+            "серверів будуть в одному",
+            "CSV\\SQLite",
+            '"footer.backToTop": "Догори"',
+            '"nav.brandAria": "Power Peasant —',
+        ):
+            self.assertNotIn(old_typo, i18n)
 
     def test_screenshots_are_real_app_captures_not_mockups(self) -> None:
         html = INDEX.read_text(encoding="utf-8")
