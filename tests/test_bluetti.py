@@ -53,22 +53,35 @@ class BluettiNameTest(unittest.TestCase):
             self.assertFalse(self.driver.matches_name(name), repr(name))
 
 
-class BluettiRecognitionOnlyTest(unittest.TestCase):
-    def test_registered_as_recognition_only(self):
+class BluettiRecognitionTest(unittest.TestCase):
+    def test_registered_as_supported_driver(self):
         driver = registry.by_id("bluetti")
         self.assertIsNotNone(driver)
         self.assertEqual(driver.label, "BLUETTI")
-        self.assertTrue(driver.recognition_only)
-        self.assertEqual(driver.capabilities(), {"cells": 0, "version": False})
+        self.assertFalse(driver.recognition_only)
+        self.assertEqual(driver.capabilities(), {"cells": 16, "version": True})
+        self.assertTrue(driver.can_probe("AC1802527008714258"))
+        self.assertTrue(driver.can_probe("AC180P2546110818707"))
+        self.assertFalse(driver.can_probe("AC200PL2546110818707"))
+        self.assertFalse(driver.can_probe("AC3002309000291811"))
+        self.assertFalse(driver.can_probe(None))
 
-    def test_name_matches_but_is_never_a_probe_candidate(self):
-        adv = Advertisement("E8:3D:C1:01:A0:FA", "PR100V22633138701096", -55,
-                            (FF00,))
-        self.assertTrue(registry.is_bms(adv))
-        self.assertEqual(registry.match_name("PR100V22633138701096").id,
-                         "bluetti")
-        self.assertEqual(registry.candidates(adv), [])
-        # A BLUETTI advertisement without the FF00 service is recognised too.
+    def test_v2_names_are_probe_candidates_v1_names_are_not(self):
+        v2 = Advertisement("E8:3D:C1:01:A0:FA", "AC1802527008714258", -55,
+                           (FF00,))
+        self.assertTrue(registry.is_bms(v2))
+        self.assertEqual(registry.match_name(v2.name).id, "bluetti")
+        # The name-matched driver comes first; FF00 also belongs to JBD.
+        ids = [p.id for p in registry.candidates(v2)]
+        self.assertEqual(ids[0], "bluetti")
+        self.assertIn("jbd", ids)
+        no_service = registry.candidates(Advertisement("AA", "AC1802527008714258", -60))
+        self.assertEqual(no_service[0].id, "bluetti")
+        v1 = Advertisement("E8:3D:C1:01:A0:FB", "AC3002309000291811", -55,
+                           (FF00,))
+        self.assertTrue(registry.is_bms(v1))
+        self.assertEqual(registry.match_name(v1.name).id, "bluetti")
+        self.assertEqual(registry.candidates(v1), [])
         self.assertEqual(
             registry.candidates(Advertisement("AA", "AC3002309000291811", -60)),
             [],
@@ -246,6 +259,79 @@ class BluettiCodecTest(unittest.TestCase):
         )
         self.assertIsNone(BluettiProtocol.decode_v1_cells(b"\x00" * 4))
         self.assertIsNone(BluettiProtocol.decode_v1_cells(b"\x00" * 3))
+
+    def test_v2_polling_requests_and_frames(self):
+        driver = BluettiProtocol()
+        from protocols.base import RequestKind
+        self.assertEqual(
+            driver.request(RequestKind.DATA),
+            driver.read_request(100, 48),
+        )
+        self.assertEqual(
+            driver.request(RequestKind.CELLS),
+            driver.read_request(6300, 17),
+        )
+        self.assertEqual(
+            driver.request(RequestKind.VERSION),
+            driver.read_request(110, 10),
+        )
+
+        home = bytearray(96)
+        home[0:2] = u16(528)
+        home[2:4] = u16(125)
+        home[4:6] = u16(87)
+        home[6:8] = u16(1)               # charging
+        home[20:32] = swap_string("AC180P", 6)
+        home[32:40] = encode_serial(2527008714258)
+        home[80:82] = u16(55)
+        home[84:86] = u16(120)
+        home[88:90] = u16(250)
+        home[92:94] = u16(300)
+        data_frame = P_response(home)
+        self.assertEqual(driver.extract(data_frame, RequestKind.DATA),
+                         (0, len(data_frame)))
+        self.assertEqual(driver.frame_size(data_frame, RequestKind.DATA),
+                         len(data_frame))
+        payload = driver.parse_data(data_frame)
+        self.assertEqual(payload["pack_mv"], 52800)
+        self.assertEqual(payload["current_a"], 12.5)
+        self.assertEqual(payload["power_w"], 660.0)
+        self.assertEqual(payload["soc"], 87)
+        self.assertEqual(payload["state"], "charging")
+        self.assertIsNone(payload["remaining_ah"])
+        self.assertIsNone(payload["fcc_ah"])
+        self.assertIsNone(payload["cycles"])
+        self.assertIsNone(payload["soh"])
+        self.assertEqual(payload["model"], "AC180P")
+        self.assertEqual(payload["serial"], 2527008714258)
+        self.assertEqual(payload["dc_out_w"], 55)
+        self.assertEqual(payload["ac_out_w"], 120)
+        self.assertEqual(payload["pv_in_w"], 250)
+        self.assertEqual(payload["grid_in_w"], 300)
+
+        cells_payload = u16(4) + registers_payload([3300, 3301, 3299, 3302])
+        cells_frame = P_response(cells_payload, count=17)
+        self.assertEqual(driver.parse_cells(cells_frame),
+                         [3300, 3301, 3299, 3302])
+
+        info_payload = swap_string("AC180P", 6) + encode_serial(2527008714258)
+        info_frame = P_response(info_payload, count=10)
+        self.assertEqual(driver.parse_version(info_frame),
+                         {"hardware": "AC180P"})
+
+        exception = driver.append_crc(bytes.fromhex("018302"))
+        self.assertIsNone(driver.parse_data(exception))
+        self.assertIsNone(driver.parse_cells(exception))
+        self.assertEqual(driver.parse_version(exception), {})
+        self.assertEqual(
+            driver.extract(b"\x00\x01" + data_frame, RequestKind.DATA),
+            (2, len(data_frame)),
+        )
+
+
+def P_response(payload: bytes, count: int = 48) -> bytes:
+    return BluettiProtocol.append_crc(
+        bytes([0x01, 0x03, len(payload)]) + bytes(payload))
 
 
 if __name__ == "__main__":

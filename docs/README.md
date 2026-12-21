@@ -19,7 +19,7 @@
 | Power Queen / Redodo / LiTime driver | [`scripts/protocols/pq.py`](../scripts/protocols/pq.py) | `base.py` |
 | JBD / Jiabaida driver | [`scripts/protocols/jbd.py`](../scripts/protocols/jbd.py) | `base.py` |
 | JK / Jikong BLE JK02 driver (read-only) | [`scripts/protocols/jk.py`](../scripts/protocols/jk.py) | `base.py` |
-| BLUETTI recognition + read-only Modbus codec (polling not wired) | [`scripts/protocols/bluetti.py`](../scripts/protocols/bluetti.py) | `base.py` |
+| BLUETTI read-only Modbus driver (V2 polling wired; V1 recognition-only) | [`scripts/protocols/bluetti.py`](../scripts/protocols/bluetti.py) | `base.py` |
 | Orchestration / composition root | [`scripts/pp_monitor.py`](../scripts/pp_monitor.py) | `app_context`, services, `api.router` |
 | Runtime entrypoint | [`scripts/runtime.py`](../scripts/runtime.py) | `pp_monitor`, `desktop` |
 | Service context | [`scripts/app_context.py`](../scripts/app_context.py) (`AppContext`) | `journal`, `devices`, `scan_service` |

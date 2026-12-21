@@ -140,7 +140,7 @@ class ScanService:
             protocol_driver = self._registry.by_id(protocol) if protocol else None
             supported = bool(
                 protocol_driver is not None
-                and not getattr(protocol_driver, "recognition_only", False)
+                and protocol_driver.can_probe(rec.get("name"))
             )
             rows.append({**rec, "known": bool(e), "protocol": protocol,
                          "display_name": self._registry.display_name(rec.get("name")),
@@ -315,7 +315,7 @@ class ScanService:
                 "bms": registry.is_bms(proto_adv),
                 "supported": bool(
                     protocol is not None
-                    and not getattr(protocol, "recognition_only", False)
+                    and protocol.can_probe(name)
                 ),
                 "services": uuids,
                 "protocol": protocol.id if protocol else None,

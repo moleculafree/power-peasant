@@ -115,15 +115,16 @@ def candidates(adv: Advertisement | None = None) -> list[BmsProtocol]:
     turns into a battery candidate.
     """
     out: list[BmsProtocol] = []
+    name = adv.name if adv is not None else None
     if adv is not None:
         matched = match_adv(adv)
         if matched:
-            if getattr(matched, "recognition_only", False):
+            if not matched.can_probe(name):
                 return []
             out.append(matched)
     services = {u.lower() for u in (adv.service_uuids if adv else ())}
     for protocol in PROTOCOLS:
-        if protocol in out or getattr(protocol, "recognition_only", False):
+        if protocol in out or not protocol.can_probe(name):
             continue
         if not services or any(u.lower() in services for u in protocol.service_uuids):
             out.append(protocol)

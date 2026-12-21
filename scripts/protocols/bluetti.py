@@ -1,14 +1,15 @@
-"""BLUETTI power stations: recognition plus a read-only Modbus codec.
+"""BLUETTI power stations: recognition + read-only Modbus RTU driver (V2).
 
 The BLE wire protocol (Modbus RTU over FF00/FF01/FF02, V1/V2 register maps and
 the optional encrypted envelope) is specified in supakov/ubms
 ``docs/protocols/bluetti.md`` (MIT) and cross-checked against the vendor app.
 
-Decoding is not wired into the polling transport yet, so the driver stays
-recognition-only: it labels advertisements, is never a probe candidate and
-never enrols as a battery. The codec methods below are pure, read-only helpers
-(framing, CRC-16/MODBUS, V1/V2 field decoders and model/encryption
-classification) covered by fixture tests and ready for the transport step.
+V2 plaintext units are wired into the generic BLE reader: polling reads the
+HOME_DATA block ``100 x 48`` (pack V/A, SOC, model/SN, power flows), the cell
+block ``6300 x 17`` and the device-info block ``110 x 10``. V1 models stay
+recognition-only (their map needs a multi-block poll plan) and encrypted units
+answer the plaintext probe with a ``2A 2A`` challenge or timeout, so they never
+enrol. The driver is read-only: no writes and no encrypted session.
 """
 
 from __future__ import annotations
@@ -53,17 +54,34 @@ FN_WRITE_SINGLE = 0x06
 FN_WRITE_MULTIPLE = 0x10
 FN_EXCEPTION_FLAG = 0x80
 
+# V2 register blocks wired into the generic BLE reader (ubms 5.8).
+V2_HOME_ADDRESS = 100
+V2_HOME_COUNT = 48       # 100..147: pack V/A/SOC, model/SN, output/input powers
+V2_CELLS_ADDRESS = 6300
+V2_CELLS_COUNT = 17      # cell count + up to 16 cell voltages (mV)
+V2_INFO_ADDRESS = 110
+V2_INFO_COUNT = 10       # swapped model (6) + serial (4)
+
 
 class BluettiProtocol(BmsProtocol):
     id = "bluetti"
     label = "BLUETTI"
-    recognition_only = True
+    recognition_only = False
     service_uuids = (SERVICE_UUID,)
     notify_uuid = CH_NOTIFY
     write_uuid = CH_WRITE
-    supports_version = False
-    supports_cells = False
-    max_cells = 0
+    supports_version = True
+    supports_cells = True
+    max_cells = 16
+
+    def can_probe(self, name: str | None) -> bool:
+        """Only the V2 register map is wired into polling so far.
+
+        V1 models (and unknown names) stay recognition-only; encrypted V2
+        units answer the plaintext probe with a 2A2A challenge/timeout and
+        never enrol.
+        """
+        return self.iot_version(self.model_from_name(name)) == 2
 
     # --- advertisement recognition -------------------------------------
 
@@ -313,13 +331,84 @@ class BluettiProtocol(BmsProtocol):
         cells = [cls._u16(data, offset) * 10 for offset in range(0, len(data), 2)]
         return [mv for mv in cells if mv != 0] or None
 
-    # --- BmsProtocol polling contract ----------------------------------
+    # --- BmsProtocol polling contract (V2 plaintext) -------------------
 
     def request(self, kind: RequestKind) -> bytes:
-        raise NotImplementedError("BLUETTI polling is not wired into the transport yet")
+        if kind == RequestKind.DATA:
+            return self.read_request(V2_HOME_ADDRESS, V2_HOME_COUNT)
+        if kind == RequestKind.CELLS:
+            return self.read_request(V2_CELLS_ADDRESS, V2_CELLS_COUNT)
+        if kind == RequestKind.VERSION:
+            return self.read_request(V2_INFO_ADDRESS, V2_INFO_COUNT)
+        raise ValueError(f"unsupported BLUETTI request kind: {kind}")
+
+    def extract(self, buf: bytes, kind: RequestKind) -> tuple[int, int] | None:
+        return self.extract_response(buf)
 
     def frame_size(self, buf: bytes, kind: RequestKind) -> int | None:
-        return None
+        found = self.extract_response(buf)
+        return found[1] if found is not None and found[0] == 0 else None
+
+    @classmethod
+    def _response_bytes(cls, frame: bytes) -> bytes | None:
+        if cls.parse_read_response(frame) is None:
+            return None
+        return bytes(frame[3:-2])
 
     def parse_data(self, frame: bytes) -> dict | None:
-        return None
+        payload = self._response_bytes(frame)
+        if payload is None:
+            return None
+        home = self.decode_v2_home(payload)
+        return self._v2_dashboard(home) if home is not None else None
+
+    def parse_cells(self, frame: bytes) -> list[int] | None:
+        payload = self._response_bytes(frame)
+        return self.decode_v2_cells(payload) if payload is not None else None
+
+    def parse_version(self, frame: bytes) -> dict:
+        payload = self._response_bytes(frame)
+        info = self.decode_v2_device_info(payload) if payload is not None else None
+        if not info or not info.get("model"):
+            return {}
+        return {"hardware": info["model"]}
+
+    @staticmethod
+    def _v2_dashboard(home: dict) -> dict:
+        pack_mv = int(round(home["pack_v"] * 1000))
+        current = home["current_a"]
+        status = home["charging_status"]
+        state = ("charging" if status == 1 else
+                 ("discharging" if current > 0.05 else "idle"))
+        return {
+            "pack_mv": pack_mv,
+            "cells_mv": [],
+            "delta_mv": None,
+            "current_a": current,
+            "power_w": (pack_mv / 1000.0) * current,
+            "soc": home["soc"],
+            # The V2 HOME_DATA block reports none of these pack metrics.
+            "soh": None,
+            "remaining_ah": None,
+            "fcc_ah": None,
+            "cell_temp_c": None,
+            "mos_temp_c": None,
+            "cycles": None,
+            "discharged_ah": None,
+            "protect": "",
+            "failure": "",
+            "balance_mask": 0,
+            "balance_cells": [],
+            "balancing": False,
+            "state": state,
+            # BLUETTI station extras carried in `/api/data`.
+            "model": home["model"],
+            "serial": home["serial"],
+            "charging_status": status,
+            "chg_full_time": home["full_time"],
+            "dsg_empty_time": home["empty_time"],
+            "dc_out_w": home["dc_out_w"],
+            "ac_out_w": home["ac_out_w"],
+            "pv_in_w": home["pv_in_w"],
+            "grid_in_w": home["grid_in_w"],
+        }

@@ -57,6 +57,15 @@ class BmsProtocol(ABC):
     max_cells: int = 16
     recognition_only: bool = False
 
+    def can_probe(self, name: str | None) -> bool:
+        """Whether a device with this advertisement name may be probed.
+
+        Default: every name of a non-recognition-only driver. A driver that
+        only supports some model families (BLUETTI V2) overrides this; the
+        registry and scan `supported` flag call it for the concrete name.
+        """
+        return not self.recognition_only
+
     def matches(self, adv: Advertisement) -> bool:
         """Whether this advertisement belongs to the protocol."""
         return self.matches_name(adv.name)

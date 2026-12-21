@@ -1,14 +1,18 @@
 # BLUETTI BLE protocol reference
 
-Read-only codec foundation in
-[`scripts/protocols/bluetti.py`](../scripts/protocols/bluetti.py), derived from
-the implementation-ready [ubms](https://github.com/supakov/ubms) specification
-`docs/protocols/bluetti.md` (MIT) and cross-checked against the vendor
-application (`net.poweroak.bluetticloud` 3.2.2: `lib_ble`, `A5.M`, `K5.h`,
-`p100l7.a`). BLE polling is **not wired into the transport yet**: the driver
-stays `recognition_only = True` (advertisement label only, never a probe
-candidate) and enrols no device until the multi-request polling plan and the
-dashboard mapping of station metrics are implemented.
+Read-only driver in [`scripts/protocols/bluetti.py`](../scripts/protocols/bluetti.py),
+derived from the implementation-ready [ubms](https://github.com/supakov/ubms)
+specification `docs/protocols/bluetti.md` (MIT) and cross-checked against the
+vendor application (`net.poweroak.bluetticloud` 3.2.2: `lib_ble`, `A5.M`,
+`K5.h`, `p100l7.a`).
+
+**V2 plaintext units are wired into the BLE polling loop** (`request`,
+`extract`, `parse_data`, `parse_cells`, `parse_version`): HOME_DATA `100 × 48`,
+cells `6300 × 17`, device info `110 × 10`. `can_probe(name)` allows probing
+only for V2 model names; V1 models stay recognition-only (their map needs a
+multi-block poll plan) and encrypted units (`BLUETTE` / `BLUETTF`) answer the
+plaintext probe with a `2A 2A` challenge or timeout, so they never enrol. No
+writes and no encrypted session are implemented.
 
 ## GATT and framing
 
@@ -55,8 +59,22 @@ runtime; the encrypted handshake/envelope is not implemented.
 | V2 `140`, `142`, `144`, `146` | u16 W | DC output, AC output, PV input, grid input |
 | V2 `6300`, `6302..` | u16 mV | cell count, cell voltages |
 
-Not implemented: encrypted handshake (`2A 2A` + ECDH/AES), writes (function
-`0x06`), V2 multi-pack (`6000`/`6100`/`7200` blocks), OTA, cloud/MQTT,
+## Polling and dashboard mapping (V2 plaintext)
+
+| Request kind | Register read | Decoded payload keys |
+|---|---|---|
+| `DATA` | `100 × 48` | `pack_mv` (`raw/10 V`), `current_a` (`raw/10 A`), `power_w`, `soc`, `state` (`charging` when charging status = 1, else `discharging` above 0.05 A), `model`, `serial`, `charging_status`, `chg_full_time`, `dsg_empty_time`, `dc_out_w`, `ac_out_w`, `pv_in_w`, `grid_in_w` |
+| `CELLS` | `6300 × 17` | `cells_mv` merged by the generic reader (`delta_mv` computed) |
+| `VERSION` | `110 × 10` | `hardware` = byte-swapped model (`bms_hardware`; no firmware version in these registers) |
+
+The HOME_DATA block reports none of `remaining_ah`, `fcc_ah`, `cycles`, `soh`,
+temperatures, `discharged_ah`, protection or balance masks: these payload keys
+stay `null` (or empty) and the dashboard renders `--`. `can_probe(name)`
+returns true only for V2 model names, so V1 BLUETTI stations remain labelled
+but not connectable and encrypted units fail the plaintext probe.
+
+Not implemented: V1 polling, encrypted handshake (`2A 2A` + ECDH/AES), writes
+(function `0x06`), V2 multi-pack (`6000`/`6100`/`7200` blocks), OTA, cloud/MQTT,
 settings.
 
 Protocol tests: [`tests/test_bluetti.py`](../tests/test_bluetti.py).
