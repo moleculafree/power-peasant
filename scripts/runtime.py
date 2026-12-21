@@ -161,6 +161,9 @@ def main():
         return
     setup_logging(name='monitor.log')
     if args.list:
+        if not app.use_bluetooth():
+            print('[i] Bluetooth is disabled in settings (server.useBluetooth=false)')
+            return
         for d in asyncio.run(app.discover(args.device)):
             print(f"{d['rssi']:4d} dBm  {d['address']}  {d['name']}")
         return

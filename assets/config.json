@@ -73,6 +73,7 @@
     "pollIntervalSec": 2.0,
     "logIntervalSec": 10.0,
     "scanDurationSec": 10.0,
+    "useBluetooth": true,
     "historyHours": 2.0,
     "allowRemoteScan": false,
     "allowRemoteRebuild": false,

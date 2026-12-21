@@ -64,7 +64,8 @@ class ScanService:
                  protocol_registry=registry, storage_meta_get=None,
                  storage_meta_set=None, seen_file=None, save_interval=20.0,
                  lock=None, bt_failure=None, show_all=None, scan_lock=None,
-                 scan_all_fn=None, adv_journal=None, scan_duration_fn=None):
+                 scan_all_fn=None, adv_journal=None, scan_duration_fn=None,
+                 use_bluetooth_fn=None):
         self.scan = {"ts": 0.0, "items": []}
         self.seen: dict[str, dict] = {}
         self.bt_status = {"ok": None, "reason": None, "message": None,
@@ -92,7 +93,15 @@ class ScanService:
         self._visibility_parts_fn = visibility_parts_fn
         self._registry = protocol_registry
         self._scan_duration_fn = scan_duration_fn or (lambda: 10.0)
+        self._use_bluetooth_fn = use_bluetooth_fn or (lambda: True)
         self._manual_scan_active = False
+
+    def bluetooth_enabled(self) -> bool:
+        """`server.useBluetooth`: when false the radio must not be touched."""
+        try:
+            return bool(self._use_bluetooth_fn())
+        except Exception:
+            return True
 
     def scan_duration(self) -> float:
         """Configured radio scan duration, clamped to the desktop 5..30 s range."""
@@ -346,6 +355,8 @@ class ScanService:
         wait for the radio scan to finish and then poll immediately; background
         rediscovery leaves polling running.
         """
+        if not self.bluetooth_enabled():
+            return []
         lock = (self._scan_lock() if callable(self._scan_lock)
                 else self._scan_lock)
         async with lock:
@@ -371,6 +382,8 @@ class ScanService:
 
     async def scan_once(self, pause_polling: bool = False) -> list:
         """Radio scan without locking; call it through scan_all()."""
+        if not self.bluetooth_enabled():
+            return []
         duration = self.scan_duration()
         if pause_polling:
             self._manual_scan_active = True
@@ -475,6 +488,8 @@ class ScanService:
         return items
 
     async def discover(self, needles) -> list:
+        if not self.bluetooth_enabled():
+            return []
         out = []
         scan_all = self._scan_all_fn or self.scan_all
         for it in await scan_all():

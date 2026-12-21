@@ -11,11 +11,56 @@ class BleService:
     def __init__(self, app):
         self.app = app
 
+    def _bluetooth_enabled(self) -> bool:
+        fn = getattr(self.app, "use_bluetooth", None)
+        return bool(fn()) if callable(fn) else True
+
+    async def pause_all(self):
+        """Stop every BLE worker for `server.useBluetooth=false`; keep device data."""
+        tasks = []
+        with self.app.LOCK:
+            for addr, entry in self.app.REGISTRY.devices.items():
+                task = entry.get("task")
+                entry["task"] = None
+                entry.update(connected=False, error="bt_disabled",
+                             error_detail=None)
+                if task is not None and not task.done():
+                    tasks.append(task)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await self.app.asyncio.gather(*tasks, return_exceptions=True)
+        self.app.log_event("Bluetooth disabled in settings; local polling paused",
+                           self.app.LOG_MISC)
+
+    async def resume_all(self):
+        """Restart BLE workers for unpaused local devices after re-enabling."""
+        if not self._bluetooth_enabled():
+            return
+        with self.app.LOCK:
+            for addr, entry in self.app.REGISTRY.devices.items():
+                if entry.get("paused"):
+                    continue
+                task = entry.get("task")
+                if task is not None and not task.done():
+                    continue
+                entry.update(connected=False, error="starting",
+                             error_detail=None)
+                name = entry.get("name") or addr
+                entry["task"] = self.app.asyncio.create_task(
+                    self.app.worker(addr, name))
+        self.app.log_event("Bluetooth enabled in settings; resuming local polling",
+                           self.app.LOG_MISC)
+
     async def worker(self, addr: str, name: str):
         label = name
         retries = 0
         attempt = 0
         while True:
+            if not self._bluetooth_enabled():
+                self.app.set_entry(addr, connected=False, error="bt_disabled",
+                                   error_detail=None)
+                return
             with self.app.LOCK:
                 entry = self.app.REGISTRY.devices.get(addr) or {}
                 if entry.get('paused'):
@@ -99,6 +144,12 @@ class BleService:
                     fails = 0
                     while client.is_connected:
                         await self.app.SCAN_SERVICE.wait_manual_scan_done()
+                        if not self._bluetooth_enabled():
+                            self.app.set_entry(addr, connected=False,
+                                               error="bt_disabled",
+                                               error_detail=None)
+                            self.app.log_event(f'{label}: Bluetooth disabled in settings, releasing link')
+                            break
                         with self.app.LOCK:
                             paused = bool((self.app.REGISTRY.devices.get(addr) or {}).get('paused'))
                         if paused:
@@ -152,6 +203,10 @@ class BleService:
                 with self.app.LOCK:
                     paused = bool((self.app.REGISTRY.devices.get(addr) or {}).get('paused'))
                 if paused:
+                    return
+                if not self._bluetooth_enabled():
+                    self.app.set_entry(addr, connected=False, error="bt_disabled",
+                                       error_detail=None)
                     return
             except Exception as exc:
                 detail = self.app.bms_ble.describe_error(exc)
@@ -211,7 +266,8 @@ class BleService:
         matched = self.app.registry.match_name(original) if original else None
         resolved = protocol or (isinstance(last, dict) and last.get('protocol')) or (matched.id if matched else None)
         is_paused = bool(paused if paused is not None else isinstance(last, dict) and last.get('paused'))
-        entry = {'id': address, 'name': public, 'original_name': original, 'log_name': logger.base, 'connected': False, 'error': 'paused' if is_paused else 'starting', 'error_detail': None, 'updated': seed_updated, 'polls': 0, 'data': dict(seed_data), 'restored': bool(seed_data), 'manual': bool(manual or (isinstance(last, dict) and last.get('manual'))), 'protocol_ok': bool(info), 'shared': bool(isinstance(last, dict) and last.get('shared')), 'paused': is_paused, 'task': None, 'protocol': resolved, 'protocol_label': self.app.registry.label(resolved), 'bms_version': (info or {}).get('version') or (isinstance(last, dict) and last.get('bms_version')), 'bms_hardware': (info or {}).get('hardware') or (isinstance(last, dict) and last.get('bms_hardware')), 'attempts': 0, 'last_attempt': None, 'connected_since': None, 'history': self.app.deque(maxlen=self.app.HISTORY_MAX), 'logger': logger, 'last_log': 0.0}
+        bt_off = not self._bluetooth_enabled()
+        entry = {'id': address, 'name': public, 'original_name': original, 'log_name': logger.base, 'connected': False, 'error': 'paused' if is_paused else 'bt_disabled' if bt_off else 'starting', 'error_detail': None, 'updated': seed_updated, 'polls': 0, 'data': dict(seed_data), 'restored': bool(seed_data), 'manual': bool(manual or (isinstance(last, dict) and last.get('manual'))), 'protocol_ok': bool(info), 'shared': bool(isinstance(last, dict) and last.get('shared')), 'paused': is_paused, 'task': None, 'protocol': resolved, 'protocol_label': self.app.registry.label(resolved), 'bms_version': (info or {}).get('version') or (isinstance(last, dict) and last.get('bms_version')), 'bms_hardware': (info or {}).get('hardware') or (isinstance(last, dict) and last.get('bms_hardware')), 'attempts': 0, 'last_attempt': None, 'connected_since': None, 'history': self.app.deque(maxlen=self.app.HISTORY_MAX), 'logger': logger, 'last_log': 0.0}
         entry['history'].extend(self.app.load_log_points(entry['logger'], self.app.LOAD_HOURS))
         with self.app.LOCK:
             if address in self.app.REGISTRY.devices:
@@ -220,7 +276,7 @@ class BleService:
         origin = '  (restored)' if last else '  (added manually)' if manual else ''
         self.app.log_event(f'{public}  {address}' + (f'  {rssi} dBm' if rssi is not None else '') + origin + ('  (last data restored)' if seed_data else '') + ('  (monitoring paused)' if is_paused else ''), self.app.LOG_MISC)
         self.app.save_known_devices(force=True)
-        if not is_paused:
+        if not is_paused and not bt_off:
             task = self.app.asyncio.create_task(self.app.worker(address, public))
             with self.app.LOCK:
                 if address in self.app.REGISTRY.devices:

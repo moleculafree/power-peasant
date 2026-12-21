@@ -476,6 +476,7 @@ on first start and is not part of the template.
 | `servers.items[].hiddenDevices` / `hiddenGroups` | remote items removed locally on this hub; reversible via **Show** |
 | `data.mergeSameDevice` | merge local and remote sources of the same BLE address into one data stream (local first, full merge-on-read history; groups count aliases once) |
 | `server.allowRemoteScan` | let other hosts trigger a radio scan on this server (default `false`; local scanning is always allowed) |
+| `server.useBluetooth` | use the local Bluetooth radio for scanning and battery polling (default `true`); when `false` the app performs no BLE operations, reports `bluetooth_disabled`, keeps history/remote servers working, and applies the change immediately |
 | `ui.about.repo` | project website link in the About dialog (default `https://moleculafree.github.io/power-peasant/`; the old GitHub default is normalized to it) |
 | `ui.about.donate` | extra donation link (FUNDING.yml links are shown anyway) |
 

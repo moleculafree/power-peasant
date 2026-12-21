@@ -296,5 +296,82 @@ class BtFailureTest(unittest.TestCase):
         self.assertEqual(pq._device_error(ValueError("boom")), "ValueError: boom")
 
 
+class UseBluetoothGuardTest(unittest.IsolatedAsyncioTestCase):
+    async def test_scan_service_does_not_touch_bleak_when_disabled(self):
+        from scan_service import ScanService
+
+        service = ScanService(
+            devices_fn=lambda: {}, ignored_fn=lambda: set(),
+            remote_fn=lambda: {}, server_label_fn=lambda sid: sid,
+            visibility_fn=lambda: {}, visibility_parts_fn=lambda v: (None, None, set(), set()),
+            use_bluetooth_fn=lambda: False,
+        )
+        with mock.patch("scan_service.BleakScanner.discover",
+                        new_callable=mock.AsyncMock) as discover:
+            self.assertEqual(await service.scan_all(), [])
+            self.assertEqual(await service.discover([]), [])
+        discover.assert_not_called()
+
+    async def test_worker_exits_without_touching_bleak_when_disabled(self):
+        devices = {"AA:BB": {"name": "P-1", "paused": False}}
+        with mock.patch.object(pq, "use_bluetooth", return_value=False), \
+                mock.patch.object(pq.REGISTRY, "devices", devices), \
+                mock.patch.object(pq, "BleakScanner") as scanner, \
+                mock.patch.object(pq, "BleakClient") as client:
+            await pq.worker("AA:BB", "P-1")
+        self.assertEqual(devices["AA:BB"]["error"], "bt_disabled")
+        self.assertFalse(devices["AA:BB"]["connected"])
+        scanner.find_device_by_address.assert_not_called()
+        client.assert_not_called()
+
+    async def test_pause_all_stops_workers_and_keeps_entries(self):
+        task = asyncio.create_task(asyncio.sleep(60))
+        entry = {"name": "P-1", "paused": False, "connected": True,
+                 "error": None, "task": task}
+        with mock.patch.object(pq.REGISTRY, "devices", {"AA:BB": entry}), \
+                mock.patch.object(pq, "use_bluetooth", return_value=False), \
+                mock.patch.object(pq, "log_event"):
+            await pq.BLE.pause_all()
+        self.assertIsNone(entry["task"])
+        self.assertFalse(entry["connected"])
+        self.assertEqual(entry["error"], "bt_disabled")
+        self.assertTrue(task.cancelled())
+
+    async def test_resume_all_restarts_only_unpaused_entries(self):
+        started = []
+
+        async def fake_worker(addr, name):
+            started.append((addr, name))
+            await asyncio.sleep(60)
+
+        active = {"name": "Active", "paused": False, "connected": False,
+                  "error": "bt_disabled", "task": None}
+        paused = {"name": "Paused", "paused": True, "connected": False,
+                  "error": "paused", "task": None}
+        with mock.patch.object(pq.REGISTRY, "devices",
+                               {"AA:BB": active, "CC:DD": paused}), \
+                mock.patch.object(pq, "use_bluetooth", return_value=True), \
+                mock.patch.object(pq, "worker", fake_worker), \
+                mock.patch.object(pq, "log_event"):
+            await pq.BLE.resume_all()
+            await asyncio.sleep(0)
+            self.assertEqual(started, [("AA:BB", "Active")])
+            self.assertIsNotNone(active["task"])
+            self.assertIsNone(paused["task"])
+            active["task"].cancel()
+            await asyncio.gather(active["task"], return_exceptions=True)
+            active["task"] = None
+
+    async def test_resume_all_is_a_noop_when_disabled(self):
+        entry = {"name": "Active", "paused": False, "connected": False,
+                 "error": "bt_disabled", "task": None}
+        with mock.patch.object(pq.REGISTRY, "devices", {"AA:BB": entry}), \
+                mock.patch.object(pq, "use_bluetooth", return_value=False), \
+                mock.patch.object(pq, "worker") as worker:
+            await pq.BLE.resume_all()
+        self.assertIsNone(entry["task"])
+        worker.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

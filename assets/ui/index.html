@@ -567,6 +567,9 @@
             <span data-i18n="trayShowState">Показувати стан групи/батареї</span></label>
 
           <div class="sec" data-i18n="secLocalServer">Локальний сервер</div>
+          <label class="switchrow full" data-i18n-title="useBluetoothHint" title="Якщо вимкнено, застосунок не сканує й не опитує батареї через Bluetooth, навіть коли адаптер увімкнено в системі. Зміна діє одразу."><input type="checkbox" id="cfgUseBluetooth">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="useBluetooth">Використовувати Bluetooth</span></label>
           <div class="field" data-i18n-title="srvPollHint" title="Як часто локальний адаптер опитує BLE-батареї. Менше значення — свіжіші дані, більше навантаження."><label data-i18n="srvPoll">Опитування, с</label><input type="number" step="0.5" id="cfgPoll"></div>
           <div class="field" data-i18n-title="srvLogHint" title="Як часто поточні вимірювання записуються в історію. 0 вимикає періодичний запис."><label data-i18n="srvLog">Запис історії, с</label><input type="number" step="1" id="cfgLog"></div>
           <div class="field full" data-i18n-title="srvScanDurationHint" title="Скільки секунд триває один радіоскан. Під час ручного сканування опитування батарей призупиняється, а після завершення одразу відновлюється.">

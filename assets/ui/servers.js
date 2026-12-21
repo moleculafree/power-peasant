@@ -52,6 +52,7 @@ function serverUrl(s){
 
 function scanReasonText(reason){
   if(reason === 'no_permission') return t('scanNoPermission');
+  if(reason === 'bluetooth_disabled') return t('scanNoBluetoothDisabled');
   if(reason === 'no_bluetooth') return t('scanNoBluetooth');
   return t('srvUnreachableShort');
 }
@@ -459,7 +460,12 @@ async function openServers(reason){
   }catch(e){}
   srvDraft = (servers.length ? servers : [{id:'local', name:t('srvLocal'), url:'',
                                            builtin:true, status:'local'}]).map(s => ({...s}));
-  $('srvnobt').style.display = reason === 'no-bluetooth' ? '' : 'none';
+  const noBt = $('srvnobt');
+  if(noBt){
+    const btDisabled = reason === 'bluetooth-disabled';
+    noBt.style.display = (reason === 'no-bluetooth' || btDisabled) ? '' : 'none';
+    noBt.textContent = t(btDisabled ? 'noBluetoothDisabledHint' : 'noBluetoothHint');
+  }
   $('srvNewName').value = '';
   $('srvNewUrl').value = '';
   $('srvNewToken').value = '';
@@ -756,6 +762,7 @@ async function copyToken(){
 
 function btMessage(b){
   if(!b) return '';
+  if(b.reason === 'bluetooth_disabled') return t('btDisabled');
   if(b.reason === 'off') return t('btOff');
   if(b.reason === 'no_adapter') return t('btNoAdapter');
   if(b.reason === 'denied') return t('btDenied');
@@ -767,11 +774,13 @@ function deviceErrorText(x){
   const err = x && x.error;
   if(!err) return '';
   const code = String(err);
+  if(code === 'bt_disabled') return t('btDisabled');
   if(code === 'bt_off') return t('btOff');
   if(code === 'bt_no_adapter') return t('btNoAdapter');
   if(code === 'bt_denied') return t('btDenied');
   if(code === 'bt_unavailable') return t('btUnavailable');
   // entries saved before the error codes: recognise the raw Bleak text
+  if(/disabled in settings/i.test(code)) return t('btDisabled');
   if(/Bluetooth radio is not powered|powered off/i.test(code)) return t('btOff');
   if(/No Bluetooth adapter|no adapter/i.test(code)) return t('btNoAdapter');
   if(/denied/i.test(code)) return t('btDenied');
@@ -781,6 +790,7 @@ function deviceErrorText(x){
 
 function btShort(b){
   if(!b || b.ok !== false) return '';
+  if(b.reason === 'bluetooth_disabled') return t('btShortDisabled');
   if(b.reason === 'off') return t('btShortOff');
   if(b.reason === 'no_adapter') return t('btShortNoAdapter');
   if(b.reason === 'denied') return t('btShortDenied');

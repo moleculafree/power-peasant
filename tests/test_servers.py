@@ -901,6 +901,29 @@ class RemoteScanStateTest(unittest.TestCase):
         self.assertFalse(item["scan_allowed"])
         self.assertEqual(item["scan_reason"], "no_bluetooth")
 
+    def test_bluetooth_disabled_in_settings_is_reported(self):
+        registry = [LOCAL, {"id": "pi", "name": "Pi", "url": "http://pi:8791",
+                            "enabled": True, "builtin": False, "token": "secret",
+                            "visibleDevices": [], "visibleGroups": [],
+                            "hiddenDevices": [], "hiddenGroups": []}]
+        remote_payload = {
+            "devices": [],
+            "bluetooth": {"ok": False, "reason": "bluetooth_disabled",
+                          "checked": 2.0},
+            "allow_remote_scan": True,
+        }
+        with mock.patch.object(pq, "configured_servers", return_value=registry), \
+                mock.patch.object(pq.REGISTRY, "devices", {}), \
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status",
+                                  {"ok": True, "checked": 1.0}), \
+                mock.patch.object(pq.FEDERATION, "remote",
+                                  {"pi": remote_server(remote_payload)}), \
+                mock.patch.object(pq, "about_info",
+                                  return_value={"version": "1.2.3"}):
+            item = pq.servers_payload()[1]
+        self.assertFalse(item["scan_allowed"])
+        self.assertEqual(item["scan_reason"], "bluetooth_disabled")
+
     def test_scan_allowed(self):
         item = self.payload(allow=True, bt_ok=True)
         self.assertTrue(item["scan_allowed"])
@@ -932,6 +955,22 @@ class LocalBleGateTest(unittest.TestCase):
                 mock.patch.object(pq, "about_info", return_value={"version": "1.2.3"}):
             self.assertTrue(pq.servers_payload()[0]["ble_needed"])
 
+    def test_use_bluetooth_false_disables_local_radio_and_scan(self):
+        registry = [LOCAL]
+        local_bt = {"ok": True, "reason": None, "message": None, "checked": 1.0}
+        with mock.patch.object(pq, "configured_servers", return_value=registry), \
+                mock.patch.object(pq.REGISTRY, "devices", {"AA": {"paused": False}}), \
+                mock.patch.object(pq.SCAN_SERVICE, "bt_status", local_bt), \
+                mock.patch.object(pq, "use_bluetooth", return_value=False), \
+                mock.patch.object(pq, "about_info", return_value={"version": "1.2.3"}):
+            self.assertFalse(pq.local_ble_needed())
+            item = pq.servers_payload()[0]
+        self.assertFalse(item["scan_allowed"])
+        self.assertEqual(item["scan_reason"], "bluetooth_disabled")
+        self.assertFalse(item["ble_needed"])
+        self.assertFalse(item["bluetooth"]["ok"])
+        self.assertEqual(item["bluetooth"]["reason"], "bluetooth_disabled")
+
 
 class ProbeBluetoothTest(unittest.TestCase):
     def test_failure_is_classified(self):
@@ -954,6 +993,17 @@ class ProbeBluetoothTest(unittest.TestCase):
             result = asyncio.run(pq.probe_bluetooth())
         self.assertTrue(result["ok"])
         self.assertGreater(result["checked"], 0)
+
+    def test_disabled_setting_skips_the_radio_probe(self):
+        with mock.patch.object(pq, "use_bluetooth", return_value=False), \
+                mock.patch.object(pq.BleakScanner, "discover",
+                                  new_callable=mock.AsyncMock) as discover:
+            result = asyncio.run(pq.probe_bluetooth())
+            requested = pq.request_bluetooth_probe(force=True)
+        discover.assert_not_called()
+        self.assertFalse(requested)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "bluetooth_disabled")
 
     def test_default_config_disables_remote_scan(self):
         self.assertFalse(pq.DEFAULT_CONFIG["server"]["allowRemoteScan"])

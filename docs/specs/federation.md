@@ -26,6 +26,10 @@ Host: 127.0.0.1:8791
 If the cached local Bluetooth status is unavailable, the hub schedules a
 background radio re-check. The response is returned immediately; the refreshed
 `bluetooth`/`scan_allowed` fields appear on the next dashboard poll.
+`scan_reason` is `no_permission`, `no_bluetooth`, `bluetooth_disabled` (the
+target has `server.useBluetooth: false`; no radio probe or scan is attempted)
+or `offline`. A hub with its own `server.useBluetooth: false` keeps remote
+servers usable and only disables local scanning and polling.
 
 ### Response — local hub (tokens included)
 

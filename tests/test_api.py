@@ -628,6 +628,57 @@ class ScanClearApiTest(ApiTestCase):
         self.assertEqual(data["error"], "nope")
 
 
+class UseBluetoothSettingApiTest(ApiTestCase):
+    def test_disabling_bluetooth_stops_radio_use_and_reports_reason(self):
+        pq.REGISTRY.devices["AA:BB"] = {
+            "name": "P-1", "paused": False, "connected": True,
+            "error": None, "task": None,
+        }
+        with mock.patch.object(pq.BleakScanner, "discover",
+                               new_callable=mock.AsyncMock) as discover:
+            status, saved = self.post("/api/config",
+                                      {"server": {"useBluetooth": False}})
+            self.assertEqual(status, 200)
+            self.assertFalse(saved["config"]["server"]["useBluetooth"])
+            status, data = self.get("/api/data")
+            self.assertFalse(data["bluetooth"]["ok"])
+            self.assertEqual(data["bluetooth"]["reason"], "bluetooth_disabled")
+            local = next(s for s in data["servers"] if s["id"] == "local")
+            self.assertFalse(local["scan_allowed"])
+            self.assertEqual(local["scan_reason"], "bluetooth_disabled")
+            self.assertFalse(local["ble_needed"])
+            self.assertFalse(local["bluetooth"]["ok"])
+            status, check = self.post("/api/bluetooth/check", {})
+            self.assertEqual(status, 200)
+            self.assertFalse(check["ok"])
+            self.assertEqual(check["reason"], "bluetooth_disabled")
+            status, scan = self.post("/api/scan", {"server": "local"})
+            self.assertEqual(status, 403)
+            self.assertFalse(scan["ok"])
+            self.assertEqual(scan["reason"], "bluetooth_disabled")
+            status, added = self.post("/api/devices",
+                                      {"address": "AA:BB", "server": "local"})
+            self.assertEqual(status, 403)
+            self.assertEqual(added["reason"], "bluetooth_disabled")
+        discover.assert_not_called()
+        entry = pq.REGISTRY.devices["AA:BB"]
+        self.assertFalse(entry["connected"])
+        self.assertEqual(entry["error"], "bt_disabled")
+
+    def test_enabling_bluetooth_restores_config_and_status(self):
+        status, saved = self.post("/api/config",
+                                  {"server": {"useBluetooth": False}})
+        self.assertEqual(status, 200)
+        self.assertFalse(saved["config"]["server"]["useBluetooth"])
+        status, saved = self.post("/api/config",
+                                  {"server": {"useBluetooth": True}})
+        self.assertEqual(status, 200)
+        self.assertTrue(saved["config"]["server"]["useBluetooth"])
+        status, data = self.get("/api/data")
+        self.assertTrue(data["bluetooth"]["ok"])
+        self.assertIsNone(data["bluetooth"]["reason"])
+
+
 class RemoteScanHistoryApiTest(ApiTestCase):
     """The air history is token-gated and never filtered by sharing rules."""
 

@@ -254,6 +254,7 @@ def clean_config(cfg: dict, default_config: dict, nearest_window) -> dict:
     srv["pollIntervalSec"] = num(srv, "pollIntervalSec", 0.5, 60, 2.0)
     srv["logIntervalSec"] = num(srv, "logIntervalSec", 0, 3600, 10.0)
     srv["scanDurationSec"] = num(srv, "scanDurationSec", 5.0, 30.0, 10.0)
+    srv["useBluetooth"] = bool(srv.get("useBluetooth", True))
     srv["historyHours"] = num(srv, "historyHours", 0.1, 48, 2.0)
     host = str(srv.get("host") or "127.0.0.1").strip()
     if not host or any(ch.isspace() for ch in host):

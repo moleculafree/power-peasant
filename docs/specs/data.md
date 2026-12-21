@@ -84,6 +84,7 @@ Host: 127.0.0.1:8791
     "pollIntervalSec": 2.0,
     "logIntervalSec": 10.0,
     "scanDurationSec": 10.0,
+    "useBluetooth": true,
     "historyHours": 2.0,
     "allowRemoteScan": false,
     "allowRemoteRebuild": false,
@@ -513,7 +514,11 @@ Field notes:
   balance mask; JK02 reports only the aggregate `balancingAction`, at S140/S172);
 - `ignored` is true when the address or stored name is in the local ignored set
   written by `POST /api/devices/forget`; forgotten rows stay in scan history but
-  are filtered from **Available** until explicitly added again.
+  are filtered from **Available** until explicitly added again;
+- when `server.useBluetooth` is `false`, `bluetooth` reports
+  `{"ok": false, "reason": "bluetooth_disabled", ...}` without probing the
+  radio, the local server entry has `scan_allowed: false` and
+  `scan_reason: "bluetooth_disabled"`, and `?bt=1` does not start a probe.
 
 ### Request — hub shared view
 

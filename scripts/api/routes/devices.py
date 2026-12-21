@@ -56,6 +56,11 @@ class DeviceRoutes:
                 handler._reply_error(
                     "remote batteries are added on the remote server", 400)
                 return
+            if not bool((self.get_config().get("server") or {}).get(
+                    "useBluetooth", True)):
+                handler._reply({"ok": False, "error": "bluetooth_disabled",
+                                "reason": "bluetooth_disabled"}, code=403)
+                return
             target = self.scan_target(addr)
             if not target:
                 handler._reply_error("unknown device", 404)

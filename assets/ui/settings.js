@@ -124,6 +124,8 @@ function openSettings(){
   $('cfgAxisCurrentMax').value = ax.currentMaxA ?? 100;
   $('cfgAxisSocMin').value = ax.socMinPct ?? 0;
   $('cfgAxisSocMax').value = ax.socMaxPct ?? 100;
+  $('cfgUseBluetooth').checked = srv.useBluetooth !== false;
+  syncUseBluetoothControls();
   $('cfgPoll').value = srv.pollIntervalSec ?? 2;
   $('cfgLog').value = srv.logIntervalSec ?? 10;
   $('cfgScanDur').value = srv.scanDurationSec ?? 10;
@@ -154,6 +156,20 @@ function openSettings(){
   setCfgTab(cfgTab);
   $('cfgmodal').classList.add('show');
 }
+
+function syncUseBluetoothControls(){
+  const box = $('cfgUseBluetooth');
+  if(!box) return;
+  const on = !!box.checked;
+  for(const id of ['cfgPoll', 'cfgLog', 'cfgScanDur', 'cfgAllowScan']){
+    const el = $(id);
+    if(!el) continue;
+    el.disabled = !on;
+    const row = el.closest('.field, .switchrow');
+    if(row) row.classList.toggle('disabled', !on);
+  }
+}
+if($('cfgUseBluetooth')) $('cfgUseBluetooth').addEventListener('change', syncUseBluetoothControls);
 
 function syncScanDurLabel(){
   const el = $('cfgScanDur'), out = $('cfgScanDurVal');
@@ -203,6 +219,7 @@ function settingsBody(){
     server: { pollIntervalSec: numv('cfgPoll', 2),
               logIntervalSec: numv('cfgLog', 10),
               scanDurationSec: numv('cfgScanDur', 10),
+              useBluetooth: $('cfgUseBluetooth').checked,
               historyHours: numv('cfgHist', 2),
               allowRemoteScan: $('cfgAllowScan').checked,
               allowRemoteRebuild: $('cfgAllowRebuild').checked,

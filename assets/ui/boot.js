@@ -51,7 +51,8 @@ async function maybePromptEmpty(){
   setTimeout(() => {
     if(emptyModalOpen()) return;
     if(remotes.length) openServers();
-    else if(bt.ok === false) openServers('no-bluetooth');
+    else if(bt.ok === false) openServers(bt.reason === 'bluetooth_disabled'
+      ? 'bluetooth-disabled' : 'no-bluetooth');
     else openBatteryModal();
   }, 220);
 }

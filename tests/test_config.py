@@ -124,6 +124,16 @@ class CleanConfigTest(unittest.TestCase):
             30.0,
         )
 
+    def test_use_bluetooth_defaults_on_and_can_be_disabled(self):
+        self.assertIs(self.clean({})["server"]["useBluetooth"], True)
+        self.assertIs(
+            self.clean({"server": {"useBluetooth": False}})["server"]["useBluetooth"],
+            False,
+        )
+        self.assertIs(
+            pq.DEFAULT_CONFIG["server"]["useBluetooth"], True,
+        )
+
     def test_server_bind_defaults(self):
         cfg = self.clean({})
         self.assertEqual(cfg["server"]["host"], "127.0.0.1")

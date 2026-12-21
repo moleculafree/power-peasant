@@ -389,6 +389,7 @@ SCAN_SERVICE = ScanService(
     adv_journal=ADV_JOURNAL,
     scan_duration_fn=lambda: float(
         (get_config().get("server") or {}).get("scanDurationSec") or 10.0),
+    use_bluetooth_fn=lambda: use_bluetooth(),
 )
 SCAN_LOCK = asyncio.Lock()        # one radio scan at a time (manual + background)
 CSV_LOCK = threading.Lock()   # serialises CSV appends and rebuild rewrites
@@ -541,6 +542,55 @@ def public_config() -> dict:
 def save_config(cfg: dict) -> dict:
     """Write config.json atomically and verify that the file reads back as saved."""
     return CONFIG_SERVICE.save(CONFIG_FILE, cfg, _cfg_cache)
+
+
+def use_bluetooth() -> bool:
+    """Whether the local server may touch the Bluetooth radio (`server.useBluetooth`)."""
+    return bool((get_config().get("server") or {}).get("useBluetooth", True))
+
+
+def bluetooth_disabled_status() -> dict:
+    return {"ok": False, "reason": "bluetooth_disabled",
+            "message": "Bluetooth is disabled in settings",
+            "checked": time.time()}
+
+
+def effective_bt_status() -> dict:
+    """Bluetooth status shown over HTTP: settings win over the OS adapter state."""
+    if not use_bluetooth():
+        return bluetooth_disabled_status()
+    return dict(SCAN_SERVICE.bt_status)
+
+
+def apply_bluetooth_enabled(enabled: bool) -> None:
+    """Apply a live `server.useBluetooth` change to the local BLE workers."""
+    loop = MAIN_LOOP
+    if loop is not None and loop.is_running():
+        coro = BLE.resume_all() if enabled else BLE.pause_all()
+        try:
+            asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=5)
+        except Exception as exc:
+            log_event(f"bluetooth setting apply failed: {exc}", LOG_WARNING)
+        return
+    if not enabled:
+        with LOCK:
+            for entry in REGISTRY.devices.values():
+                task = entry.get("task")
+                entry["task"] = None
+                entry.update(connected=False, error="bt_disabled",
+                             error_detail=None)
+                if task is not None and not task.done():
+                    task.cancel()
+
+
+def apply_config_change(previous, cfg) -> None:
+    """React to settings that apply immediately without an app restart."""
+    if not isinstance(previous, dict) or not isinstance(cfg, dict):
+        return
+    before = bool((previous.get("server") or {}).get("useBluetooth", True))
+    after = bool((cfg.get("server") or {}).get("useBluetooth", True))
+    if before != after:
+        apply_bluetooth_enabled(after)
 
 
 
@@ -3726,7 +3776,14 @@ def servers_payload(include_secret: bool = False) -> list:
             bound_host = BOUND_HOST or cfg_server.get("host") or "127.0.0.1"
             bound_port = int(BOUND_PORT or cfg_server.get("port") or 8791)
             local_token = bool(cfg_server.get("token"))
-            bt_ok = SCAN_SERVICE.bt_status.get("ok") is not False
+            bt_status = effective_bt_status()
+            bt_ok = bt_status.get("ok") is not False
+            if bt_status.get("reason") == "bluetooth_disabled":
+                scan_reason = "bluetooth_disabled"
+            elif bt_ok:
+                scan_reason = ""
+            else:
+                scan_reason = "no_bluetooth"
             item.update(name=local_name, status="local", error=None, checked=now,
                         host=bound_host, port=bound_port,
                         devices=max(0, len(REGISTRY.devices) - len(hidden_items)),
@@ -3735,10 +3792,10 @@ def servers_payload(include_secret: bool = False) -> list:
                         groups_shown=sum(1 for g in GROUPS_SERVICE.groups if not g.get("hidden")),
                         groups_total=len(GROUPS_SERVICE.groups),
                         scan_ts=SCAN_SERVICE.scan.get("ts") or 0,
-                        bluetooth=dict(SCAN_SERVICE.bt_status), has_token=local_token,
+                        bluetooth=bt_status, has_token=local_token,
                         ble_needed=local_ble_needed(),
                         scan_allowed=bt_ok,
-                        scan_reason="" if bt_ok else "no_bluetooth",
+                        scan_reason=scan_reason,
                         version=about_info().get("version"))
         else:
             st = FEDERATION.remote.get(srv["id"]) or {}
@@ -3757,6 +3814,8 @@ def servers_payload(include_secret: bool = False) -> list:
                 scan_reason = "offline"
             elif not payload.get("allow_remote_scan"):
                 scan_reason = "no_permission"
+            elif remote_bt.get("reason") == "bluetooth_disabled":
+                scan_reason = "bluetooth_disabled"
             elif remote_bt.get("ok") is False:
                 scan_reason = "no_bluetooth"
             else:
@@ -4013,6 +4072,8 @@ def _device_error(exc) -> str:
 
 async def probe_bluetooth() -> dict:
     """Short radio probe used on first run; does not touch the scan history."""
+    if not use_bluetooth():
+        return bluetooth_disabled_status()
     async with SCAN_LOCK:
         try:
             await BleakScanner.discover(timeout=1.5, return_adv=False)
@@ -4031,6 +4092,8 @@ async def probe_bluetooth() -> dict:
 
 def mark_bluetooth_ok() -> None:
     """A successful BLE connection proves the local radio is working."""
+    if not use_bluetooth():
+        return
     with LOCK:
         if SCAN_SERVICE.bt_status.get("ok") is not True:
             SCAN_SERVICE.bt_status.update(ok=True, reason=None, message=None,
@@ -4040,6 +4103,8 @@ def mark_bluetooth_ok() -> None:
 def local_ble_needed() -> bool:
     """Whether this process needs its own radio: at least one unpaused local
     battery.  A hub that only aggregates remote servers never probes BLE."""
+    if not use_bluetooth():
+        return False
     with LOCK:
         return any(not entry.get("paused")
                    for entry in REGISTRY.devices.values())
@@ -4058,6 +4123,8 @@ def request_bluetooth_probe(force: bool = False) -> bool:
     probe so the app neither slows down nor keeps re-prompting the user.
     """
     now = time.time()
+    if not use_bluetooth():
+        return False
     with _BT_PROBE_LOCK:
         if _BT_PROBE["running"]:
             return False
@@ -4114,6 +4181,8 @@ def _bluetooth_radio_state(radios, radio_kind, radio_state) -> str:
 
 def apply_radio_state(state: str, previous: str | None) -> bool:
     """Update SCAN_SERVICE.bt_status from an OS radio state; return True to request a probe."""
+    if not use_bluetooth():
+        return False
     if state == "on":
         return previous != "on" and SCAN_SERVICE.bt_status.get("ok") is not True
     reason = _RADIO_REASONS.get(state, "unavailable")
@@ -4151,7 +4220,7 @@ async def bluetooth_radio_watch():
         try:
             # Remote-only hubs have no local batteries: do not touch the local
             # Bluetooth stack (and do not report a missing adapter).
-            if not local_ble_needed():
+            if not use_bluetooth() or not local_ble_needed():
                 last = None
                 await asyncio.sleep(5.0)
                 continue
@@ -4278,15 +4347,22 @@ async def resume_device(addr: str) -> bool:
         e = REGISTRY.devices.get(addr)
         if not e:
             return False
-        e.update(paused=False, connected=False, error="starting", error_detail=None)
-        task = e.get("task")
-        if task and not task.done():
-            return True
-        name = e.get("name") or addr
-        task = asyncio.create_task(worker(addr, name))
-        e["task"] = task
+        enabled = use_bluetooth()
+        e.update(paused=False, connected=False,
+                 error="starting" if enabled else "bt_disabled", error_detail=None)
+        if enabled:
+            task = e.get("task")
+            if task and not task.done():
+                return True
+            name = e.get("name") or addr
+            task = asyncio.create_task(worker(addr, name))
+            e["task"] = task
     save_known_devices(force=True)
-    log_event(f"{e.get('name') or addr}: monitoring resumed")
+    if enabled:
+        log_event(f"{e.get('name') or addr}: monitoring resumed")
+    else:
+        log_event(f"{e.get('name') or addr}: monitoring waiting for Bluetooth",
+                  LOG_MISC)
     return True
 
 
@@ -4357,6 +4433,7 @@ META_ROUTES = MetaRoutes(
     config_lock=CONFIG_LOCK,
     log_event=lambda message, level: log_event(message, level),
     log_misc=LOG_MISC,
+    after_save=lambda previous, cfg: apply_config_change(previous, cfg),
 )
 
 
@@ -4426,7 +4503,7 @@ GROUP_ROUTES = GroupRoutes(
 
 
 SERVER_ROUTES = ServerRoutes(
-    bt_status=lambda: SCAN_SERVICE.bt_status,
+    bt_status=lambda: effective_bt_status(),
     request_bluetooth_probe=lambda force=False: request_bluetooth_probe(force),
     get_config=lambda: get_config(),
     servers_payload=lambda include_secret=False: servers_payload(include_secret=include_secret),
@@ -4507,7 +4584,7 @@ SCAN_ROUTES = ScanRoutes(
     remote_visibility=lambda: remote_visibility(),
     visibility_parts=lambda value: _visibility_parts(value),
     remote_added=lambda *a, **k: _remote_added(*a, **k),
-    bt_status=lambda: SCAN_SERVICE.bt_status,
+    bt_status=lambda: effective_bt_status(),
     scan_service=SCAN_SERVICE,
     save_seen=lambda force=False: save_seen(force=force),
     scan_seen_rows=lambda: scan_seen_rows(),
@@ -4665,7 +4742,7 @@ HISTORY_ROUTES = HistoryRoutes(
     scan_air_items=lambda: scan_air_items(),
     ignored=lambda: REGISTRY.ignored,
     scan_seen_rows=lambda: scan_seen_rows(),
-    bt_status=lambda: SCAN_SERVICE.bt_status,
+    bt_status=lambda: effective_bt_status(),
     request_bluetooth_probe=lambda force=False: request_bluetooth_probe(force),
     merged_scan=lambda *a, **k: merged_scan(*a, **k),
     get_config=lambda: get_config(),

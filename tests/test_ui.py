@@ -918,6 +918,28 @@ class TranslationsTest(unittest.TestCase):
         self.assertIn("secShort", label_body)
         self.assertIn(".sliderrow", CSS)
 
+    def test_use_bluetooth_switch_is_wired_and_dims_ble_fields(self):
+        self.assertIn('id="cfgUseBluetooth"', HTML)
+        self.assertIn('data-i18n="useBluetooth"', HTML)
+        open_settings = function_body("openSettings")
+        self.assertIn("$('cfgUseBluetooth').checked = srv.useBluetooth !== false",
+                      open_settings)
+        self.assertIn("syncUseBluetoothControls()", open_settings)
+        self.assertIn("useBluetooth: $('cfgUseBluetooth').checked",
+                      function_body("settingsBody"))
+        dim = function_body("syncUseBluetoothControls")
+        for field in ("cfgPoll", "cfgLog", "cfgScanDur", "cfgAllowScan"):
+            self.assertIn(field, dim)
+        self.assertIn("el.disabled = !on", dim)
+        for code, table in I18N.items():
+            for key in ("useBluetooth", "useBluetoothHint", "btDisabled",
+                        "btShortDisabled", "scanNoBluetoothDisabled",
+                        "noBluetoothDisabledHint"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+                self.assertTrue(str(table[key]).strip(), f"{key} blank in {code}")
+        for marker in ("bluetooth_disabled", "bt_disabled", "bluetooth-disabled"):
+            self.assertIn(marker, APP_JS)
+
     def test_translations_are_loaded_from_files(self):
         self.assertIn("const STR = { uk:{}, en:{}, de:{} };", HTML)
         self.assertIn("const LANG_CODES = ['uk', 'en', 'de'];", HTML)

@@ -120,6 +120,9 @@ class ScanRoutes:
             handler._reply_error(str(exc), 400)
 
     def bluetooth_check(self, handler):
+        if not self._bluetooth_enabled():
+            handler._reply(self.bt_status())
+            return
         loop = self.main_loop()
         if loop is None:
             handler._reply_error("not ready", 503)
@@ -132,10 +135,6 @@ class ScanRoutes:
             handler._reply_error(str(exc), 502)
 
     def scan(self, handler):
-        loop = self.main_loop()
-        if loop is None:
-            handler._reply_error("not ready", 503)
-            return
         if not handler._is_local() and not bool(
                 (self.get_config().get("server") or {}).get("allowRemoteScan")):
             handler._reply({"ok": False,
@@ -162,7 +161,10 @@ class ScanRoutes:
             for srv in candidates:
                 sid = srv["id"]
                 if sid == "local":
-                    targets.append(srv)
+                    if self._bluetooth_enabled():
+                        targets.append(srv)
+                    else:
+                        denied.append((sid, "bluetooth_disabled"))
                     continue
                 st = self.federation.remote.get(sid) or {}
                 payload = st.get("data") or {}
@@ -171,6 +173,8 @@ class ScanRoutes:
                     denied.append((sid, "offline"))
                 elif not payload.get("allow_remote_scan"):
                     denied.append((sid, "no_permission"))
+                elif bt.get("reason") == "bluetooth_disabled":
+                    denied.append((sid, "bluetooth_disabled"))
                 elif bt.get("ok") is False:
                     denied.append((sid, "no_bluetooth"))
                 else:
@@ -184,6 +188,10 @@ class ScanRoutes:
                 reason = denied[0][1] if denied else "no servers"
                 handler._reply({"ok": False, "error": reason,
                                 "reason": reason}, code=502)
+                return
+            loop = self.main_loop()
+            if loop is None:
+                handler._reply_error("not ready", 503)
                 return
             jobs, results, errors, count = [], {}, [], 0
 
@@ -266,15 +274,16 @@ class ScanRoutes:
             if not ok:
                 for r in results.values():
                     if r.get("error") in ("no_permission", "no_bluetooth",
-                                          "offline"):
+                                          "bluetooth_disabled", "offline"):
                         fail_reason = r["error"]
                         break
             bt_status = self.bt_status()
             if (not ok and "local" in results
                     and not results["local"].get("ok")
                     and bt_status.get("ok") is False):
-                handler._reply({"ok": False, "error": "no_bluetooth",
-                                "reason": "no_bluetooth",
+                reason = bt_status.get("reason") or "no_bluetooth"
+                handler._reply({"ok": False, "error": reason,
+                                "reason": reason,
                                 "servers": results, "errors": errors},
                                code=502)
                 return
@@ -285,12 +294,17 @@ class ScanRoutes:
                 body["error"] = fail_reason
             handler._reply(body, code=200 if ok else 502)
         except Exception as exc:
-            reason = ("no_bluetooth" if self.bt_status().get("ok") is False
-                      else None)
+            bt_status = self.bt_status()
+            reason = (bt_status.get("reason") or "no_bluetooth"
+                      if bt_status.get("ok") is False else None)
             body = {"ok": False, "error": str(exc)}
             if reason:
                 body["reason"] = reason
             handler._reply(body, code=502)
+
+    def _bluetooth_enabled(self) -> bool:
+        """`server.useBluetooth`: local radio use can be disabled in settings."""
+        return bool((self.get_config().get("server") or {}).get("useBluetooth", True))
 
     def clear(self, handler):
         if not handler._is_local() and not bool(
