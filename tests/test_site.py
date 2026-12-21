@@ -91,10 +91,10 @@ class LandingPageTest(unittest.TestCase):
             "test -f _site/index.html",
             "test -f _site/install.sh",
             "test -f _site/policy/index.html",
-            "uses: actions/configure-pages@v5",
-            "uses: actions/upload-pages-artifact@v3",
+            "uses: actions/configure-pages@v6",
+            "uses: actions/upload-pages-artifact@v5",
             "path: _site",
-            "uses: actions/deploy-pages@v4",
+            "uses: actions/deploy-pages@v5",
         ):
             self.assertIn(needle, workflow)
         self.assertFalse((ROOT / "index.html").exists())
