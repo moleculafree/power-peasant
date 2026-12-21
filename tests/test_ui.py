@@ -1045,6 +1045,58 @@ class TraySettingsUiTest(unittest.TestCase):
         self.assertEqual(I18N["uk"]["tabData"], "Графік")
 
 
+class SettingsTabsLayoutTest(unittest.TestCase):
+    def panel(self, name):
+        match = re.search(
+            rf'<section[^>]*data-panel="{name}"[^>]*>(.*?)</section>', INDEX, re.S)
+        self.assertIsNotNone(match, f"panel {name} missing")
+        return match.group(1)
+
+    def test_tabs_are_split_into_general_local_and_remote(self):
+        self.assertEqual(
+            re.findall(r'data-tab="([^"]+)"', INDEX),
+            ["server", "local", "remote", "storage", "cells", "colors"],
+        )
+        for code, table in I18N.items():
+            for key in ("tabGeneral", "tabLocalServer", "tabRemoteServers"):
+                self.assertTrue(str(table.get(key, "")).strip(),
+                                f"{key} missing in {code}")
+        self.assertEqual(I18N["uk"]["tabGeneral"], "Загальне")
+        self.assertEqual(I18N["uk"]["tabLocalServer"], "Локальний сервер")
+        self.assertEqual(I18N["uk"]["tabRemoteServers"], "Віддалені сервери")
+        self.assertEqual(I18N["en"]["tabGeneral"], "General")
+        self.assertEqual(I18N["de"]["tabGeneral"], "Allgemein")
+
+    def test_general_panel_keeps_only_tray_and_window(self):
+        general = self.panel("server")
+        for cid in ("cfgLazyWindow", "cfgCloseToTray", "cfgTraySoc",
+                    "cfgTrayState"):
+            self.assertIn(f'id="{cid}"', general)
+        for cid in ("cfgUseBluetooth", "cfgPoll", "cfgRemotePoll",
+                    "cfgAllowScan", "cfgMerge"):
+            self.assertNotIn(f'id="{cid}"', general)
+
+    def test_local_server_panel_holds_local_radio_and_network_settings(self):
+        local = self.panel("local")
+        for cid in ("cfgUseBluetooth", "cfgPoll", "cfgLog", "cfgScanDur",
+                    "cfgHist", "cfgAllowScan", "cfgAllowRebuild"):
+            self.assertIn(f'id="{cid}"', local)
+        self.assertIn('data-i18n="secNetworkAccess"', local)
+        for cid in ("cfgRemotePoll", "cfgAutoSync", "cfgAutoScan", "cfgMerge",
+                    "cfgTraySoc"):
+            self.assertNotIn(f'id="{cid}"', local)
+
+    def test_remote_servers_panel_holds_remote_sync_and_merge_settings(self):
+        remote = self.panel("remote")
+        for cid in ("cfgRemotePoll", "cfgAutoSync", "cfgSyncInterval",
+                    "cfgBackfillDays", "cfgAutoScan", "cfgMerge"):
+            self.assertIn(f'id="{cid}"', remote)
+        self.assertIn('data-i18n="secRemoteServers"', remote)
+        for cid in ("cfgUseBluetooth", "cfgPoll", "cfgScanDur",
+                    "cfgAllowScan", "cfgAllowRebuild", "cfgTraySoc"):
+            self.assertNotIn(f'id="{cid}"', remote)
+
+
 class SettingsTooltipUiTest(unittest.TestCase):
     def test_every_settings_hint_is_wired_and_localised(self):
         keys = (

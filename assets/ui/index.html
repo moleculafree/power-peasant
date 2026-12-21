@@ -510,7 +510,9 @@
     </div>
     <div class="cfgwrap">
       <nav class="cfgnav" id="cfgnav">
-        <button type="button" class="cfg-tab on" data-tab="server" data-i18n="secServer">Сервер</button>
+        <button type="button" class="cfg-tab on" data-tab="server" data-i18n="tabGeneral">Загальне</button>
+        <button type="button" class="cfg-tab" data-tab="local" data-i18n="tabLocalServer">Локальний сервер</button>
+        <button type="button" class="cfg-tab" data-tab="remote" data-i18n="tabRemoteServers">Віддалені сервери</button>
         <button type="button" class="cfg-tab" data-tab="storage" data-i18n="secStorage">Сховище</button>
         <button type="button" class="cfg-tab" data-tab="cells" data-i18n="tabData">Графік</button>
         <button type="button" class="cfg-tab" data-tab="colors" data-i18n="secColors">Кольори</button>
@@ -566,6 +568,9 @@
             <span class="switch" aria-hidden="true"></span>
             <span data-i18n="trayShowState">Показувати стан групи/батареї</span></label>
 
+          </section>
+
+        <section class="cfggrid cfgpanel" data-panel="local">
           <div class="sec" data-i18n="secLocalServer">Локальний сервер</div>
           <label class="switchrow full" data-i18n-title="useBluetoothHint" title="Якщо вимкнено, застосунок не сканує й не опитує батареї через Bluetooth, навіть коли адаптер увімкнено в системі. Зміна діє одразу."><input type="checkbox" id="cfgUseBluetooth">
             <span class="switch" aria-hidden="true"></span>
@@ -588,6 +593,9 @@
             <span class="switch" aria-hidden="true"></span>
             <span data-i18n="allowRemoteRebuild">Дозволити запити на перерахунок історії з інших пристроїв</span></label>
 
+        </section>
+
+        <section class="cfggrid cfgpanel" data-panel="remote">
           <div class="sec" data-i18n="secRemoteServers">Віддалені сервери</div>
           <div class="sec sub" data-i18n="secRemoteLink">Зв'язок</div>
           <div class="field full" data-i18n-title="srvRemotePollHint" title="Як часто хаб перевіряє віддалені сервери та оновлює live-дані. Не впливає на інтервал архіву."><label data-i18n="srvRemotePoll">Опитування віддалених серверів, с</label><input type="number" step="0.5" min="1" max="30" id="cfgRemotePoll"></div>

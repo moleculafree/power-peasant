@@ -119,12 +119,12 @@ Open **http://127.0.0.1:8791/**
 > **unloads** it together with WebView2 (all `msedgewebview2.exe` processes are
 > released), while monitoring, history and synchronisation keep running in the
 > light tray process; the dashboard reopens from the tray icon. The **Unload the
-> window when closed** switch in **Settings → Server → Tray and window** turns
+> window when closed** switch in **Settings → General → Tray and window** turns
 > this off — the window then only hides, and **Keep running in the tray when the
 > window is closed** decides whether closing quits the app. Double-click the tray
 > icon to open the dashboard, or right-click it for the menu: open the dashboard,
 > settings, the project page, donations, or quit the app (the two separators
-> group navigation, links and exit). The **Settings → Server → Tray and window**
+> group navigation, links and exit). The **Settings → General → Tray and window**
 > block can add the selected group/battery SOC and state to the tray tooltip.
 >
 > Several `msedgewebview2.exe` processes in Task Manager are the standard
@@ -176,7 +176,7 @@ button (in the scan dialog and in **＋ Battery**) scans the selected server's r
 opening either dialog also refreshes a stale scan. In **＋ Battery**, the search box
 filters the available list by name or MAC; it does not trigger a scan. Scanning is
 local by default; a remote server can be scanned only when its owner enabled
-**Settings → Server → Local server → Network access → Allow scan requests from other devices** and its Bluetooth adapter is
+**Settings → Local server → Network access → Allow scan requests from other devices** and its Bluetooth adapter is
 available. Remote entries that cannot be scanned are disabled in the server selector.
 An explicit remote scan returns that server's radio results, so they appear in the
 **In air** table even when the owner has not shared them; the table also shows
@@ -254,7 +254,7 @@ another port).
 ### One battery seen from several servers
 
 If the same BMS is visible locally and through a remote server, enable **☰ → Settings →
-Device data → Merge the same battery seen on several servers**. The data layer resolves
+Remote servers → Device data → Merge the same battery seen on several servers**. The data layer resolves
 both ids to one canonical BLE address:
 
 - live/static values come from the local source while it is fresh; a remote source is the
@@ -296,7 +296,7 @@ both ids to one canonical BLE address:
 - the local server is always the first registry entry and cannot be removed.
 
 `servers.pollIntervalSec` controls how often remote servers are polled; it is also
-available in **Settings → Server → Remote servers → Connection → Remote servers poll**. The local bind address is
+available in **Settings → Remote servers → Connection → Remote servers poll**. The local bind address is
 read from `server.host` / `server.port` in `data/config.json` (default
 `127.0.0.1:8791`) and can be overridden with `--host` / `--port`. Remote servers must
 be reachable from the hub; they need no CORS configuration because the hub talks to
@@ -354,7 +354,7 @@ files are not changed; a legacy `remote_history.db` is migrated into the shared
 file on startup.
 
 - after a reconnect the hub fills the missed measurement period automatically;
-  **Settings → Server → Remote servers** controls this with **Automatically sync
+  **Settings → Remote servers** controls this with **Automatically sync
   measurement history** and the number of days (default: on, 30);
 - older owners without `/api/history/rows` (Android 0.1.15) are read through
   their chart API; the hub retries the rows route later, so a phone update is
