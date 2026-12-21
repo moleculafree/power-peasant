@@ -13,7 +13,7 @@ scripts/
     pq.py              Power Queen / Redodo / LiTime driver
     jbd.py             JBD / Jiabaida driver (DD A5, read-only subset)
     jk.py              JK / Jikong BLE JK02 driver (read-only subset)
-    bluetti.py         BLUETTI power stations (recognition-only, no data decoding)
+    bluetti.py         BLUETTI power stations (recognition + read-only Modbus codec)
 ```
 
 ## Driver contract
