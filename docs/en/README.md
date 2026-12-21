@@ -459,7 +459,7 @@ on first start and is not part of the template.
 | `ui.hiddenDevices` | local batteries hidden from the dashboard; they keep being monitored and counted in groups |
 | `server.pollIntervalSec` | BLE poll interval (after restart) |
 | `server.logIntervalSec` | CSV row interval; `0` disables periodic logging (after restart) |
-| `server.scanDurationSec` | radio scan duration, s (2..30, default 8; applies immediately; manual/hub scans pause polling until done) |
+| `server.scanDurationSec` | radio scan duration, s (5..30, default 10; applies immediately; manual/hub scans pause polling until done) |
 | `server.historyHours` | history preloaded on start |
 | `server.host` / `server.port` | local HTTP bind address (default `127.0.0.1:8791`); `--host`/`--port` override |
 | `server.token` | access token for API requests from other hosts; auto-generated on first start |

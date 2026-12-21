@@ -191,11 +191,11 @@ class ScanLockTest(unittest.IsolatedAsyncioTestCase):
             seen.append((timeout, pq.SCAN_SERVICE.manual_scan_active()))
             return _discover_result()
 
-        with mock.patch.object(pq.SCAN_SERVICE, "_scan_duration_fn", lambda: 4.5), \
+        with mock.patch.object(pq.SCAN_SERVICE, "_scan_duration_fn", lambda: 7.5), \
                 mock.patch.object(pq.BleakScanner, "discover", fake), \
                 mock.patch.object(pq, "save_seen"):
             await pq.SCAN_SERVICE.scan_all(pause_polling=True)
-        self.assertEqual(seen, [(4.5, True)])
+        self.assertEqual(seen, [(7.5, True)])
         self.assertFalse(pq.SCAN_SERVICE.manual_scan_active())
 
     async def test_background_scan_does_not_pause_polling(self):

@@ -83,7 +83,7 @@ Host: 127.0.0.1:8791
     "port": 8791,
     "pollIntervalSec": 2.0,
     "logIntervalSec": 10.0,
-    "scanDurationSec": 8.0,
+    "scanDurationSec": 10.0,
     "historyHours": 2.0,
     "allowRemoteScan": false,
     "allowRemoteRebuild": false,

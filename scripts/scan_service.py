@@ -91,18 +91,18 @@ class ScanService:
         self._visibility_fn = visibility_fn
         self._visibility_parts_fn = visibility_parts_fn
         self._registry = protocol_registry
-        self._scan_duration_fn = scan_duration_fn or (lambda: 8.0)
+        self._scan_duration_fn = scan_duration_fn or (lambda: 10.0)
         self._manual_scan_active = False
 
     def scan_duration(self) -> float:
-        """Configured radio scan duration, clamped to the desktop 2..30 s range."""
+        """Configured radio scan duration, clamped to the desktop 5..30 s range."""
         try:
             value = float(self._scan_duration_fn())
         except (TypeError, ValueError):
-            value = 8.0
+            value = 10.0
         if value != value or value in (float("inf"), float("-inf")):
-            value = 8.0
-        return max(2.0, min(30.0, value))
+            value = 10.0
+        return max(5.0, min(30.0, value))
 
     def manual_scan_active(self) -> bool:
         return self._manual_scan_active

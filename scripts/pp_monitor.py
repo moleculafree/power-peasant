@@ -388,7 +388,7 @@ SCAN_SERVICE = ScanService(
     scan_all_fn=lambda: scan_all(),
     adv_journal=ADV_JOURNAL,
     scan_duration_fn=lambda: float(
-        (get_config().get("server") or {}).get("scanDurationSec") or 8.0),
+        (get_config().get("server") or {}).get("scanDurationSec") or 10.0),
 )
 SCAN_LOCK = asyncio.Lock()        # one radio scan at a time (manual + background)
 CSV_LOCK = threading.Lock()   # serialises CSV appends and rebuild rewrites
