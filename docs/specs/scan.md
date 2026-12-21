@@ -100,6 +100,7 @@ to `local`.
           "in_air": true,
           "bms": true,
           "supported": true,
+          "encrypted": false,
           "protocol": "pq",
           "protocol_label": "PQ",
           "bms_version": "1.4.0",
@@ -165,6 +166,10 @@ Scan item fields:
   `protocol: null`, `supported: false` and are probed by service UUID when the
   API user calls `POST /api/devices`; the dashboard itself only offers Connect
   when `protocol` is set and `supported !== false` (`supportsData`).
+- `encrypted` is `true` when the matched driver's `encryption_hint(adv)`
+  recognises an encrypted advertisement marker (BLUETTI `BLUETTE` / `BLUETTF`
+  manufacturer data); the dashboard shows it as a lock icon. It is a hint only:
+  the BLUETTI link still decides via the runtime `2A 2A 01` challenge.
 
 ---
 
@@ -272,6 +277,7 @@ Host: 127.0.0.1:8791
       "in_air": true,
       "bms": true,
       "supported": true,
+      "encrypted": false,
       "protocol": "pq",
       "protocol_label": "PQ",
       "bms_version": "1.4.0",
@@ -315,7 +321,9 @@ Notes:
 - `bms` is true when the name matches a driver or an advertised service belongs
   to a driver; `supported` is true only when `protocol` resolves to a driver
   whose `can_probe(name)` accepts the model (`bms: true, supported: false`
-  covers V1 BLUETTI names and unknown-name service candidates).
+  covers V1 BLUETTI names and unknown-name service candidates); `encrypted`
+  mirrors the scan item's encrypted-link hint (also derived from stored
+  `manufacturer_data` for older history rows).
 
 ## Raw advertisement data
 
