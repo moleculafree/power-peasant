@@ -6,6 +6,7 @@ global aliases working while the rest of the application is migrated.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -63,7 +64,7 @@ class ScanService:
                  protocol_registry=registry, storage_meta_get=None,
                  storage_meta_set=None, seen_file=None, save_interval=20.0,
                  lock=None, bt_failure=None, show_all=None, scan_lock=None,
-                 scan_all_fn=None, adv_journal=None):
+                 scan_all_fn=None, adv_journal=None, scan_duration_fn=None):
         self.scan = {"ts": 0.0, "items": []}
         self.seen: dict[str, dict] = {}
         self.bt_status = {"ok": None, "reason": None, "message": None,
@@ -90,6 +91,26 @@ class ScanService:
         self._visibility_fn = visibility_fn
         self._visibility_parts_fn = visibility_parts_fn
         self._registry = protocol_registry
+        self._scan_duration_fn = scan_duration_fn or (lambda: 8.0)
+        self._manual_scan_active = False
+
+    def scan_duration(self) -> float:
+        """Configured radio scan duration, clamped to the desktop 2..30 s range."""
+        try:
+            value = float(self._scan_duration_fn())
+        except (TypeError, ValueError):
+            value = 8.0
+        if value != value or value in (float("inf"), float("-inf")):
+            value = 8.0
+        return max(2.0, min(30.0, value))
+
+    def manual_scan_active(self) -> bool:
+        return self._manual_scan_active
+
+    async def wait_manual_scan_done(self) -> None:
+        """Suspend polling until an active manual/hub radio scan finishes."""
+        while self._manual_scan_active:
+            await asyncio.sleep(0.05)
 
     def load_seen(self) -> None:
         data = self._storage_meta_get("seen")
@@ -305,15 +326,20 @@ class ScanService:
         return {"ts": ts, "items": items, "seen": seen,
                 "seen_total": seen_total}
 
-    async def scan_all(self) -> list:
-        """One radio scan; remembers everything seen so the UI can show it."""
+    async def scan_all(self, pause_polling: bool = False) -> list:
+        """One radio scan; remembers everything seen so the UI can show it.
+
+        ``pause_polling`` is set by manual/HTTP-hub scans so active BLE workers
+        wait for the radio scan to finish and then poll immediately; background
+        rediscovery leaves polling running.
+        """
         lock = (self._scan_lock() if callable(self._scan_lock)
                 else self._scan_lock)
         async with lock:
             if (self.scan["items"]
                     and time.time() - self.scan["ts"] < self.min_gap):
                 return list(self.scan["items"])
-            return await self.scan_once()
+            return await self.scan_once(pause_polling=pause_polling)
 
     def _record_adv(self, item: dict, ts: float) -> None:
         """Journal a changed advertisement payload; identical scans are dropped."""
@@ -330,16 +356,24 @@ class ScanService:
         self._adv_sig[addr] = sig
         self._adv_journal.append(item, ts)
 
-    async def scan_once(self) -> list:
+    async def scan_once(self, pause_polling: bool = False) -> list:
         """Radio scan without locking; call it through scan_all()."""
+        duration = self.scan_duration()
+        if pause_polling:
+            self._manual_scan_active = True
         try:
-            found = await BleakScanner.discover(timeout=8, return_adv=True)
-        except Exception as exc:
-            reason, message = self._bt_failure(exc)
-            with self._lock:
-                self.bt_status.update(ok=False, reason=reason,
-                                      message=message, checked=time.time())
-            raise
+            try:
+                found = await BleakScanner.discover(
+                    timeout=duration, return_adv=True)
+            except Exception as exc:
+                reason, message = self._bt_failure(exc)
+                with self._lock:
+                    self.bt_status.update(ok=False, reason=reason,
+                                          message=message, checked=time.time())
+                raise
+        finally:
+            if pause_polling:
+                self._manual_scan_active = False
         with self._lock:
             self.bt_status.update(ok=True, reason=None, message=None,
                                   checked=time.time())

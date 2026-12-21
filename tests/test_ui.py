@@ -865,9 +865,24 @@ class TranslationsTest(unittest.TestCase):
 
     def test_scan_icon_and_encrypted_labels_are_localised(self):
         for code, table in I18N.items():
-            for key in ("encryptedHint", "signalStrength"):
+            for key in ("encryptedHint", "signalStrength", "srvScanDuration",
+                        "srvScanDurationHint"):
                 self.assertIn(key, table, f"{key} missing in {code}")
                 self.assertTrue(str(table[key]).strip(), f"{key} blank in {code}")
+
+    def test_scan_duration_slider_is_wired(self):
+        self.assertIn('type="range"', HTML)
+        self.assertIn('id="cfgScanDur"', HTML)
+        self.assertIn('min="2" max="30" step="1"', HTML)
+        body = function_body("settingsBody")
+        self.assertIn("scanDurationSec: numv('cfgScanDur', 8)", body)
+        open_settings = function_body("openSettings")
+        self.assertIn("$('cfgScanDur').value = srv.scanDurationSec ?? 8", open_settings)
+        self.assertIn("syncScanDurLabel()", open_settings)
+        label_body = function_body("syncScanDurLabel")
+        self.assertIn("cfgScanDurVal", label_body)
+        self.assertIn("secShort", label_body)
+        self.assertIn(".sliderrow", CSS)
 
     def test_translations_are_loaded_from_files(self):
         self.assertIn("const STR = { uk:{}, en:{}, de:{} };", HTML)

@@ -126,6 +126,8 @@ function openSettings(){
   $('cfgAxisSocMax').value = ax.socMaxPct ?? 100;
   $('cfgPoll').value = srv.pollIntervalSec ?? 2;
   $('cfgLog').value = srv.logIntervalSec ?? 10;
+  $('cfgScanDur').value = srv.scanDurationSec ?? 8;
+  syncScanDurLabel();
   $('cfgHist').value = srv.historyHours ?? 2;
   $('cfgRemotePoll').value = (cfg && cfg.servers && cfg.servers.pollIntervalSec) ?? 2;
   const net = (cfg && cfg.servers) || {};
@@ -152,6 +154,12 @@ function openSettings(){
   setCfgTab(cfgTab);
   $('cfgmodal').classList.add('show');
 }
+
+function syncScanDurLabel(){
+  const el = $('cfgScanDur'), out = $('cfgScanDurVal');
+  if(el && out) out.textContent = `${el.value} ${t('secShort')}`;
+}
+if($('cfgScanDur')) $('cfgScanDur').addEventListener('input', syncScanDurLabel);
 
 function numv(id, fallback){
   const v = parseFloat($(id).value);
@@ -194,6 +202,7 @@ function settingsBody(){
     },
     server: { pollIntervalSec: numv('cfgPoll', 2),
               logIntervalSec: numv('cfgLog', 10),
+              scanDurationSec: numv('cfgScanDur', 8),
               historyHours: numv('cfgHist', 2),
               allowRemoteScan: $('cfgAllowScan').checked,
               allowRemoteRebuild: $('cfgAllowRebuild').checked,

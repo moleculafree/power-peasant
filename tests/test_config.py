@@ -114,6 +114,15 @@ class CleanConfigTest(unittest.TestCase):
         cfg = self.clean({"server": {"pollIntervalSec": 0.1, "historyHours": 999}})
         self.assertEqual(cfg["server"]["pollIntervalSec"], 0.5)
         self.assertEqual(cfg["server"]["historyHours"], 48)
+        self.assertEqual(self.clean({})["server"]["scanDurationSec"], 8.0)
+        self.assertEqual(
+            self.clean({"server": {"scanDurationSec": 1}})["server"]["scanDurationSec"],
+            2.0,
+        )
+        self.assertEqual(
+            self.clean({"server": {"scanDurationSec": 99}})["server"]["scanDurationSec"],
+            30.0,
+        )
 
     def test_server_bind_defaults(self):
         cfg = self.clean({})

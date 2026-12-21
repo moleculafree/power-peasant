@@ -98,6 +98,7 @@ class BleService:
                     self.app.log_event(f'{label}: connected via {via} ({addr}, {protocol.label})')
                     fails = 0
                     while client.is_connected:
+                        await self.app.SCAN_SERVICE.wait_manual_scan_done()
                         with self.app.LOCK:
                             paused = bool((self.app.REGISTRY.devices.get(addr) or {}).get('paused'))
                         if paused:
@@ -139,6 +140,9 @@ class BleService:
                             fails = 0
                             await self.app.asyncio.sleep(self.app.POLL_INTERVAL * self.app.random.uniform(0.9, 1.1))
                         else:
+                            if self.app.SCAN_SERVICE.manual_scan_active():
+                                await self.app.SCAN_SERVICE.wait_manual_scan_done()
+                                continue
                             fails += 1
                             self.app.set_entry(addr, error='no/short response from BMS', misses=fails)
                             if fails >= 3:

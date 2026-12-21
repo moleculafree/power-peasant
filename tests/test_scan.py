@@ -184,6 +184,34 @@ class ScanLockTest(unittest.IsolatedAsyncioTestCase):
             await pq.scan_all()
         self.assertEqual(len(calls), 2)
 
+    async def test_manual_scan_pauses_polling_and_uses_configured_duration(self):
+        seen = []
+
+        async def fake(timeout, return_adv):
+            seen.append((timeout, pq.SCAN_SERVICE.manual_scan_active()))
+            return _discover_result()
+
+        with mock.patch.object(pq.SCAN_SERVICE, "_scan_duration_fn", lambda: 4.5), \
+                mock.patch.object(pq.BleakScanner, "discover", fake), \
+                mock.patch.object(pq, "save_seen"):
+            await pq.SCAN_SERVICE.scan_all(pause_polling=True)
+        self.assertEqual(seen, [(4.5, True)])
+        self.assertFalse(pq.SCAN_SERVICE.manual_scan_active())
+
+    async def test_background_scan_does_not_pause_polling(self):
+        seen = []
+
+        async def fake(timeout, return_adv):
+            seen.append((timeout, pq.SCAN_SERVICE.manual_scan_active()))
+            return _discover_result()
+
+        with mock.patch.object(pq.SCAN_SERVICE, "_scan_duration_fn", lambda: 100), \
+                mock.patch.object(pq.BleakScanner, "discover", fake), \
+                mock.patch.object(pq, "save_seen"):
+            await pq.SCAN_SERVICE.scan_all(pause_polling=False)
+        self.assertEqual(seen, [(30.0, False)])
+        self.assertFalse(pq.SCAN_SERVICE.manual_scan_active())
+
     async def test_encrypted_hint_flows_to_air_history_and_rows(self):
         encrypted_addr = "E8:3D:C1:01:A0:FA"
         plain_addr = "78:1C:3C:3A:55:DA"

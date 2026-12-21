@@ -446,6 +446,8 @@
   "secRaw": "RAW packets",
   "srvPoll": "Poll interval, s",
   "srvLog": "History write, s",
+  "srvScanDuration": "Scan duration, s",
+  "srvScanDurationHint": "How long one radio scan lasts in seconds. Manual scanning pauses battery polling and resumes it immediately afterwards.",
   "srvHist": "Preload history, h",
   "srvNote": "After a restart: intervals, preloaded history, raw packet window and mode. Permissions and packet capture apply immediately. CLI takes precedence.",
   "serversTitle": "Servers",

@@ -151,7 +151,11 @@ Status codes:
 | `503` | BLE loop is not ready |
 
 Remote scanning requires `server.allowRemoteScan` on the target. A target with
-Bluetooth off returns `reason: "no_bluetooth"`.
+Bluetooth off returns `reason: "no_bluetooth"`. The scan runs for
+`server.scanDurationSec` seconds (default 8, clamped 2..30). Manual and
+`POST /api/scan` hub scans pause local BLE polling for the active scan and
+resume with an immediate fresh poll afterwards; background rediscovery scans do
+not pause polling.
 
 Scan item fields:
 

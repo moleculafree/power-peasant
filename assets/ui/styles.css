@@ -636,6 +636,10 @@ overflow:auto;resize:both;box-shadow:0 20px 60px #0008}
 .tokenrow{display:flex;align-items:center;gap:8px}
 .tokenrow input{flex:1 1 auto;min-width:0}
 .tokenrow button{flex:none}
+.sliderrow{display:flex;align-items:center;gap:10px}
+.sliderrow input[type=range]{flex:1;width:auto;padding:0;background:transparent;border:0;
+  accent-color:var(--blu);cursor:pointer}
+.sliderrow .mut{min-width:34px;text-align:right;font-size:12px;font-variant-numeric:tabular-nums}
 .field input,.field select{width:100%;background:var(--input);border:1px solid var(--line);color:var(--txt);
 border-radius:9px;padding:9px 11px;font-size:14px;outline:none}
 .field input:focus,.field select:focus{border-color:#3b6ea5}

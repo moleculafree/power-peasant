@@ -446,6 +446,8 @@
   "secRaw": "RAW-Pakete",
   "srvPoll": "Abfrageintervall, s",
   "srvLog": "Verlauf schreiben, s",
+  "srvScanDuration": "Scan-Dauer, s",
+  "srvScanDurationHint": "Wie lange ein Funkscan in Sekunden dauert. Während eines manuellen Scans wird die Batterieabfrage pausiert und danach sofort fortgesetzt.",
   "srvHist": "Verlauf vorladen, Std",
   "srvNote": "Nach einem Neustart: Intervalle, vorgeladener Verlauf, Fenster und Modus der rohen Pakete. Berechtigungen und Paketaufzeichnung gelten sofort. CLI hat Vorrang.",
   "serversTitle": "Server",

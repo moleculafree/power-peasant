@@ -387,6 +387,8 @@ SCAN_SERVICE = ScanService(
     scan_lock=lambda: SCAN_LOCK,
     scan_all_fn=lambda: scan_all(),
     adv_journal=ADV_JOURNAL,
+    scan_duration_fn=lambda: float(
+        (get_config().get("server") or {}).get("scanDurationSec") or 8.0),
 )
 SCAN_LOCK = asyncio.Lock()        # one radio scan at a time (manual + background)
 CSV_LOCK = threading.Lock()   # serialises CSV appends and rebuild rewrites
@@ -4479,8 +4481,8 @@ DEVICE_ROUTES = DeviceRoutes(
 )
 
 
-async def scan_all() -> list:
-    return await SCAN_SERVICE.scan_all()
+async def scan_all(pause_polling: bool = False) -> list:
+    return await SCAN_SERVICE.scan_all(pause_polling=pause_polling)
 
 
 async def discover(needles) -> list:
@@ -4494,7 +4496,7 @@ SCAN_ROUTES = ScanRoutes(
     server_by_id=lambda sid: server_by_id(sid),
     refresh_remote_now=lambda sid: refresh_remote_now(sid),
     federation=FEDERATION,
-    scan_all=lambda: scan_all(),
+    scan_all=lambda: scan_all(pause_polling=True),
     http_json=lambda *a, **k: http_json(*a, **k),
     remote_base=lambda srv: remote_base(srv),
     server_label=lambda sid: server_label(sid),
