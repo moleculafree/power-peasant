@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f8f6f1">
+  <title data-i18n="meta.title">Power Peasant — read your LiFePO4 BMS properly</title>
+  <meta name="description" content="Lightweight desktop and Android monitor for LiFePO4 batteries. Direct Bluetooth LE, local history, zero telemetry, zero cloud accounts. Open source, GPL-3.0." data-i18n-content="meta.description">
+  <link rel="canonical" href="https://moleculafree.github.io/power-peasant/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Power Peasant — Stop poking your BMS. Read it properly." data-i18n-content="meta.ogTitle">
+  <meta property="og:description" content="Direct BLE monitor for LiFePO4 batteries. Local history, no cloud, no account, no telemetry. Desktop + Android, open source." data-i18n-content="meta.ogDescription">
+  <meta property="og:url" content="https://moleculafree.github.io/power-peasant/">
+  <meta property="og:image" content="https://moleculafree.github.io/power-peasant/assets/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Power Peasant — read your LiFePO4 BMS properly" data-i18n-content="meta.ogTitle">
+  <meta name="twitter:description" content="Direct BLE monitor for LiFePO4 batteries. Local history, no cloud, no account, no telemetry." data-i18n-content="meta.ogDescription">
+  <meta name="twitter:image" content="https://moleculafree.github.io/power-peasant/assets/og-image.png">
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="preload" href="assets/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/IBMPlexMono-500.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var pref = "auto";
+      try { pref = localStorage.getItem("pp-theme") || "auto"; } catch (e) {}
+      if (pref !== "light" && pref !== "dark") pref = "auto";
+      var dark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      root.setAttribute("data-theme-pref", pref);
+      root.setAttribute("data-theme", pref === "auto" ? (dark ? "dark" : "light") : pref);
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+  <script src="i18n.js" defer></script>
+  <script src="app.js" defer></script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Power Peasant",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Windows 10/11, Linux, macOS, Android",
+    "description": "Read-only desktop and Android monitor for LiFePO4 smart BMS batteries over Bluetooth LE. Local history, charts, groups, remote server aggregation, no cloud and no telemetry.",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "downloadUrl": "https://github.com/moleculafree/power-peasant/releases/latest",
+    "sameAs": [
+      "https://github.com/moleculafree/power-peasant",
+      "https://play.google.com/store/apps/details?id=com.moleculafree.powerpeasant"
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Power Peasant — back to top" data-i18n-aria-label="nav.brandAria">
+        <img class="brand-mark theme-asset-dark" src="assets/img/logo-mark.png" width="365" height="285" alt=""><img class="brand-mark theme-asset-light" src="assets/img/logo-mark-light.png" width="365" height="285" alt="">
+        <span class="brand-text">
+          <strong>Power Peasant</strong>
+          <span class="brand-meta"><span data-release-version>v1.2.42</span> · GPL-3.0</span>
+        </span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false" aria-label="Open menu" data-i18n-aria-label="nav.openMenu">
+        <span class="nav-toggle-bars" aria-hidden="true"></span>
+      </button>
+
+      <nav class="site-nav" id="site-nav" aria-label="Primary" data-i18n-aria-label="nav.primary">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#hardware" data-i18n="nav.hardware">Supported Hardware</a>
+        <a href="#architecture" data-i18n="nav.architecture">Architecture</a>
+        <a href="#docs" data-i18n="nav.docs">Docs</a>
+        <a class="nav-github" href="https://github.com/moleculafree/power-peasant" target="_blank" rel="noopener">
+          GitHub<span class="nav-stars" data-repo-stars hidden></span>
+        </a>
+        <a class="nav-donate-mobile" href="#donate" data-i18n="nav.donate">Donate</a>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn theme-toggle" id="theme-toggle" type="button" aria-label="Theme: Auto (system)" title="Theme: Auto (system)" data-i18n-aria-label="theme.auto" data-i18n-title="theme.auto">
+          <svg class="theme-icon theme-icon-auto" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><rect x="3.5" y="5" width="17" height="11.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9 20h6M12 16.5V20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <svg class="theme-icon theme-icon-light" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="3.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M18.5 5.5l-1.6 1.6M7.1 16.9l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <svg class="theme-icon theme-icon-dark" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        </button>
+
+        <label class="lang-picker">
+          <span class="sr-only" data-i18n="nav.language">Language</span>
+          <select id="language-select" aria-label="Language" data-i18n-aria-label="nav.language">
+            <option value="en" lang="en">EN</option>
+            <option value="de" lang="de">DE</option>
+            <option value="uk" lang="uk">UK</option>
+          </select>
+          <svg class="lang-chevron" viewBox="0 0 12 8" width="9" height="6" aria-hidden="true"><path d="m1 1.5 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </label>
+
+        <a class="btn btn-ghost btn-sm header-cta" href="#donate" data-i18n="nav.donate">Donate</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="top" id="top">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <div class="pill-row">
+              <span class="pill pill-green"><span class="dot" aria-hidden="true"></span><span data-i18n="hero.offline">100% FREE</span></span>
+              <span class="pill pill-amber"><span class="dot" aria-hidden="true"></span><span data-i18n="hero.openSource">Open source</span></span>
+            </div>
+
+            <h1 id="hero-title">
+              <span data-i18n="hero.title1">Stop poking your BMS.</span>
+              <span data-i18n="hero.title2">Read it properly.</span>
+            </h1>
+
+            <p class="hero-lead" data-i18n="hero.lead">Lightweight desktop &amp; Android monitor for LiFePO4 batteries. Direct BLE, local history, zero telemetry, zero cloud accounts. Just raw battery telemetry.</p>
+
+            <div class="hero-actions">
+              <a class="btn btn-primary btn-lg" href="https://github.com/moleculafree/power-peasant/releases/latest" target="_blank" rel="noopener" data-download-windows>
+                <span data-i18n="hero.downloadWindows">Download for Windows</span> <span class="arrow" aria-hidden="true">→</span>
+              </a>
+              <a class="btn btn-ghost btn-lg" href="https://play.google.com/store/apps/details?id=com.moleculafree.powerpeasant" target="_blank" rel="noopener">
+                <svg class="play-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4.2 2.7c-.4.3-.7.8-.7 1.5v15.6c0 .7.3 1.2.7 1.5l.1.1 8.7-8.7v-.4L4.3 2.6l-.1.1Zm11.6 11.8-2.9-2.9v-.4l2.9-2.9.1.1 3.4 1.9c1 .6 1 1.5 0 2.1l-3.4 1.9-.1.2Zm-.1.1-2.9-2.9-8.7 8.7c.3.4.9.4 1.5.1l10.1-5.9Zm0-6.4L5.6 2.3c-.6-.4-1.2-.3-1.5.1l8.7 8.7 2.9-2.9Z"/></svg>
+                <span data-i18n="hero.googlePlay">Get on Google Play</span>
+              </a>
+            </div>
+
+            <p class="hero-install">
+              <button class="install-copy" type="button" data-copy="curl -fsSL https://moleculafree.github.io/power-peasant/install.sh | bash" aria-label="Copy one-line install command for Linux and macOS" data-i18n-aria-label="hero.installAria">
+                <code>curl -fsSL https://moleculafree.github.io/power-peasant/install.sh | bash</code>
+                <svg class="copy-icon" viewBox="0 0 20 20" width="13" height="13" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M13 7V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+              </button>
+              <span class="sep" aria-hidden="true">·</span>
+              <a href="https://github.com/moleculafree/power-peasant" target="_blank" rel="noopener" data-i18n="hero.source">Source on GitHub</a>
+            </p>
+          </div>
+
+          <div class="hero-art">
+            <img class="theme-asset-dark" src="assets/img/peasant-ink.png" width="870" height="1009" fetchpriority="high" alt="A hand-drawn peasant in a straw hat pulling a big battery by a cable, saying: C’mon, power up…" data-i18n-alt="hero.artAlt">
+            <img class="theme-asset-light" src="assets/img/peasant-ink-light.png" width="870" height="1009" alt="A hand-drawn peasant in a straw hat pulling a big battery by a cable, saying: C’mon, power up…" data-i18n-alt="hero.artAlt">
+            <span class="art-chip art-chip-green"><span class="dot" aria-hidden="true"></span><span data-i18n="hero.chipBle">BLE connected</span></span>
+            <span class="art-chip art-chip-amber"><span data-i18n="hero.chipLocal">Local only · No cloud</span></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="triptych" aria-label="Power Peasant at a glance" data-i18n-aria-label="triptych.aria">
+        <div class="container triptych-grid">
+          <article class="triptych-col">
+            <p class="eyebrow" data-i18n="triptych.1.label">01 · Live telemetry</p>
+            <h2 data-i18n="triptych.1.title">Desktop &amp; Android Dashboard</h2>
+
+            <div class="dash-real">
+              <img src="assets/img/dashboard-strip.jpg" width="1082" height="290" alt="Power Peasant desktop dashboard showing battery metrics, cell voltages and the live chart." data-i18n-alt="triptych.1.imgAlt">
+            </div>
+            <p class="triptych-note" data-i18n="triptych.1.note">No cloud. 100% local SQLite database.</p>
+          </article>
+
+          <article class="triptych-col">
+            <p class="eyebrow" data-i18n="triptych.2.label">02 · Compatibility</p>
+            <h2 data-i18n="triptych.2.title">Verified Smart BMS</h2>
+            <ul class="check-list">
+              <li><span class="dot" aria-hidden="true"></span><span data-i18n-html="triptych.2.pq"><strong>Power Queen</strong> (12.8 V, 100–280 Ah) · Verified</span></li>
+              <li><span class="dot" aria-hidden="true"></span><span data-i18n-html="triptych.2.redodo"><strong>Redodo &amp; LiTime</strong> · Verified</span></li>
+              <li><span class="dot" aria-hidden="true"></span><span data-i18n-html="triptych.2.jbd"><strong>JBD / Jiabaida</strong> (DD A5 protocol) · Verified</span></li>
+              <li><span class="dot dot-amber" aria-hidden="true"></span><span data-i18n-html="triptych.2.jk"><strong>JK / Jikong BLE</strong> (JK02) · Experimental</span></li>
+              <li><span class="dot dot-blue" aria-hidden="true"></span><span data-i18n-html="triptych.2.bluetti"><strong>BLUETTI V2</strong> power stations · Read-only</span></li>
+            </ul>
+          </article>
+
+          <article class="triptych-col">
+            <p class="eyebrow" data-i18n="triptych.3.label">03 · Independent</p>
+            <h2 data-i18n="triptych.3.title">Open Source &amp; Independent</h2>
+            <p class="triptych-copy" data-i18n="triptych.3.copy">No ads, no trackers, built by a peasant for peasants.</p>
+            <div class="support-links">
+              <a class="chip-link chip-beige" href="https://send.monobank.ua/2MXeqRNEPw" target="_blank" rel="noopener">
+                <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M4 8h12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Zm1-4h10v3H5V4Zm3 7h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span data-i18n="triptych.3.coffee">Buy the author a coffee (Monobank)</span>
+              </a>
+              <a class="chip-link" href="https://github.com/moleculafree/power-peasant" target="_blank" rel="noopener">
+                <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="m10 2.6 2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 7.9l5-.7L10 2.6Z" fill="currentColor"/></svg>
+                <span data-i18n="triptych.3.star">Star on GitHub</span>
+              </a>
+            </div>
+            <a class="text-link" href="#docs"><span data-i18n="triptych.3.docs">Docs &amp; Architecture</span> <span aria-hidden="true">→</span></a>
+          </article>
+        </div>
+      </section>
+
+      <div class="top-foot">
+        <div class="container">
+          <p><span data-i18n="footer.line1">Power Peasant · GPL-3.0 open source</span> · <span data-i18n="footer.line2">Made with respect for your LiFePO4 cells</span> · <span data-year>2026</span></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ───────────────────────── Features ───────────────────────── -->
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="eyebrow"><span class="eyebrow-num">01</span> <span data-i18n="features.eyebrow">Features</span></p>
+          <h2 id="features-title" data-i18n="features.title">Everything a battery nerd wants.</h2>
+          <p class="section-lead" data-i18n="features.lead">No dashboards that phone home. No “smart” cloud lock-in. Just your BMS, decoded properly and kept on your machine.</p>
+        </header>
+
+        <div class="bento">
+          <article class="bento-card bento-dashboard reveal">
+            <div class="bento-copy">
+              <p class="card-kicker" data-i18n="features.live.kicker">Live telemetry</p>
+              <h3 data-i18n="features.live.title">Every cell. Every amp. Right now.</h3>
+              <p data-i18n="features.live.text">Per-cell voltages with highest and lowest cells highlighted, pack delta, balancing state, current, power, SOC, SOH, temperatures and time to empty or full.</p>
+            </div>
+            <div class="shot shot-dashboard">
+              <img src="assets/img/dashboard.jpg" width="1082" height="1004" loading="lazy" alt="Power Peasant desktop dashboard showing battery tabs, pack metrics, four cell voltage bars and a history chart." data-i18n-alt="features.live.alt">
+            </div>
+          </article>
+
+          <article class="bento-card bento-charts reveal">
+            <div class="bento-copy">
+              <p class="card-kicker" data-i18n="features.charts.kicker">History that stays yours</p>
+              <h3 data-i18n="features.charts.title">Charts that stay yours.</h3>
+              <p data-i18n="features.charts.text">Five chart styles, windows from 5 minutes to 2 years, drag-to-pan and zoom. Gaps stay gaps — nothing is extrapolated.</p>
+            </div>
+            <div class="chart-shot">
+              <img src="assets/img/chart-crop.jpg" width="1082" height="330" loading="lazy" alt="Power Peasant chart controls and bar chart for cell voltages over time." data-i18n-alt="features.charts.alt">
+            </div>
+            <ul class="tag-row" aria-label="Chart features" data-i18n-aria-label="features.charts.tagsAria">
+              <li data-i18n="features.charts.tag1">5 styles</li>
+              <li data-i18n="features.charts.tag2">CSV export</li>
+              <li data-i18n="features.charts.tag3">Auto / fixed Y scale</li>
+            </ul>
+          </article>
+
+          <article class="bento-card bento-groups reveal">
+            <div class="bento-copy">
+              <p class="card-kicker" data-i18n="features.groups.kicker">Groups</p>
+              <h3 data-i18n="features.groups.title">Many packs. One dashboard.</h3>
+              <p data-i18n="features.groups.text">Combine parallel or series batteries into a group with aggregated voltage, current, power and capacity — even across servers.</p>
+            </div>
+            <div class="group-visual">
+              <div class="shot shot-group">
+                <img src="assets/img/dashboard-group.jpg" width="1054" height="999" loading="lazy" alt="Power Peasant group dashboard with aggregated metrics and per-battery rows." data-i18n-alt="features.groups.alt">
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card bento-small reveal">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="5" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="19" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.2v4.3M12 11.5 6.3 16.3M12 11.5l5.7 4.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </span>
+            <h3 data-i18n="features.servers.title">Multi-server, no cloud.</h3>
+            <p data-i18n="features.servers.text">Aggregate a local instance and remote Power Peasant servers on other hosts. Access tokens required, sharing is explicit.</p>
+          </article>
+
+          <article class="bento-card bento-small reveal">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22"><ellipse cx="12" cy="6" rx="7" ry="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+            </span>
+            <h3 data-i18n="features.storage.title">Raw truth on disk.</h3>
+            <p data-i18n="features.storage.text">SQLite or CSV history, raw BMS frames and an event journal for diagnostics. Export everything. Delete it whenever.</p>
+          </article>
+
+          <article class="bento-card bento-small reveal">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-5 5 5 5 0 0 1-5-5V8ZM12 17v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3 data-i18n="features.protocols.title">Speaks BMS. Fits in your pocket.</h3>
+            <p data-i18n="features.protocols.text">Read-only drivers for PQ, JBD, JK and BLUETTI V2 — on desktop and Android. The phone can double as a BLE-to-HTTP bridge.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── Architecture ───────────────────────── -->
+    <section class="section band-dark" id="architecture" aria-labelledby="architecture-title">
+      <div class="container">
+        <header class="section-head section-head-dark reveal">
+          <p class="eyebrow"><span class="eyebrow-num">03</span> <span data-i18n="arch.eyebrow">Architecture</span></p>
+          <h2 id="architecture-title" data-i18n="arch.title">One small app between you and the truth.</h2>
+          <p class="section-lead" data-i18n-html="arch.lead">Power Peasant runs locally, talks directly to your BMS over Bluetooth LE and serves the dashboard on <code>127.0.0.1:8791</code>. Nothing leaves your machine unless you explicitly add a remote server.</p>
+        </header>
+
+        <ol class="arch-flow">
+          <li class="arch-step reveal">
+            <span class="arch-num">01</span>
+            <h3 data-i18n="arch.step1.title">Battery + BMS</h3>
+            <p data-i18n="arch.step1.text">Your LiFePO4 pack advertises over Bluetooth LE and answers read-only requests.</p>
+            <span class="arch-tag" data-i18n="arch.step1.tag">BLE GATT</span>
+          </li>
+          <li class="arch-step reveal">
+            <span class="arch-num">02</span>
+            <h3 data-i18n="arch.step2.title">Power Peasant</h3>
+            <p data-i18n="arch.step2.text">A local Python app matches the protocol, polls the BMS and decodes every frame.</p>
+            <span class="arch-tag" data-i18n="arch.step2.tag">Local process</span>
+          </li>
+          <li class="arch-step reveal">
+            <span class="arch-num">03</span>
+            <h3 data-i18n="arch.step3.title">Your history</h3>
+            <p data-i18n="arch.step3.text">Telemetry lands in SQLite or CSV on your disk. Raw frames and events stay optional.</p>
+            <span class="arch-tag" data-i18n="arch.step3.tag">SQLite · CSV</span>
+          </li>
+          <li class="arch-step reveal">
+            <span class="arch-num">04</span>
+            <h3 data-i18n="arch.step4.title">Your browser</h3>
+            <p data-i18n="arch.step4.text">The bundled dashboard and HTTP API are served on localhost — no external service involved.</p>
+            <span class="arch-tag" data-i18n="arch.step4.tag">127.0.0.1:8791</span>
+          </li>
+        </ol>
+
+        <div class="arch-lower">
+          <div class="arch-diagram reveal" role="img" aria-label="Data path: BMS to Power Peasant over BLE, then to the browser UI over HTTP; history, raw frames and optional remote servers stay local or token-protected." data-i18n-aria-label="arch.diagram.aria">
+            <div class="arch-diagram-head">
+              <span data-i18n="arch.diagram.label">Data path</span>
+              <span class="arch-diagram-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            </div>
+            <div class="arch-map">
+              <div class="arch-chain">
+                <span class="arch-node" data-i18n="arch.diagram.bms">LiFePO4 BMS</span>
+                <span class="arch-arrow" aria-hidden="true"><i>BLE</i><b>→</b></span>
+                <span class="arch-node arch-node-main">Power Peasant</span>
+                <span class="arch-arrow" aria-hidden="true"><i>HTTP</i><b>→</b></span>
+                <span class="arch-node" data-i18n="arch.diagram.ui">Browser UI</span>
+              </div>
+              <div class="arch-connector" aria-hidden="true"></div>
+              <ul class="arch-outputs">
+                <li><span class="arch-output-dot" aria-hidden="true"></span><span data-i18n="arch.diagram.history">SQLite / CSV local history</span></li>
+                <li><span class="arch-output-dot" aria-hidden="true"></span><span data-i18n="arch.diagram.raw">Raw frames + event journal</span></li>
+                <li><span class="arch-output-dot" aria-hidden="true"></span><span data-i18n="arch.diagram.remote">Optional remote servers (token)</span></li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="arch-notes">
+            <article class="arch-note reveal">
+              <h3 data-i18n="arch.note1.title">Local first, by construction</h3>
+              <p data-i18n="arch.note1.text">No account, no analytics, no ads, no cloud dependency. The app binds to localhost by default; remote access is opt-in and token-protected.</p>
+            </article>
+            <article class="arch-note reveal">
+              <h3 data-i18n="arch.note2.title">Read-only, on purpose</h3>
+              <p data-i18n-html="arch.note2.text">Power Peasant reads telemetry. It does not write settings to your BMS or pretend to be a vendor app. Open drivers live in <code>scripts/protocols/</code>.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── Hardware ───────────────────────── -->
+    <section class="section" id="hardware" aria-labelledby="hardware-title">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="eyebrow"><span class="eyebrow-num">02</span> <span data-i18n="hardware.eyebrow">Compatibility</span></p>
+          <h2 id="hardware-title" data-i18n="hardware.title">Tested on real packs. Honest about the rest.</h2>
+          <p class="section-lead" data-i18n="hardware.lead">Confirmed on real hardware — live telemetry and/or decoded raw BMS frames. If your battery is not here, it may use a different Bluetooth protocol.</p>
+        </header>
+
+        <div class="table-wrap reveal">
+          <table class="hardware-table">
+            <caption class="sr-only" data-i18n="hardware.caption">Batteries verified with Power Peasant</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="hardware.th.battery">Battery</th>
+                <th scope="col" data-i18n="hardware.th.protocol">Protocol</th>
+                <th scope="col" data-i18n="hardware.th.firmware">BMS / firmware</th>
+                <th scope="col" data-i18n="hardware.th.notes">Hardware / notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><strong>Power Queen</strong> <span>12.8 V 100 Ah</span> <code>12100BNNA70</code></th>
+                <td data-label="Protocol" data-i18n-data-label="hardware.th.protocol"><span class="proto-badge proto-pq">PQ</span></td>
+                <td data-label="BMS / firmware" data-i18n-data-label="hardware.th.firmware"><code>2.0.0</code></td>
+                <td data-label="Hardware / notes" data-i18n-data-label="hardware.th.notes"><code>T12100-V1.5T12100-V2.0</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><strong>Power Queen</strong> <span>12.8 V 100 Ah</span> <code>12100BNNA70</code></th>
+                <td data-label="Protocol" data-i18n-data-label="hardware.th.protocol"><span class="proto-badge proto-pq">PQ</span></td>
+                <td data-label="BMS / firmware" data-i18n-data-label="hardware.th.firmware"><code>1.4.0</code></td>
+                <td data-label="Hardware / notes" data-i18n-data-label="hardware.th.notes"><code>T12100-V1.2T12100-V1.4</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><strong>Power Queen</strong> <span>12.8 V 100 Ah</span> <code>12100BNN100</code></th>
+                <td data-label="Protocol" data-i18n-data-label="hardware.th.protocol"><span class="proto-badge proto-pq">PQ</span></td>
+                <td data-label="BMS / firmware" data-i18n-data-label="hardware.th.firmware"><code>1.4.0</code></td>
+                <td data-label="Hardware / notes" data-i18n-data-label="hardware.th.notes"><code>T12100-V1.2T12100-V1.4</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><strong>Redodo</strong> <span>12.8 V 280 Ah</span> <code>R-12280BNN200</code></th>
+                <td data-label="Protocol" data-i18n-data-label="hardware.th.protocol"><span class="proto-badge proto-pq">PQ</span></td>
+                <td data-label="BMS / firmware" data-i18n-data-label="hardware.th.firmware">—</td>
+                <td data-label="Hardware / notes" data-i18n-data-label="hardware.th.notes"><span data-i18n="hardware.fccNote">FCC 280 Ah confirmed</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><strong>LiTime</strong> <span>12.8 V 100 Ah</span> <code>L-12100BNNA70</code></th>
+                <td data-label="Protocol" data-i18n-data-label="hardware.th.protocol"><span class="proto-badge proto-pq">PQ</span></td>
+                <td data-label="BMS / firmware" data-i18n-data-label="hardware.th.firmware"><code>1.4.0</code>*</td>
+                <td data-label="Hardware / notes" data-i18n-data-label="hardware.th.notes"><code>T12100-V1.2T12100-V1.4</code>*</td>
+              </tr>
+              <tr>
+                <th scope="row"><strong>JBD / Jiabaida</strong> <span>DP04S007L4S150A · 4S, 150 A</span></th>
+                <td data-label="Protocol" data-i18n-data-label="hardware.th.protocol"><span class="proto-badge proto-jbd">JBD</span></td>
+                <td data-label="BMS / firmware" data-i18n-data-label="hardware.th.firmware"><span data-i18n="hardware.software">software</span> <code>2.9</code><br><span class="cell-note"><span data-i18n="hardware.production">production</span> 2024-05-13</span></td>
+                <td data-label="Hardware / notes" data-i18n-data-label="hardware.th.notes"><span data-i18n-html="hardware.jbdNote">read-only <code>DD A5</code> subset; data + cells frames verified</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fineprint reveal" data-i18n="hardware.fineprint">* From the scan history; the live version was not read during the short session.</p>
+
+        <div class="protocol-grid">
+          <article class="protocol-card reveal">
+            <div class="protocol-card-head"><span class="proto-badge proto-pq">PQ</span><span class="status status-ok" data-i18n="hardware.status.verified">Verified</span></div>
+            <h3 data-i18n="hardware.pq.title">Power Queen · Redodo · LiTime</h3>
+            <p data-i18n="hardware.pq.text">Full read-only telemetry, per-cell voltages, protection flags, firmware info and balancing state.</p>
+          </article>
+          <article class="protocol-card reveal">
+            <div class="protocol-card-head"><span class="proto-badge proto-jbd">JBD</span><span class="status status-ok" data-i18n="hardware.status.verified">Verified</span></div>
+            <h3 data-i18n="hardware.jbd.title">JBD / Jiabaida</h3>
+            <p data-i18n-html="hardware.jbd.text">Read-only <code>DD A5</code> register subset. Data and cell frames verified on <code>DP04S007L4S150A</code>.</p>
+          </article>
+          <article class="protocol-card reveal">
+            <div class="protocol-card-head"><span class="proto-badge proto-jk">JK</span><span class="status status-warn" data-i18n="hardware.status.experimental">Experimental</span></div>
+            <h3 data-i18n="hardware.jk.title">JK / Jikong BLE</h3>
+            <p data-i18n-html="hardware.jk.text"><code>JK02_24S</code> and <code>JK02_32S</code> read-only subset. No JK04 / RS485 / UART; live data connection not yet confirmed.</p>
+          </article>
+          <article class="protocol-card reveal">
+            <div class="protocol-card-head"><span class="proto-badge proto-bt">BLUETTI</span><span class="status status-info" data-i18n="hardware.status.readonly">Read-only</span></div>
+            <h3 data-i18n="hardware.bluetti.title">BLUETTI V2</h3>
+            <p data-i18n="hardware.bluetti.text">Plaintext Modbus polling for eligible V2 models: HOME_DATA, cells and device info. V1 models stay recognition-only.</p>
+          </article>
+        </div>
+
+        <div class="likely reveal">
+          <h3 data-i18n="hardware.likely.title">Likely compatible, not tested yet</h3>
+          <ul>
+            <li data-i18n="hardware.likely.1">Other capacities of Power Queen, Redodo and LiTime on the same BMS</li>
+            <li data-i18n-html="hardware.likely.2">Starry Sea batteries with <code>S-…</code> / <code>SS-…</code> names</li>
+            <li data-i18n="hardware.likely.3">36 V and 48 V packs</li>
+          </ul>
+          <p><span data-i18n="hardware.likely.details">Details and compatibility rules:</span> <a href="https://github.com/moleculafree/power-peasant/blob/main/docs/protocols.md" target="_blank" rel="noopener"><span data-i18n="hardware.likely.link">Adding a BMS protocol</span> <span aria-hidden="true">→</span></a></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── Download ───────────────────────── -->
+    <section class="section section-download" id="download" aria-labelledby="download-title">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="eyebrow"><span class="eyebrow-num">04</span> <span data-i18n="download.eyebrow">Get started</span></p>
+          <h2 id="download-title" data-i18n="download.title">Stop poking. Start reading.</h2>
+          <p class="section-lead" data-i18n="download.lead">Free, open source and yours. Pick your platform, or run it straight from the repository.</p>
+        </header>
+
+        <div class="download-grid">
+          <article class="download-card download-windows reveal">
+            <div class="download-top">
+              <span class="os-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M3 5.4 10.6 4v7.3H3V5.4Zm8.5-1.6L21 2.2v9.1h-9.5V3.8ZM3 12.3h7.6v7.3L3 18.1v-5.8Zm8.5 0H21v9.1l-9.5-1.6v-7.5Z"/></svg>
+              </span>
+              <span class="pill pill-on-dark" data-i18n="download.windows.pill">Windows 10/11 · x64</span>
+            </div>
+            <h3 data-i18n="download.windows.title">Power Peasant for Windows</h3>
+            <p class="download-copy" data-i18n="download.windows.copy">The full desktop app with tray icon, native window, local dashboard and update check.</p>
+            <a class="btn btn-primary btn-lg" href="https://github.com/moleculafree/power-peasant/releases/latest" target="_blank" rel="noopener" data-download-windows>
+              <span data-i18n="download.windows.button">Download installer</span> <span class="arrow" aria-hidden="true">→</span>
+            </a>
+            <p class="download-meta"><span data-i18n="download.windows.version">Latest installer</span>: <strong data-release-version>v1.2.42</strong><br><span data-i18n-html="download.windows.meta">Installer keeps history, config and cache in <code>&lt;install folder&gt;\data</code>. Requires Edge WebView2 and a Bluetooth LE adapter.</span></p>
+          </article>
+
+          <article class="download-card download-android reveal">
+            <div class="download-top">
+              <span class="os-icon os-icon-green" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M7.2 8.4h9.6c.5 0 .9.4.9.9v6.6a1.7 1.7 0 0 1-1.7 1.7h-.7v2.2a1.1 1.1 0 0 1-2.2 0v-2.2h-2.2v2.2a1.1 1.1 0 0 1-2.2 0v-2.2h-.7a1.7 1.7 0 0 1-1.7-1.7V9.3c0-.5.4-.9.9-.9Zm-1.9.2a1.1 1.1 0 0 1 1.1 1.1v4.8a1.1 1.1 0 0 1-2.2 0V9.7a1.1 1.1 0 0 1 1.1-1.1Zm13.4 0a1.1 1.1 0 0 1 1.1 1.1v4.8a1.1 1.1 0 0 1-2.2 0V9.7a1.1 1.1 0 0 1 1.1-1.1ZM7.6 7.3c.3-1.7 2.1-3 4.4-3s4.1 1.3 4.4 3H7.6Zm2.8-2.1a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1Zm3.2 0a.5.5 0 1 0 0-1 .5.5 0 0 0 0 1Z"/></svg>
+              </span>
+              <span class="pill pill-green" data-i18n="download.android.pill">Android · BLE bridge</span>
+            </div>
+            <h3 data-i18n="download.android.title">Power Peasant for Android</h3>
+            <p class="download-copy" data-i18n="download.android.copy">Turn a phone into a battery monitor or a remote BLE-to-HTTP node for your desktop hub. Same read-only telemetry, same local-first rules.</p>
+            <a class="btn btn-dark btn-lg" href="https://play.google.com/store/apps/details?id=com.moleculafree.powerpeasant" target="_blank" rel="noopener">
+              <span data-i18n="download.android.button">Get on Google Play</span> <span class="arrow" aria-hidden="true">→</span>
+            </a>
+            <p class="download-meta" data-i18n="download.android.meta">Free on Google Play · no account, no ads, no analytics.</p>
+          </article>
+        </div>
+
+        <div class="source-card reveal">
+          <div class="source-copy">
+            <p class="eyebrow" data-i18n="download.source.eyebrow">From source</p>
+            <h3 data-i18n="download.source.title">Run it on Linux, macOS or Windows.</h3>
+            <p data-i18n="download.source.copy">Python 3.10+, a Bluetooth LE adapter and a few commands. On Linux / macOS the one-line installer sets up a virtual environment and starts the monitor.</p>
+            <ul class="source-points">
+              <li data-i18n-html="download.source.point1">Data stays in <code>data/</code> next to the project</li>
+              <li data-i18n-html="download.source.point2">Dashboard opens at <code>http://127.0.0.1:8791/</code></li>
+              <li data-i18n-html="download.source.point3">Stop with <code>Ctrl+C</code> or <code>./scripts/run.sh stop</code></li>
+            </ul>
+          </div>
+          <div class="code-card">
+            <div class="code-head">
+              <div class="tablist" role="tablist" aria-label="Install commands by platform" data-i18n-aria-label="download.tabs.aria">
+                <button class="tab" type="button" role="tab" id="tab-unix" aria-controls="panel-unix" aria-selected="true" data-i18n="download.tabs.unix">Linux / macOS</button>
+                <button class="tab" type="button" role="tab" id="tab-win" aria-controls="panel-win" aria-selected="false" tabindex="-1" data-i18n="download.tabs.windows">Windows</button>
+              </div>
+              <button class="copy-btn" type="button" data-copy-target="code-unix" aria-label="Copy install commands" data-i18n-aria-label="download.copyAria" data-i18n="download.copy">Copy</button>
+            </div>
+            <pre class="code-panel" id="panel-unix" role="tabpanel" aria-labelledby="tab-unix" tabindex="0"><code id="code-unix"><span class="c" data-i18n="code.comment.oneLine"># one line: clone, venv, deps, run</span>
+curl -fsSL https://moleculafree.github.io/power-peasant/install.sh | bash
+
+<span class="c" data-i18n="code.comment.byHand"># or by hand</span>
+git clone https://github.com/moleculafree/power-peasant
+cd power-peasant
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python scripts/pp_monitor.py</code></pre>
+            <pre class="code-panel" id="panel-win" role="tabpanel" aria-labelledby="tab-win" tabindex="0" hidden><code id="code-win"><span class="c" data-i18n="code.comment.powershell"># PowerShell, from the folder you want to clone into</span>
+git clone https://github.com/moleculafree/power-peasant
+cd power-peasant
+py -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python scripts\pp_monitor.py
+
+<span class="c" data-i18n="code.comment.background"># background control: start, status, logs, stop</span>
+.\scripts\run.ps1 start</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── Docs ───────────────────────── -->
+    <section class="section section-docs" id="docs" aria-labelledby="docs-title">
+      <div class="container">
+        <header class="section-head reveal">
+          <p class="eyebrow"><span class="eyebrow-num">05</span> <span data-i18n="docs.eyebrow">Documentation</span></p>
+          <h2 id="docs-title" data-i18n="docs.title">Read the manual. Then read the source.</h2>
+          <p class="section-lead" data-i18n="docs.lead">Everything is in the open: features, HTTP API, protocol drivers, architecture and the privacy policy.</p>
+        </header>
+
+        <div class="docs-grid">
+          <a class="doc-card reveal" href="https://github.com/moleculafree/power-peasant/blob/main/docs/en/README.md" target="_blank" rel="noopener">
+            <span class="doc-num">01</span>
+            <h3 data-i18n="docs.user.title">User manual</h3>
+            <p data-i18n="docs.user.text">Install, run, scan, groups, charts, settings and troubleshooting.</p>
+            <span class="doc-link"><span data-i18n="docs.user.link">Open manual</span> <span aria-hidden="true">→</span></span>
+          </a>
+          <a class="doc-card reveal" href="https://github.com/moleculafree/power-peasant/blob/main/docs/specs/README.md" target="_blank" rel="noopener">
+            <span class="doc-num">02</span>
+            <h3 data-i18n="docs.api.title">HTTP API specs</h3>
+            <p data-i18n="docs.api.text">Endpoints, payloads, auth and examples for the local server.</p>
+            <span class="doc-link"><span data-i18n="docs.api.link">Read the specs</span> <span aria-hidden="true">→</span></span>
+          </a>
+          <a class="doc-card reveal" href="https://github.com/moleculafree/power-peasant/blob/main/docs/protocols.md" target="_blank" rel="noopener">
+            <span class="doc-num">03</span>
+            <h3 data-i18n="docs.protocols.title">Protocol drivers</h3>
+            <p data-i18n="docs.protocols.text">How BMS drivers are discovered, probed and added — with frame notes.</p>
+            <span class="doc-link"><span data-i18n="docs.protocols.link">Add a protocol</span> <span aria-hidden="true">→</span></span>
+          </a>
+          <a class="doc-card reveal" href="https://github.com/moleculafree/power-peasant/blob/main/docs/README.md" target="_blank" rel="noopener">
+            <span class="doc-num">04</span>
+            <h3 data-i18n="docs.arch.title">Architecture &amp; services</h3>
+            <p data-i18n="docs.arch.text">Single source of truth, service layer, storage and dependency chains.</p>
+            <span class="doc-link"><span data-i18n="docs.arch.link">See the architecture</span> <span aria-hidden="true">→</span></span>
+          </a>
+          <a class="doc-card reveal" href="https://moleculafree.github.io/power-peasant/policy/" target="_blank" rel="noopener">
+            <span class="doc-num">05</span>
+            <h3 data-i18n="docs.privacy.title">Privacy policy</h3>
+            <p data-i18n="docs.privacy.text">EN / UK / DE. What stays on your device — spoiler: everything.</p>
+            <span class="doc-link"><span data-i18n="docs.privacy.link">Read the policy</span> <span aria-hidden="true">→</span></span>
+          </a>
+          <a class="doc-card doc-card-accent reveal" href="https://github.com/moleculafree/power-peasant" target="_blank" rel="noopener">
+            <span class="doc-num">06</span>
+            <h3 data-i18n="docs.repo.title">Source on GitHub</h3>
+            <p data-i18n="docs.repo.text">GPL-3.0. Issues, releases, build scripts and the full commit history.</p>
+            <span class="doc-link"><span data-i18n="docs.repo.link">Browse the repo</span> <span aria-hidden="true">→</span></span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────────────────── Donate ───────────────────────── -->
+    <section class="section section-donate" id="donate" aria-labelledby="donate-title">
+      <div class="container">
+        <div class="donate-card reveal">
+          <div class="donate-copy">
+            <p class="eyebrow"><span class="eyebrow-num">06</span> <span data-i18n="donate.eyebrow">Donate</span></p>
+            <h2 id="donate-title"><span data-i18n="donate.title1">Free as in batteries.</span><br><span data-i18n="donate.title2">Fueled by coffee.</span></h2>
+            <p data-i18n="donate.copy">Power Peasant has no ads, no trackers and no paywall. If it saves you a trip to the garage, buy the author a coffee — or send a tip through PayPal.</p>
+            <ul class="donate-points" aria-label="What donations support" data-i18n-aria-label="donate.points.aria">
+              <li data-i18n="donate.point1">No subscription</li>
+              <li data-i18n="donate.point2">No sponsored features</li>
+              <li data-i18n="donate.point3">GPL-3.0 stays free</li>
+            </ul>
+          </div>
+
+          <div class="donate-actions">
+            <a class="donate-option donate-option-primary" href="https://send.monobank.ua/2MXeqRNEPw" target="_blank" rel="noopener">
+              <span class="donate-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 9h12v6.5A3.5 3.5 0 0 1 13.5 19h-5A3.5 3.5 0 0 1 5 15.5V9Zm12 1h1.5a2.5 2.5 0 0 1 0 5H17M8 5.5c0 1 .8 1.1.8 2M12 4.5c0 1 .8 1.1.8 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="donate-option-text">
+                <strong data-i18n="donate.monobank.title">Buy the author a coffee</strong>
+                <span data-i18n="donate.monobank.sub">Monobank</span>
+              </span>
+              <span class="arrow" aria-hidden="true">→</span>
+            </a>
+
+            <a class="donate-option" href="https://www.paypal.com/donate/?hosted_button_id=J6SPY3YL5RLGE" target="_blank" rel="noopener">
+              <span class="donate-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 20s-7-4.3-7-9.4A4.1 4.1 0 0 1 12 7.8a4.1 4.1 0 0 1 7 2.8c0 5.1-7 9.4-7 9.4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="donate-option-text">
+                <strong data-i18n="donate.paypal.title">Fuel the project</strong>
+                <span data-i18n="donate.paypal.sub">PayPal · international</span>
+              </span>
+              <span class="arrow" aria-hidden="true">→</span>
+            </a>
+
+            <p class="donate-note" data-i18n="donate.note">Donations are optional. Power Peasant stays free and open source either way.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-main">
+      <div class="footer-brand">
+        <a class="brand" href="#top" aria-label="Power Peasant — back to top" data-i18n-aria-label="nav.brandAria">
+          <img class="brand-mark theme-asset-dark" src="assets/img/logo-mark.png" width="365" height="285" alt=""><img class="brand-mark theme-asset-light" src="assets/img/logo-mark-light.png" width="365" height="285" alt="">
+          <span class="brand-text">
+            <strong>Power Peasant</strong>
+            <span class="brand-meta" data-i18n="footer.brandMeta">Read-only BMS monitor</span>
+          </span>
+        </a>
+        <p><span data-i18n="footer.tagline1">No cloud. No account. No nonsense.</span><br><span data-i18n="footer.tagline2">Just your battery telemetry, on your machine.</span></p>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer" data-i18n-aria-label="footer.navAria">
+        <div>
+          <h2 data-i18n="footer.product">Product</h2>
+          <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#hardware" data-i18n="footer.hardware">Supported hardware</a>
+          <a href="#architecture" data-i18n="footer.architecture">Architecture</a>
+          <a href="#download" data-i18n="footer.download">Download</a>
+        </div>
+        <div>
+          <h2 data-i18n="footer.resources">Resources</h2>
+          <a href="https://github.com/moleculafree/power-peasant/blob/main/docs/en/README.md" target="_blank" rel="noopener" data-i18n="footer.manual">User manual</a>
+          <a href="https://github.com/moleculafree/power-peasant/blob/main/docs/specs/README.md" target="_blank" rel="noopener" data-i18n="footer.api">HTTP API</a>
+          <a href="https://github.com/moleculafree/power-peasant/blob/main/docs/protocols.md" target="_blank" rel="noopener" data-i18n="footer.protocols">Protocols</a>
+          <a href="https://moleculafree.github.io/power-peasant/policy/" target="_blank" rel="noopener" data-i18n="footer.privacy">Privacy policy</a>
+        </div>
+        <div>
+          <h2 data-i18n="footer.community">Community</h2>
+          <a href="https://github.com/moleculafree/power-peasant" target="_blank" rel="noopener" data-i18n="footer.github">GitHub</a>
+          <a href="https://github.com/moleculafree/power-peasant/releases" target="_blank" rel="noopener" data-i18n="footer.releases">Releases</a>
+          <a href="#donate" data-i18n="footer.donate">Donate</a>
+          <a href="https://send.monobank.ua/2MXeqRNEPw" target="_blank" rel="noopener" data-i18n="footer.monobank">Monobank</a>
+          <a href="https://www.paypal.com/donate/?hosted_button_id=J6SPY3YL5RLGE" target="_blank" rel="noopener" data-i18n="footer.paypal">PayPal</a>
+        </div>
+      </nav>
+    </div>
+
+    <div class="container footer-bottom">
+      <p><span data-i18n="footer.line1">Power Peasant · GPL-3.0 open source</span> · <span data-i18n="footer.line2">Made with respect for your LiFePO4 cells</span> · <span data-year>2026</span></p>
+      <a href="#top"><span data-i18n="footer.backToTop">Back to top</span> <span aria-hidden="true">↑</span></a>
+    </div>
+  </footer>
+</body>
+</html>

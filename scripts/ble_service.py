@@ -67,6 +67,10 @@ class BleService:
                         self.app.set_entry(addr, error='not in range')
                         via = 'direct'
                         self.app.log_event(f'{label}: not advertised (miss #{retries}); direct connect to {addr}', self.app.LOG_DEBUG)
+                if dev is not None:
+                    rssi = getattr(dev, 'rssi', None)
+                    if rssi is not None:
+                        self.app.SCAN_SERVICE.note_link_rssi(addr, rssi)
                 adv_name = (getattr(dev, 'name', None) or '').strip() if dev else ''
                 if adv_name:
                     adv_original = self.app.registry.display_name(adv_name)

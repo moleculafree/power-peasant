@@ -8,6 +8,8 @@ on:
       - 'tests/**'
       - 'assets/**'
       - 'packaging/**'
+      - 'site/**'
+      - 'policy/**'
       - 'requirements.txt'
       - '.github/workflows/tests.yml'
   pull_request:
@@ -16,6 +18,8 @@ on:
       - 'tests/**'
       - 'assets/**'
       - 'packaging/**'
+      - 'site/**'
+      - 'policy/**'
       - 'requirements.txt'
       - '.github/workflows/tests.yml'
   workflow_dispatch:

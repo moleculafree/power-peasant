@@ -227,15 +227,26 @@ class ScanLockTest(unittest.IsolatedAsyncioTestCase):
         pq.SCAN_SERVICE.seen[addr] = {
             "address": addr,
             "name": "PR100V22633138701097",
-            "last_rssi": -75,
+            "last_rssi": -90,
+            "best_rssi": -82,
             "last_seen": 10.0,
             "count": 1,
             "bms": True,
             "protocol": "bluetti",
             "manufacturer_data": {"19522": "424c5545545446"},
         }
+        pq.SCAN_SERVICE.scan["items"] = [{
+            "address": addr, "name": "PR100V22633138701097", "rssi": -90,
+        }]
+        pq.SCAN_SERVICE.note_link_rssi(addr, -52)
         row = next(r for r in pq.SCAN_SERVICE.seen_rows() if r["address"] == addr)
         self.assertTrue(row["encrypted"])
+        self.assertEqual(row["last_rssi"], -52)
+        self.assertEqual(row["best_rssi"], -52)
+        self.assertEqual(pq.SCAN_SERVICE.scan["items"][0]["rssi"], -52)
+        # An unknown address does not synthesise a history row.
+        pq.SCAN_SERVICE.note_link_rssi("00:00:00:00:00:00", -40)
+        self.assertNotIn("00:00:00:00:00:00", pq.SCAN_SERVICE.seen)
 
 
 class BtFailureTest(unittest.TestCase):

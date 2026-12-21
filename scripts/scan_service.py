@@ -173,12 +173,42 @@ class ScanService:
                          "label": (e.get("name") if e else None)})
         return rows
 
+    def note_link_rssi(self, address: str, rssi: int | None) -> None:
+        """Refresh the stored RSSI from the discovery made before connecting.
+
+        Bleak/WinRT has no connected-link RSSI call, so the worker records the
+        fresh advertisement reading it just resolved; connected batteries then
+        reuse this last reading (still marked stale in Air).
+        """
+        if rssi is None:
+            return
+        addr = str(address or "").strip()
+        if not addr:
+            return
+        value = int(rssi)
+        with self._lock:
+            rec = self.seen.get(addr)
+            if rec is None:
+                rec = next(
+                    (r for r in self.seen.values()
+                     if str(r.get("address") or "").lower() == addr.lower()),
+                    None,
+                )
+            if rec is not None:
+                rec["last_rssi"] = value
+                best = rec.get("best_rssi")
+                rec["best_rssi"] = (value if best is None
+                                    else max(int(best), value))
+            for item in self.scan["items"]:
+                if str(item.get("address") or "").lower() == addr.lower():
+                    item["rssi"] = value
+
     def air_items(self) -> list:
         """Radio results plus connected batteries that no longer advertise.
 
         A BMS stops advertising once the GATT link is up, so a scan cannot see
         it. Such a battery still belongs to "In air" and reuses the RSSI
-        measured in the last advertisement before the connection.
+        measured just before the connection.
         """
         devices = self._devices_fn()
         items = [dict(it) for it in self.scan["items"]]
