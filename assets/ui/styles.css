@@ -269,12 +269,13 @@ html[data-theme=light] .chip.airbtn:hover{border-color:#7cc9a0}
 .brow .nm>div:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .brow .mut{font-size:12px}
 .browshare{color:#8b6cf0;font-size:12px;line-height:1}
-.row.scan{grid-template-columns:minmax(240px,1fr) 132px 96px 118px;min-width:622px}
+.row.scan{grid-template-columns:minmax(0,1fr) 132px 96px 118px}
 .row.scan.lnk{cursor:pointer}
 .row.scan.lnk:hover{background:var(--hover)}
-.row.seen{grid-template-columns:minmax(240px,1fr) 132px 96px 118px 110px 64px;min-width:820px}
+.row.seen{grid-template-columns:minmax(0,1fr) 132px 96px 118px 110px 64px}
 .row.seen.lnk{cursor:pointer}
 .row.seen.lnk:hover{background:var(--hover)}
+.row.scan>div,.row.seen>div{min-width:0;overflow-wrap:anywhere}
 #smodal .box{max-height:calc(100vh - 40px);overflow:auto}
 #syncmodal{z-index:30}
 #syncperiod{flex-wrap:wrap}

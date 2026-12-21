@@ -245,33 +245,37 @@ $('devclose').onclick = closeDevice;
 $('devoriginrow').onclick = () => copyDeviceDetail('devorigin', 'originalNameCopied');
 $('devmacrow').onclick = () => copyDeviceDetail('devmac', 'macCopied');
 
-$('chkOnlyBat').onchange = async e => {
+async function saveScanFilter(key, want){
   if(!cfg) return;
-  const want = e.target.checked;
   cfg.ui = cfg.ui || {};
   cfg.ui.scan = cfg.ui.scan || {};
-  cfg.ui.scan.onlyBatteries = want;
+  const prev = !!cfg.ui.scan[key];
+  cfg.ui.scan[key] = want;
   let ok = false;
   try{
+    const patch = {scan: {}};
+    patch.scan[key] = want;
     const r = await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
-                                         body: JSON.stringify({ui: {scan: {onlyBatteries: want}}})});
+                                         body: JSON.stringify({ui: patch})});
     const data = await r.json().catch(() => null);
     if(r.ok && data && data.ok && data.verified && data.config && data.config.ui){
       cfg = data.config;
-      ok = !!cfg.ui.scan.onlyBatteries === want;
+      ok = !!cfg.ui.scan[key] === want;
     }
   }catch(err){ ok = false; }
   if(ok){
     showToast(t('viewSaved'));
   } else {
-    cfg.ui.scan.onlyBatteries = !want;
+    cfg.ui.scan[key] = prev;
     showToast(t('viewSaveFailed'), true);
   }
   scanRenderedTs = -1;
   scanPage[scanMode] = 0;
   histKey = '';
   renderScan();
-};
+}
+$('chkOnlyBat').onchange = e => saveScanFilter('onlyBatteries', e.target.checked);
+$('chkOnlySupported').onchange = e => saveScanFilter('onlySupported', e.target.checked);
 $('sclose').onclick = () => $('smodal').classList.remove('show');
 $('exportcsv').onclick = exportHistoryCsv;
 document.querySelectorAll('#syncperiod button').forEach(btn => {

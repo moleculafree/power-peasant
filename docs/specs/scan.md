@@ -249,6 +249,7 @@ Query parameters:
 | `sort` | `last` | `name`, `addr`, `last`, `count` or `rssi` |
 | `dir` | `desc` | `asc` or `desc` |
 | `only` | `0` | `1`/`true`/`yes` keeps rows that are `known` or whose raw name matches a protocol driver (`registry.match_name(name)`); service-only candidates with an unmatched name are excluded |
+| `supported` | `0` | `1`/`true`/`yes` keeps rows whose protocol can read battery data (`supported: true`; recognition-only models such as BLUETTI V1 and unknown protocols are excluded) |
 
 ### Request
 

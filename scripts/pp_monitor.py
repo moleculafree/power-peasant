@@ -3903,9 +3903,10 @@ def scan_air_items() -> list:
     return SCAN_SERVICE.air_items()
 
 
-def scan_history_rows(rows, sort="last", desc=True, only=False):
+def scan_history_rows(rows, sort="last", desc=True, only=False,
+                      supported=False):
     """Filter and sort scan-history rows for the server-side pager."""
-    return SCAN_SERVICE.history_rows(rows, sort, desc, only)
+    return SCAN_SERVICE.history_rows(rows, sort, desc, only, supported)
 
 
 def merged_scan(local_items, local_seen) -> dict:

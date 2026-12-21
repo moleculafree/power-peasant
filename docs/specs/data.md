@@ -72,7 +72,7 @@ Host: 127.0.0.1:8791
     "tray": {"showSoc": false, "showState": false, "closeToTray": true,
              "lazyWindow": true},
     "hiddenDevices": [],
-    "scan": {"onlyBatteries": true},
+    "scan": {"onlyBatteries": true, "onlySupported": false},
     "about": {
       "repo": "https://moleculafree.github.io/power-peasant/",
       "donate": ""

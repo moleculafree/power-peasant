@@ -61,7 +61,7 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertEqual(len(posts), 3,
                          "expected the settings, filter and language posts")
         self.assertTrue(any("JSON.stringify(body)" in p for p in posts))
-        self.assertTrue(any("{ui: {scan: {onlyBatteries: want}}}" in p for p in posts))
+        self.assertTrue(any("JSON.stringify({ui: patch})" in p for p in posts))
         self.assertTrue(any("{ui: {language: v}}" in p for p in posts))
         for post in posts:
             self.assertNotIn("stringify(cfg)", post)
@@ -82,12 +82,29 @@ class ScopedConfigWritesTest(unittest.TestCase):
             self.assertNotIn(foreign, body,
                              f"settings must not send another control's {foreign}")
 
+    def test_scan_filter_harness_runs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "scan_filter_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("ALL SCAN FILTER CHECKS PASSED", proc.stdout)
+
     def test_scan_filter_sends_only_its_own_flag(self):
-        index = HTML.index("$('chkOnlyBat').onchange")
-        end = HTML.index("\n};", index)
-        handler = HTML[index:end]
-        self.assertIn("onlyBatteries: want", handler)
+        handler = function_body("saveScanFilter")
+        self.assertIn("patch.scan[key] = want", handler)
+        self.assertIn("JSON.stringify({ui: patch})", handler)
         self.assertNotIn("JSON.stringify(cfg)", handler)
+        self.assertIn(
+            "$('chkOnlyBat').onchange = e => saveScanFilter('onlyBatteries', e.target.checked);",
+            HTML,
+        )
+        self.assertIn(
+            "$('chkOnlySupported').onchange = e => saveScanFilter('onlySupported', e.target.checked);",
+            HTML,
+        )
 
     def test_periodic_history_refresh_does_not_restart_an_in_flight_request(self):
         # A slow group chart must not abort and restart itself every 2 s: the
@@ -820,6 +837,23 @@ class ScanRssiTest(unittest.TestCase):
 
     def test_unknown_devices_get_an_empty_status_cell(self):
         self.assertNotIn('badge">—</span>', HTML)
+
+    def test_scan_filters_update_both_tab_counts_and_supported_rows(self):
+        body = function_body("renderScan")
+        self.assertIn("cfg.ui.scan.onlySupported", body)
+        self.assertIn("chkOnlySupported", body)
+        self.assertIn("air.filter(i => supportsData(i))", body)
+        self.assertIn("loadScanHistory()", body)
+        self.assertNotIn("t('notSupported')", body)
+        history_key = function_body("historyKey")
+        self.assertIn("onlySupported", history_key)
+        load = function_body("loadScanHistory")
+        self.assertIn("&supported=", load)
+        self.assertIn('minmax(0,1fr)', CSS)
+        self.assertIn("overflow-wrap:anywhere", CSS)
+        for code, table in I18N.items():
+            self.assertIn("onlySupportedCheck", table, f"{code} missing filter")
+            self.assertTrue(str(table["onlySupportedCheck"]).strip())
 
     def test_remote_scan_does_not_trust_the_remote_added_flag(self):
         body = function_body("manualScan")

@@ -170,7 +170,8 @@ Open **http://127.0.0.1:8791/**
 
 The scan dialog shows the latest radio scan on demand: name, MAC, RSSI, BMS flag,
 and a history of devices seen earlier. From there you can connect a new battery
-immediately, clear the history, or enable the **batteries only** filter. The **Scan**
+immediately, clear the history, or enable the **batteries only** and **supported
+batteries only** filters. The **Scan**
 button (in the scan dialog and in **＋ Battery**) scans the selected server's radio;
 opening either dialog also refreshes a stale scan. In **＋ Battery**, the search box
 filters the available list by name or MAC; it does not trigger a scan. Scanning is
@@ -190,8 +191,9 @@ complete air history of that server (authorized by its access token), not only
 the batteries it shares. The **＋ Battery** list still
 only offers batteries the owner shared, and a battery that is only added on the
 owner never appears as a chip on the hub. The scan history keeps up to 5000 devices and
-is loaded from the server one page at a time; the **batteries only** filter applies to
-both the **In air** and **History** tabs.
+is loaded from the server one page at a time; the **batteries only** and
+**supported batteries only** filters apply to both the **In air** and **History**
+tabs, and the tab headings show the filtered row counts.
 
 **New batteries are never enrolled automatically.** A normal start only restores
 the batteries that were explicitly added before (and batteries that already have a
@@ -456,6 +458,7 @@ on first start and is not part of the template.
 | `ui.chart.defaultWindowSec` | default chart window, s (0 = all) |
 | `ui.view.metric` / `chartStyle` / `windowSec` / `selected` / `charts` | last chart and filter state; `charts` keeps per-tab metric/style/window |
 | `ui.scan.onlyBatteries` | "show only batteries" in the scan dialog |
+| `ui.scan.onlySupported` | "show only supported batteries" in the scan dialog |
 | `ui.hiddenDevices` | local batteries hidden from the dashboard; they keep being monitored and counted in groups |
 | `server.pollIntervalSec` | BLE poll interval (after restart) |
 | `server.logIntervalSec` | CSV row interval; `0` disables periodic logging (after restart) |

@@ -56,6 +56,8 @@ class ScanRoutes:
                 sort = "last"
             desc = (query.get("dir") or ["desc"])[0].lower() != "asc"
             only = (query.get("only") or ["0"])[0].lower() in ("1", "true", "yes")
+            supported = (query.get("supported") or ["0"])[0].lower() in (
+                "1", "true", "yes")
             if not handler._is_local() and sid != "local":
                 handler._reply_error("local only", 403)
                 return
@@ -78,7 +80,7 @@ class ScanRoutes:
                 with self.lock:
                     sname = self.server_label("local")
                     rows = tag(self.scan_seen_rows(), "local", sname)
-                rows = self.scan_history_rows(rows, sort, desc, only)
+                rows = self.scan_history_rows(rows, sort, desc, only, supported)
                 total = len(rows)
                 handler._reply({"ok": True, "total": total,
                                 "offset": offset, "limit": limit,
@@ -95,7 +97,7 @@ class ScanRoutes:
                     rsid = srv["id"]
                     rname = srv.get("name") or rsid
                     rows.extend(tag(self.remote_scan_rows(srv), rsid, rname))
-                rows = self.scan_history_rows(rows, sort, desc, only)
+                rows = self.scan_history_rows(rows, sort, desc, only, supported)
                 total = len(rows)
                 handler._reply({"ok": True, "total": total,
                                 "offset": offset, "limit": limit,
@@ -108,7 +110,8 @@ class ScanRoutes:
                 return
             sname = srv.get("name") or sid
             items = self.scan_history_rows(
-                tag(self.remote_scan_rows(srv), sid, sname), sort, desc, only)
+                tag(self.remote_scan_rows(srv), sid, sname), sort, desc, only,
+                supported)
             total = len(items)
             items = items[offset:offset + limit]
             handler._reply({"ok": True, "total": total, "offset": offset,

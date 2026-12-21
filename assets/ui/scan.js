@@ -74,13 +74,20 @@ function renderScan(){
   });
   const items = [...byUid.values()].filter(keep);
   const onlyBat = !!(cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries);
+  const onlySupported = !!(cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlySupported);
   const chk = $('chkOnlyBat');
   if(chk) chk.checked = onlyBat;
-  const air = onlyBat ? items.filter(i => i.known || isBms(i)) : items;
+  const chkSupported = $('chkOnlySupported');
+  if(chkSupported) chkSupported.checked = onlySupported;
+  let air = onlyBat ? items.filter(i => i.known || isBms(i)) : items;
+  if(onlySupported) air = air.filter(i => supportsData(i));
   const tabAir = document.querySelector('#scantabs [data-t="air"]');
   const tabHist = document.querySelector('#scantabs [data-t="hist"]');
+  const hkey = historyKey();
+  if(hkey !== histKey && !histBusy){ histItems = []; }
+  if((hkey !== histKey || scan.ts !== histScanTs) && !histBusy) loadScanHistory();
   if(tabAir) tabAir.textContent = t('tabAir', {n: air.length});
-  if(tabHist) tabHist.textContent = t('tabHist', {n: histKey ? histTotal : Number(scan.seen_total || 0)});
+  if(tabHist) tabHist.textContent = t('tabHist', {n: histKey ? histTotal : 0});
   $('clearhist').style.display = (scanMode === 'hist') ? '' : 'none';
   if(!$('smodal').classList.contains('show')) return;
 
@@ -93,9 +100,6 @@ function renderScan(){
   }
 
   if(scanMode === 'hist'){
-    const key = historyKey();
-    if(key !== histKey && !histBusy){ histItems = []; }
-    if((key !== histKey || scan.ts !== histScanTs) && !histBusy) loadScanHistory();
     renderHistory();
     return;
   }
@@ -120,8 +124,7 @@ function renderScan(){
     const status = i.connected ? `<span class="badge ok">${t('stConnected')}</span>`
       : i.known ? `<span class="badge bad">${t('stOffline')}</span>`
       : i.ignored ? `<span class="badge">${t('stRemoved')}</span>`
-      : (isBms(i) && !supportsData(i) ? `<span class="badge">${t('notSupported')}</span>`
-      : (isBms(i) ? `<span class="badge warn">${t('stNew')}</span>` : ''));
+      : (isBms(i) ? `<span class="badge warn">${t('stNew')}</span>` : '');
     const addBtn = (supportsData(i) && (i.server || 'local') === 'local'
                     && (!i.known || i.ignored))
       ? `<button class="iconbtn mini" data-add="${i.address}" data-server="local">${t('connect')}</button>`

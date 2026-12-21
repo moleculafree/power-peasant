@@ -89,6 +89,21 @@ class ScanHistoryRowsTest(unittest.TestCase):
         out = pq.scan_history_rows(rows, "last", True, only=True)
         self.assertEqual([r["address"] for r in out], ["cc", "aa"])
 
+    def test_supported_filter_keeps_only_supported_batteries(self):
+        rows = [
+            {"address": "aa", "name": "TV", "supported": False, "last_seen": 10},
+            {"address": "bb", "name": "AC3002309000291811", "supported": False,
+             "last_seen": 20},
+            {"address": "cc", "name": "P-12345", "supported": True, "last_seen": 30},
+            {"address": "dd", "name": "My Battery", "known": True,
+             "supported": True, "last_seen": 40},
+        ]
+        out = pq.scan_history_rows(rows, "last", True, supported=True)
+        self.assertEqual([r["address"] for r in out], ["dd", "cc"])
+        combined = pq.scan_history_rows(rows, "last", True, only=True,
+                                        supported=True)
+        self.assertEqual([r["address"] for r in combined], ["dd", "cc"])
+
     def test_sort_and_direction(self):
         rows = [
             {"address": "aa", "name": "B", "last_seen": 10, "count": 2},

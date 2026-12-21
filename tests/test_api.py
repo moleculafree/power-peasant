@@ -666,6 +666,19 @@ class RemoteScanHistoryApiTest(ApiTestCase):
         self.assertEqual(data["total"], 1)
         self.assertEqual(data["items"][0]["address"], "aa")
 
+    def test_history_supported_filter_keeps_only_supported_batteries(self):
+        pq.SCAN_SERVICE.seen["bb"] = {
+            "address": "bb", "name": "P-12100BNNA70-B01607",
+            "last_seen": 6.0, "count": 1, "last_rssi": -60}
+        pq.SCAN_SERVICE.seen["cc"] = {
+            "address": "cc", "name": "AC3002309000291811",
+            "last_seen": 7.0, "count": 1, "last_rssi": -65}
+        status, data = self._get_authed(
+            "/api/scan/history?server=local&supported=1&offset=0&limit=50")
+        self.assertEqual(status, 200)
+        self.assertEqual([row["address"] for row in data["items"]], ["bb"])
+        self.assertEqual(data["total"], 1)
+
     def test_shared_data_reports_the_full_history_size(self):
         # a cached remote's seen_total must not leak into this server's own
         # history count: /api/scan/history?server=local only pages local rows

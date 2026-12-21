@@ -304,16 +304,25 @@ class SaveConfigTest(unittest.TestCase):
         pq.save_config(cfg)
 
     def test_partial_scan_patch_keeps_servers_and_hidden_devices(self):
+        self.assertEqual(
+            pq._clean_config(pq._merge_cfg(pq.DEFAULT_CONFIG, {}))["ui"]["scan"],
+            {"onlyBatteries": True, "onlySupported": False},
+        )
         self._write_config(
             ui={"hiddenDevices": ["AA:00:00:00:00:01"],
-                "scan": {"onlyBatteries": True}},
+                "scan": {"onlyBatteries": True, "onlySupported": False}},
             servers={"items": [{"id": "pi", "name": "Pi", "url": "http://pi"}]})
         with pq.CONFIG_LOCK:
             merged = pq._clean_config(pq._merge_cfg(
                 pq.get_config(), {"ui": {"scan": {"onlyBatteries": False}}}))
             pq.save_config(merged)
+        with pq.CONFIG_LOCK:
+            merged = pq._clean_config(pq._merge_cfg(
+                pq.get_config(), {"ui": {"scan": {"onlySupported": True}}}))
+            pq.save_config(merged)
         saved = pq.get_config()
         self.assertFalse(saved["ui"]["scan"]["onlyBatteries"])
+        self.assertTrue(saved["ui"]["scan"]["onlySupported"])
         self.assertEqual([s["id"] for s in saved["servers"]["items"]],
                          ["local", "pi"])
         self.assertEqual(saved["ui"]["hiddenDevices"], ["AA:00:00:00:00:01"])

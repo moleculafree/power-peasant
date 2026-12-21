@@ -274,11 +274,24 @@ class ScanService:
             items.append(item)
         return items
 
-    def history_rows(self, rows, sort="last", desc=True, only=False):
+    def _row_supported(self, row: dict) -> bool:
+        """Whether a history row's protocol can read data (desktop `supported`)."""
+        if isinstance(row.get("supported"), bool):
+            return row["supported"]
+        name = row.get("name")
+        protocol = row.get("protocol")
+        driver = (self._registry.by_id(protocol) if protocol
+                  else self._registry.match_name(name))
+        return bool(driver is not None and driver.can_probe(name))
+
+    def history_rows(self, rows, sort="last", desc=True, only=False,
+                     supported=False):
         """Filter and sort scan-history rows for the server-side pager."""
         if only:
             rows = [r for r in rows
                     if r.get("known") or self._registry.match_name(r.get("name"))]
+        if supported:
+            rows = [r for r in rows if self._row_supported(r)]
         if sort == "name":
             key = lambda r: (str(r.get("name") or r.get("label") or "").lower(),
                              str(r.get("address") or ""))

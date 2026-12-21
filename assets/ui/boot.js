@@ -713,7 +713,8 @@ function historyKey(){
   const sort = (scanSort.hist && scanSort.hist.key) || 'last';
   const dir = (scanSort.hist && scanSort.hist.dir) < 0 ? 'desc' : 'asc';
   const only = (cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries) ? 1 : 0;
-  return [server, page, sort, dir, only].join('|');
+  const supported = (cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlySupported) ? 1 : 0;
+  return [server, page, sort, dir, only, supported].join('|');
 }
 
 async function loadScanHistory(){
@@ -723,7 +724,8 @@ async function loadScanHistory(){
   const sort = (scanSort.hist && scanSort.hist.key) || 'last';
   const dir = (scanSort.hist && scanSort.hist.dir) < 0 ? 'desc' : 'asc';
   const only = (cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlyBatteries) ? 1 : 0;
-  const key = [server, page, sort, dir, only].join('|');
+  const supported = (cfg && cfg.ui && cfg.ui.scan && cfg.ui.scan.onlySupported) ? 1 : 0;
+  const key = [server, page, sort, dir, only, supported].join('|');
   const seq = ++histSeq;
   const scanTs = scan.ts;
   histBusy = true;
@@ -731,7 +733,8 @@ async function loadScanHistory(){
   try{
     const url = '/api/scan/history?server=' + encodeURIComponent(server)
       + '&offset=' + (page * SCAN_PAGE) + '&limit=' + SCAN_PAGE
-      + '&sort=' + encodeURIComponent(sort) + '&dir=' + dir + '&only=' + only;
+      + '&sort=' + encodeURIComponent(sort) + '&dir=' + dir + '&only=' + only
+      + '&supported=' + supported;
     const r = await fetch(url, {cache:'no-store'});
     const d = await r.json();
     if(seq !== histSeq) return;
