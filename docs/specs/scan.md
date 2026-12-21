@@ -156,7 +156,10 @@ Bluetooth off returns `reason: "no_bluetooth"`. When the target has
 radio and the request returns `reason: "bluetooth_disabled"` (HTTP 403 for a
 denied target; local `/api/scan` answers `{"ok": false, "reason":
 "bluetooth_disabled"}` and `/api/data` reports `bluetooth.ok: false` with the
-same reason). The scan runs for
+same reason). Switching the setting off also cancels an in-flight radio scan
+and closes active BLE links before the settings response returns (bounded by
+the 5 s apply timeout; the coroutine keeps closing in the background if the
+stack is slower). The scan runs for
 `server.scanDurationSec` seconds (default 10, clamped 5..30). Manual and
 `POST /api/scan` hub scans pause local BLE polling for the active scan and
 resume with an immediate fresh poll afterwards; background rediscovery scans do

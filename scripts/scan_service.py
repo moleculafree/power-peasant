@@ -95,6 +95,15 @@ class ScanService:
         self._scan_duration_fn = scan_duration_fn or (lambda: 10.0)
         self._use_bluetooth_fn = use_bluetooth_fn or (lambda: True)
         self._manual_scan_active = False
+        self._active_scan_task = None
+
+    def cancel_active_scan(self):
+        """Cancel an in-flight radio scan (settings switched Bluetooth off)."""
+        task = self._active_scan_task
+        if task is None or task.done() or task is asyncio.current_task():
+            return None
+        task.cancel()
+        return task
 
     def bluetooth_enabled(self) -> bool:
         """`server.useBluetooth`: when false the radio must not be touched."""
@@ -385,6 +394,8 @@ class ScanService:
         if not self.bluetooth_enabled():
             return []
         duration = self.scan_duration()
+        task = asyncio.current_task()
+        self._active_scan_task = task
         if pause_polling:
             self._manual_scan_active = True
         try:
@@ -400,6 +411,8 @@ class ScanService:
         finally:
             if pause_polling:
                 self._manual_scan_active = False
+            if self._active_scan_task is task:
+                self._active_scan_task = None
         with self._lock:
             self.bt_status.update(ok=True, reason=None, message=None,
                                   checked=time.time())

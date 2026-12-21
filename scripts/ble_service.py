@@ -1,6 +1,8 @@
 """BLE worker lifecycle: connect, poll, register a device."""
 from __future__ import annotations
 
+import asyncio
+
 
 def history_log_due(last_log: float, now: float, interval: float) -> bool:
     """A zero interval disables periodic history writes."""
@@ -10,47 +12,73 @@ def history_log_due(last_log: float, now: float, interval: float) -> bool:
 class BleService:
     def __init__(self, app):
         self.app = app
+        self._lifecycle = None
+        self._lifecycle_loop = None
+
+    def _lifecycle_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._lifecycle is None or self._lifecycle_loop is not loop:
+            self._lifecycle = asyncio.Lock()
+            self._lifecycle_loop = loop
+        return self._lifecycle
 
     def _bluetooth_enabled(self) -> bool:
         fn = getattr(self.app, "use_bluetooth", None)
         return bool(fn()) if callable(fn) else True
 
     async def pause_all(self):
-        """Stop every BLE worker for `server.useBluetooth=false`; keep device data."""
-        tasks = []
-        with self.app.LOCK:
-            for addr, entry in self.app.REGISTRY.devices.items():
-                task = entry.get("task")
-                entry["task"] = None
-                entry.update(connected=False, error="bt_disabled",
-                             error_detail=None)
-                if task is not None and not task.done():
-                    tasks.append(task)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await self.app.asyncio.gather(*tasks, return_exceptions=True)
-        self.app.log_event("Bluetooth disabled in settings; local polling paused",
-                           self.app.LOG_MISC)
+        """Stop every BLE worker and scan for `server.useBluetooth=false`."""
+        async with self._lifecycle_lock():
+            tasks = []
+            with self.app.LOCK:
+                for addr, entry in self.app.REGISTRY.devices.items():
+                    task = entry.get("task")
+                    entry.update(connected=False, error="bt_disabled",
+                                 error_detail=None)
+                    if task is not None and not task.done():
+                        tasks.append((addr, task))
+                    elif task is not None:
+                        entry["task"] = None
+            for _addr, task in tasks:
+                task.cancel()
+            if tasks:
+                await self.app.asyncio.gather(
+                    *(task for _addr, task in tasks), return_exceptions=True)
+            with self.app.LOCK:
+                for addr, task in tasks:
+                    entry = self.app.REGISTRY.devices.get(addr)
+                    if entry is not None and entry.get("task") is task:
+                        entry["task"] = None
+            cancel_scan = getattr(self.app.SCAN_SERVICE, "cancel_active_scan", None)
+            if callable(cancel_scan):
+                scan_task = cancel_scan()
+                if scan_task is not None:
+                    await self.app.asyncio.gather(scan_task,
+                                                  return_exceptions=True)
+            self.app.log_event(
+                "Bluetooth disabled in settings; local polling paused",
+                self.app.LOG_MISC)
 
     async def resume_all(self):
         """Restart BLE workers for unpaused local devices after re-enabling."""
-        if not self._bluetooth_enabled():
-            return
-        with self.app.LOCK:
-            for addr, entry in self.app.REGISTRY.devices.items():
-                if entry.get("paused"):
-                    continue
-                task = entry.get("task")
-                if task is not None and not task.done():
-                    continue
-                entry.update(connected=False, error="starting",
-                             error_detail=None)
-                name = entry.get("name") or addr
-                entry["task"] = self.app.asyncio.create_task(
-                    self.app.worker(addr, name))
-        self.app.log_event("Bluetooth enabled in settings; resuming local polling",
-                           self.app.LOG_MISC)
+        async with self._lifecycle_lock():
+            if not self._bluetooth_enabled():
+                return
+            with self.app.LOCK:
+                for addr, entry in self.app.REGISTRY.devices.items():
+                    if entry.get("paused"):
+                        continue
+                    task = entry.get("task")
+                    if task is not None and not task.done():
+                        continue
+                    entry.update(connected=False, error="starting",
+                                 error_detail=None)
+                    name = entry.get("name") or addr
+                    entry["task"] = self.app.asyncio.create_task(
+                        self.app.worker(addr, name))
+            self.app.log_event(
+                "Bluetooth enabled in settings; resuming local polling",
+                self.app.LOG_MISC)
 
     async def worker(self, addr: str, name: str):
         label = name

@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import pp_monitor as pq
-from ble_service import history_log_due
+from ble_service import BleService, history_log_due
 
 
 class HistoryLogIntervalTest(unittest.TestCase):
@@ -371,6 +372,136 @@ class UseBluetoothGuardTest(unittest.IsolatedAsyncioTestCase):
             await pq.BLE.resume_all()
         self.assertIsNone(entry["task"])
         worker.assert_not_called()
+
+    async def test_pause_all_cancels_an_in_flight_scan(self):
+        from scan_service import ScanService
+
+        state = {"on": True}
+        entered = asyncio.Event()
+
+        async def discover(*args, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+        service = ScanService(
+            devices_fn=lambda: {}, ignored_fn=lambda: set(),
+            remote_fn=lambda: {}, server_label_fn=lambda sid: sid,
+            visibility_fn=lambda: {}, visibility_parts_fn=lambda v: (None, None, set(), set()),
+            scan_lock=asyncio.Lock(),
+            use_bluetooth_fn=lambda: state["on"],
+        )
+        app = SimpleNamespace(
+            LOCK=threading.Lock(),
+            REGISTRY=SimpleNamespace(devices={}),
+            asyncio=asyncio,
+            SCAN_SERVICE=service,
+            LOG_MISC="misc",
+            log_event=lambda *a, **k: None,
+        )
+        with mock.patch("scan_service.BleakScanner.discover", new=discover):
+            scan_task = asyncio.create_task(service.scan_all(pause_polling=True))
+            await asyncio.wait_for(entered.wait(), 2)
+            state["on"] = False
+            await asyncio.wait_for(BleService(app).pause_all(), 2)
+            await asyncio.gather(scan_task, return_exceptions=True)
+        self.assertTrue(scan_task.cancelled())
+        self.assertFalse(service.manual_scan_active())
+
+    async def test_pause_all_closes_bleak_client_and_cancels_worker(self):
+        closed = asyncio.Event()
+        reading = asyncio.Event()
+        state = {"on": True}
+
+        class Client:
+            def __init__(self, target, timeout=20):
+                self.is_connected = False
+
+            async def __aenter__(self):
+                self.is_connected = True
+                return self
+
+            async def __aexit__(self, *exc):
+                await asyncio.sleep(0.01)  # disconnect is asynchronous
+                self.is_connected = False
+                closed.set()
+                return False
+
+            async def start_notify(self, *args):
+                pass
+
+        class Reader:
+            def __init__(self, *args, **kwargs):
+                self.last_rtt_ms = 1.0
+                self.on_notify = lambda *a: None
+
+            async def establish(self, client):
+                pass
+
+            async def read_data(self, client):
+                reading.set()
+                await asyncio.Event().wait()
+
+        class Protocol:
+            id = "pq"
+            label = "PQ"
+            notify_uuid = "ff01"
+
+        async def find_device(address, timeout=6):
+            return SimpleNamespace(rssi=-60, name="P-1")
+
+        async def discover(*args, **kwargs):
+            return []
+
+        app = SimpleNamespace(
+            LOCK=threading.Lock(),
+            REGISTRY=SimpleNamespace(devices={}, last_values={}),
+            LOG_DEBUG="debug", LOG_MISC="misc", LOG_WARNING="warn",
+            LOG_ERROR="error", LOG_INTERVAL=10, POLL_INTERVAL=2.0,
+            BleakScanner=SimpleNamespace(find_device_by_address=find_device),
+            BleakClient=Client,
+            asyncio=asyncio,
+            time=SimpleNamespace(time=lambda: 100.0,
+                                 strftime=lambda fmt: "12:00:00"),
+            random=SimpleNamespace(uniform=lambda a, b: 1.0),
+            bms_ble=SimpleNamespace(BleReader=Reader, describe_error=str,
+                                    looks_not_found=lambda exc: False),
+            _bt_failure=lambda exc: ("error", str(exc)),
+            _sanitize_csv_name=lambda name: name,
+            registry=SimpleNamespace(by_id=lambda ident: Protocol(),
+                                     match_name=lambda name: Protocol(),
+                                     display_name=lambda name: name),
+            _device_error=str,
+            SCAN_SERVICE=SimpleNamespace(
+                note_link_rssi=lambda *a: None,
+                wait_manual_scan_done=lambda: asyncio.sleep(0),
+                manual_scan_active=lambda: False,
+            ),
+            use_bluetooth=lambda: state["on"],
+            discover=discover,
+            mark_bluetooth_ok=lambda: None,
+            save_known_devices=lambda **kw: None,
+            save_last_values=lambda **kw: None,
+            log_event=lambda *a, **k: None,
+        )
+        app.set_entry = (lambda addr, **kw:
+                         app.REGISTRY.devices.setdefault(addr, {}).update(kw))
+        app.REGISTRY.devices["AA:BB"] = {
+            "name": "P-1", "original_name": "P-1", "paused": False,
+            "protocol": "pq", "logger": None, "history": [],
+        }
+        service = BleService(app)
+        task = asyncio.create_task(service.worker("AA:BB", "P-1"))
+        app.REGISTRY.devices["AA:BB"]["task"] = task
+        await asyncio.wait_for(reading.wait(), 2)
+        self.assertTrue(app.REGISTRY.devices["AA:BB"].get("connected"))
+        state["on"] = False
+        await asyncio.wait_for(service.pause_all(), 2)
+        self.assertTrue(closed.is_set())
+        self.assertTrue(task.cancelled())
+        entry = app.REGISTRY.devices["AA:BB"]
+        self.assertFalse(entry["connected"])
+        self.assertEqual(entry["error"], "bt_disabled")
+        self.assertIsNone(entry["task"])
 
 
 if __name__ == "__main__":
