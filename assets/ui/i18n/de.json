@@ -416,7 +416,7 @@
   "storageStage_done": "Fertig",
   "storageStage_error": "Fehler",
   "secMerge": "Gerätedaten",
-  "mergeSameDevice": "Dieselbe Batterie von mehreren Servern zusammenführen",
+  "mergeSameDevice": "Identische Batterien zusammenführen",
   "mergeSameDeviceHint": "Lokale und entfernte Quellen werden als ein Datenstrom gelesen: lokal hat Vorrang, entfernt füllt Lücken. CSV-Dateien bleiben getrennt; Freigaben bleiben pro Quelle. Gruppen zählen dieselbe Adresse immer einmal; der Schalter steuert nur Live-Daten und Diagramme.",
   "trayCloseHint": "Beim Schließen des Fensters läuft die App im Infobereich weiter; Überwachung und Synchronisierung bleiben aktiv.",
   "trayLazyHint": "Ein geschlossenes Fenster wird samt WebView2 entladen; Überwachung und Infobereich laufen weiter. Erneut öffnen über das Infobereich-Symbol. Die Änderung gilt nach einem Neustart der Anwendung.",

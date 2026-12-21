@@ -12,6 +12,7 @@ It replaces the old GitHub Pages view that rendered the repository `README.md`.
 | `i18n.js` | English, German and Ukrainian dictionaries for every visible string, attribute and JS message. |
 | `app.js` | Progressive enhancement: language switch, theme switch (auto → light → dark), mobile menu, copy buttons, install tabs, GitHub stars and latest release lookup. |
 | `install.sh` | Real one-line installer for Linux/macOS (clone/update, venv, dependencies, start). |
+| `policy/` | Privacy policy pages served at `/policy/` (EN / UK / DE, index and styles). |
 | `assets/fonts/` | Self-hosted Manrope and IBM Plex Mono (WOFF2). |
 | `assets/img/` | Mascot illustration (ink + light variants), logo mark (ink + light variants) and real app screenshots/crops. |
 | `assets/favicon.*`, `assets/apple-touch-icon.png` | Favicons derived from the mascot illustration. |
@@ -50,11 +51,11 @@ python -m http.server 8931 --bind 127.0.0.1 --directory site
 ## How it goes live
 
 GitHub Pages is deployed by [`.github/workflows/pages.yml`](../.github/workflows/pages.yml)
-using **GitHub Actions**. On pushes to `main` that touch `site/**`, `policy/**` or the
+using **GitHub Actions**. On pushes to `main` that touch `site/**` or the
 workflow — and on manual `workflow_dispatch` — it builds `_site/` from:
 
 * `site/` at the site root: landing page, assets, `install.sh`, `og-image.png`;
-* `policy/` at `/policy/`: privacy policy pages, keeping their existing canonical URLs.
+* `site/policy/` at `/policy/`: privacy policy pages, keeping their existing canonical URLs.
 
 The workflow uploads `_site/` with `actions/upload-pages-artifact` and deploys it with
 `actions/deploy-pages`. Public URLs:
@@ -71,7 +72,7 @@ GitHub Actions**. After switching the source, run the workflow once manually
 For a future custom domain (for example `https://powerpeasant.app/`), add `CNAME`,
 configure DNS and update the canonical/OG/twitter URLs in `site/index.html`, the
 `install.sh` URL in `site/index.html` and `site/install.sh`, and the canonical /
-`hreflang` URLs in `policy/*.html`.
+`hreflang` URLs in `site/policy/*.html`.
 
 ## Content rules
 

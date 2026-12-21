@@ -83,13 +83,11 @@ class LandingPageTest(unittest.TestCase):
         for needle in (
             "branches: [main]",
             "'site/**'",
-            "'policy/**'",
             "'.github/workflows/pages.yml'",
             "workflow_dispatch:",
             "pages: write",
             "id-token: write",
             "cp -R site/. _site/",
-            "cp -R policy _site/policy",
             "test -f _site/index.html",
             "test -f _site/install.sh",
             "test -f _site/policy/index.html",
@@ -100,8 +98,9 @@ class LandingPageTest(unittest.TestCase):
         ):
             self.assertIn(needle, workflow)
         self.assertFalse((ROOT / "index.html").exists())
+        self.assertFalse((ROOT / "policy").exists())
         for policy_file in ("index.html", "en.html", "uk.html", "de.html", "style.css"):
-            self.assertTrue((ROOT / "policy" / policy_file).is_file(), policy_file)
+            self.assertTrue((SITE / "policy" / policy_file).is_file(), policy_file)
 
     def test_public_urls_point_to_the_site_root(self) -> None:
         html = INDEX.read_text(encoding="utf-8")

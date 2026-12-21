@@ -254,7 +254,7 @@ another port).
 ### One battery seen from several servers
 
 If the same BMS is visible locally and through a remote server, enable **☰ → Settings →
-Remote servers → Device data → Merge the same battery seen on several servers**. The data layer resolves
+Storage → Device data → Merge identical batteries**. The data layer resolves
 both ids to one canonical BLE address:
 
 - live/static values come from the local source while it is fresh; a remote source is the

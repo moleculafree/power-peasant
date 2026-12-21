@@ -416,7 +416,7 @@
   "storageStage_done": "Done",
   "storageStage_error": "Failed",
   "secMerge": "Device data",
-  "mergeSameDevice": "Merge the same battery seen on several servers",
+  "mergeSameDevice": "Merge identical batteries",
   "mergeSameDeviceHint": "Local and remote sources are read as one stream: local wins, remote fills gaps. CSV files stay separate; sharing remains per source. Groups always count the same address once; the switch controls merged live data and charts.",
   "trayCloseHint": "Closing the window hides the app in the tray; monitoring and synchronisation keep running.",
   "trayLazyHint": "A closed window is unloaded together with WebView2; monitoring and the tray keep running. Reopen it from the tray icon. The change applies after the app restarts.",
