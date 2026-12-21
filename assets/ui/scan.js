@@ -21,13 +21,13 @@ function renderHistory(){
                         && (!r.known || r.ignored))
           ? ` <button class="iconbtn mini" data-add="${r.address}" data-server="local">${t('addDo')}</button>` : '';
         return `<div class="row seen ${r.known?'lnk':''}" data-id="${r.uid || r.address}" data-known="${r.known?1:0}">
-          <div>${nm}${verBadge(r.bms_version)}${badges ? ' ' + badges : ''}${addBtn}</div>
+          <div>${nm}${verBadge(r.bms_version)}${lockIcon(r.encrypted)}${badges ? ' ' + badges : ''}${addBtn}</div>
           <div class="mut">${r.address}</div>
           <div>${protoCell(r)}</div>
           <div>${serverCell(r)}</div>
           <div class="num">${when}</div>
           <div class="num">${r.count}</div>
-          <div class="num">${r.last_rssi === null || r.last_rssi === undefined ? '—' : r.last_rssi + ' dBm'}</div></div>`;
+          <div class="num">${SignalBars.icon(r.last_rssi, false)}</div></div>`;
       }).join('') : `<div class="row seen"><div class="mut">${t('emptyHistory')}</div></div>`;
   if(histTotal > 0){
     const pages = Math.max(1, Math.ceil(histTotal / SCAN_PAGE));
@@ -130,15 +130,13 @@ function renderScan(){
       ? `<button class="iconbtn mini" data-add="${i.address}" data-server="local">${t('connect')}</button>`
       : status;
     const nm = i.display_name || i.name || i.label || t('unnamed');
-    const rssiEmpty = i.rssi === null || i.rssi === undefined;
-    const rssi = rssiEmpty ? '—' : `${i.rssi} dBm${i.rssi_stale ? '*' : ''}`;
     const rssiTitle = i.rssi_stale ? ` title="${esc(t('rssiLast'))}"` : '';
     return `<div class="row scan ${i.known?'lnk':''}" data-id="${i.uid || i.address}" data-known="${i.known?1:0}">
-      <div>${nm}${verBadge(i.bms_version)}${i.known?` <span class="badge ok">${t('stAdded')}</span>`:''}${i.ignored?' <span class="badge">'+t('stRemoved')+'</span>':''}${action ? ' ' + action : ''}</div>
+      <div>${nm}${verBadge(i.bms_version)}${lockIcon(i.encrypted)}${i.known?` <span class="badge ok">${t('stAdded')}</span>`:''}${i.ignored?' <span class="badge">'+t('stRemoved')+'</span>':''}${action ? ' ' + action : ''}</div>
       <div class="mut">${i.address}</div>
       <div>${protoCell(i)}</div>
       <div>${serverCell(i)}</div>
-      <div class="num${i.rssi_stale ? ' mut' : ''}"${rssiTitle}>${rssi}</div></div>`;
+      <div class="num${i.rssi_stale ? ' mut' : ''}"${rssiTitle}>${SignalBars.icon(i.rssi, !!i.rssi_stale)}</div></div>`;
   }).join('') : `<div class="row scan"><div class="mut">${t('nothingFound')}</div></div>`;
   $('scanlist').innerHTML = head + body + scanPager(mode, total);
   wireScanTable();

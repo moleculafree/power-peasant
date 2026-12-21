@@ -319,6 +319,8 @@
   "onlyBatHint": "Hides TVs, LED strips, phones and other devices in the “In air” list.",
   "onlyBatCheck": "Show only batteries",
   "rssiLast": "last reading: a connected battery does not advertise",
+  "encryptedHint": "encrypted connection",
+  "signalStrength": "signal strength: {dbm} dBm",
   "secServer": "Server",
   "secLocalServer": "Local server",
   "secNetworkAccess": "Network access",

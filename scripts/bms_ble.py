@@ -53,23 +53,26 @@ def attach_cells(data: dict, cells: list[int] | None) -> dict:
 
 
 class BleReader:
-    """Collect notifications until the protocol says a frame is complete."""
+    """Collect notifications until the protocol/link says a frame is complete."""
 
     def __init__(self, protocol: BmsProtocol, on_frame=None):
         self.protocol = protocol
         self.on_frame = on_frame      # optional (frame, data) hook for raw logging
-        self.buf = bytearray()
-        self.event = asyncio.Event()
+        self.link = protocol.create_link()
+        self._wake = asyncio.Event()
         self.kind: RequestKind | None = None
         self._lock = asyncio.Lock()   # one request in flight, never a queue
         self.write_mode: str | None = None   # learned: "with" / "without" response
         self.last_rtt_ms: float | None = None
 
     def on_notify(self, _char, data: bytearray):
-        if len(self.buf) < MAX_BUFFER:
-            self.buf.extend(data)
-        if self.kind is not None and self.protocol.extract(self.buf, self.kind) is not None:
-            self.event.set()
+        self.link.feed(bytes(data))
+        self._wake.set()
+
+    @property
+    def buf(self) -> bytearray:
+        """Plaintext notification buffer of the link layer."""
+        return self.link.plain
 
     async def _write(self, client: BleakClient, payload: bytes):
         """Write with response when the BMS supports it (no controller queue)."""
@@ -84,28 +87,76 @@ class BleReader:
         await client.write_gatt_char(self.protocol.write_uuid, payload,
                                      response=False)
 
+    async def _flush_control(self, client: BleakClient) -> None:
+        for frame in self.link.take_control():
+            await self._write(client, frame)
+
+    async def establish(self, client: BleakClient,
+                        timeout: float = 15.0) -> None:
+        """Detect/perform a connection-level handshake (no-op when plaintext)."""
+        if self.link.settled:
+            return
+        deadline = time.monotonic() + timeout
+        while not self.link.settled:
+            await self._flush_control(client)
+            if self.link.settled:
+                break
+            wait_limit = self.link.next_timeout()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("BMS handshake timeout")
+            self._wake.clear()
+            if self.link.has_control() or self.link.settled:
+                continue
+            wait_for = remaining if wait_limit is None else min(remaining, wait_limit)
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=wait_for)
+            except asyncio.TimeoutError:
+                if wait_limit is not None and wait_limit <= remaining:
+                    self.link.on_timeout()
+                    if self.link.settled:
+                        break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("BMS handshake timeout") from None
+        if not self.link.ok:
+            raise ValueError(self.link.error or "BMS handshake failed")
+
     async def request(self, client: BleakClient, kind: RequestKind,
                       timeout: float) -> bytes:
         async with self._lock:
-            self.buf.clear()
-            self.event.clear()
+            if not self.link.settled:
+                await self.establish(client)
+            self.link.clear_input()
             self.kind = kind
-            payload = self.protocol.request(kind)
+            payload = self.link.encode(self.protocol.request(kind))
             started = time.monotonic()
+            deadline = started + timeout
             try:
                 await self._write(client, payload)
-                try:
-                    await asyncio.wait_for(self.event.wait(), timeout=timeout)
-                except asyncio.TimeoutError:
-                    return b""
-                found = self.protocol.extract(self.buf, kind)
-                if found is None:
-                    return b""
-                offset, size = found
-                frame = bytes(self.buf[offset:offset + size])
-                del self.buf[:offset + size]
-                self.last_rtt_ms = round((time.monotonic() - started) * 1000.0, 1)
-                return frame
+                while True:
+                    if not self.link.settled:
+                        return b""
+                    found = self.protocol.extract(self.link.plain, kind)
+                    if found is not None:
+                        offset, size = found
+                        frame = bytes(self.link.plain[offset:offset + size])
+                        del self.link.plain[:offset + size]
+                        self.last_rtt_ms = round(
+                            (time.monotonic() - started) * 1000.0, 1)
+                        return frame
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return b""
+                    self._wake.clear()
+                    if (not self.link.settled or
+                            self.protocol.extract(self.link.plain, kind)
+                            is not None):
+                        continue
+                    try:
+                        await asyncio.wait_for(self._wake.wait(),
+                                               timeout=remaining)
+                    except asyncio.TimeoutError:
+                        return b""
             finally:
                 self.kind = None
 
@@ -148,6 +199,7 @@ async def probe_client(client: BleakClient, protocol: BmsProtocol,
     reader = BleReader(protocol)
     try:
         await client.start_notify(protocol.notify_uuid, reader.on_notify)
+        await reader.establish(client)
         data = await reader.read_data(client, timeout)
         if data is None:
             return ProbeResult(False, protocol.id,

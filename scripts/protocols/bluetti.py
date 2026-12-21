@@ -1,22 +1,48 @@
 """BLUETTI power stations: recognition + read-only Modbus RTU driver (V2).
 
 The BLE wire protocol (Modbus RTU over FF00/FF01/FF02, V1/V2 register maps and
-the optional encrypted envelope) is specified in supakov/ubms
+the encrypted envelope) is specified in supakov/ubms
 ``docs/protocols/bluetti.md`` (MIT) and cross-checked against the vendor app.
 
-V2 plaintext units are wired into the generic BLE reader: polling reads the
-HOME_DATA block ``100 x 48`` (pack V/A, SOC, model/SN, power flows), the cell
-block ``6300 x 17`` and the device-info block ``110 x 10``. V1 models stay
-recognition-only (their map needs a multi-block poll plan) and encrypted units
-answer the plaintext probe with a ``2A 2A`` challenge or timeout, so they never
-enrol. The driver is read-only: no writes and no encrypted session.
+V2 plaintext and encrypted units are wired into the generic BLE reader: after
+notifications are enabled the link waits for the ``2A 2A 01`` challenge, runs
+the ECDH P-256 handshake (device-initiated, no pairing/password) and wraps the
+polls in AES-256-CBC envelopes. Polling reads the HOME_DATA block
+``100 x 48`` (pack V/A, SOC, model/SN, power flows), the cell block
+``6300 x 17`` and the device-info block ``110 x 10``. V1 models stay
+recognition-only (their map needs a multi-block poll plan). The driver is
+read-only: no writes.
 """
 
 from __future__ import annotations
 
 import re
 
-from .base import Advertisement, BmsProtocol, RequestKind
+from .base import Advertisement, BmsLink, BmsProtocol, RequestKind
+from .bluetti_crypto import (
+    FRAME_MAGIC,
+    PUBLIC_KEY_K2,
+    TYPE_CHALLENGE,
+    TYPE_CHALLENGE_ACCEPTED,
+    TYPE_HOST_PUBKEY,
+    TYPE_PEER_PUBKEY,
+    TYPE_PUBKEY_ACCEPTED,
+    build_key_frame,
+    challenge_keys,
+    challenge_response_frame,
+    decrypt_data,
+    decrypt_temp,
+    ecdh,
+    encrypt_data,
+    encrypt_temp,
+    generate_keypair,
+    l1_private_key,
+    padded_size,
+    parse_key_frame,
+    public_key_from_raw,
+    sign_raw,
+    verify_raw,
+)
 
 SERVICE_UUID = "0000ff00-0000-1000-8000-00805f9b34fb"
 CH_NOTIFY = "0000ff01-0000-1000-8000-00805f9b34fb"
@@ -62,6 +88,259 @@ V2_CELLS_COUNT = 17      # cell count + up to 16 cell voltages (mV)
 V2_INFO_ADDRESS = 110
 V2_INFO_COUNT = 10       # swapped model (6) + serial (4)
 
+# Link-level handshake bounds (ubms 4.5/4.7). A notification stream is small;
+# the largest envelope is the 146-byte host public-key frame.
+LINK_DETECT_TIMEOUT = 3.0
+MAX_DATA_PLAINTEXT = 1024
+
+
+class BluettiLink(BmsLink):
+    """Connection wire layer: challenge detection, handshake and AES envelopes.
+
+    A new link starts in ``detect``: any non-challenge bytes switch it to a
+    plaintext passthrough, and a 3 s timeout without a challenge does the same.
+    ``2A 2A 01`` starts the device-initiated handshake; after type 6 all
+    requests/responses use the data-phase envelope.
+    """
+
+    def __init__(self, device_public_key: bytes = PUBLIC_KEY_K2) -> None:
+        super().__init__()
+        self._device_key = public_key_from_raw(device_public_key)
+        self._raw = bytearray()
+        self._state = "detect"
+        self.settled = False
+        self._temp_key = b""
+        self._temp_iv = b""
+        self._data_key = b""
+        self._host_private = None
+        self._peer_public: bytes | None = None
+
+    # --- BmsLink contract ---------------------------------------------
+
+    def next_timeout(self) -> float | None:
+        return LINK_DETECT_TIMEOUT if self._state == "detect" else None
+
+    def on_timeout(self) -> None:
+        if self._state == "detect":
+            self._to_plaintext()
+
+    def feed(self, data: bytes) -> None:
+        if not data or self._state == "failed":
+            return
+        if self._state == "plain":
+            if len(self.plain) < self.MAX_BUFFER:
+                self.plain.extend(data)
+            return
+        if len(self._raw) < self.MAX_BUFFER:
+            self._raw.extend(data)
+        self._drain()
+
+    def encode(self, payload: bytes) -> bytes:
+        if self._state == "plain":
+            return payload
+        if self._state == "encrypted":
+            return encrypt_data(self._data_key, payload)
+        raise ValueError("BLUETTI link is not established")
+
+    def clear_input(self) -> None:
+        self.plain.clear()
+        if self.settled:
+            self._raw.clear()
+
+    # --- state machine -------------------------------------------------
+
+    def _to_plaintext(self) -> None:
+        room = self.MAX_BUFFER - len(self.plain)
+        if room > 0:
+            self.plain.extend(self._raw[:room])
+        self._raw.clear()
+        self._state = "plain"
+        self.settled = True
+
+    def _fail(self, message: str) -> None:
+        self.ok = False
+        self.error = message
+        self.settled = True
+        self._state = "failed"
+        self._raw.clear()
+
+    def _consume(self, count: int) -> bytes:
+        frame = bytes(self._raw[:count])
+        del self._raw[:count]
+        return frame
+
+    def _start_challenge(self, challenge: bytes) -> None:
+        iv, key = challenge_keys(challenge)
+        self._temp_iv = iv
+        self._temp_key = key
+        self._control.append(challenge_response_frame(iv))
+        self._state = "accept"
+
+    def _take_temp_plaintext(self) -> bytes | None:
+        if len(self._raw) < 2:
+            return None
+        length = int.from_bytes(self._raw[:2], "big")
+        if length <= 0 or length > 512:
+            self._fail("invalid BLUETTI handshake envelope length")
+            return None
+        need = 2 + padded_size(length)
+        if len(self._raw) < need:
+            return None
+        plain = decrypt_temp(self._temp_key, self._temp_iv,
+                             self._consume(need))
+        if plain is None:
+            self._fail("invalid BLUETTI handshake envelope")
+        return plain
+
+    def _drain(self) -> None:
+        while self._state not in ("plain", "failed"):
+            if self._state == "detect":
+                if len(self._raw) < 2:
+                    return
+                if self._raw[:2] != FRAME_MAGIC:
+                    self._to_plaintext()
+                    return
+                if len(self._raw) < 4:
+                    return
+                if self._raw[2] != TYPE_CHALLENGE:
+                    self._to_plaintext()
+                    return
+                need = 4 + self._raw[3] + 2
+                if len(self._raw) < need:
+                    return
+                try:
+                    frame_type, data = parse_key_frame(self._consume(need))
+                except ValueError as exc:
+                    self._fail(str(exc))
+                    return
+                if frame_type != TYPE_CHALLENGE or len(data) != 4:
+                    self._fail("invalid BLUETTI challenge frame")
+                    return
+                self._start_challenge(data)
+                continue
+
+            if self._state == "accept":
+                if not self._raw:
+                    return
+                if self._raw[:1] == b"\x2a" and len(self._raw) < 2:
+                    return
+                if self._raw[:2] == FRAME_MAGIC:
+                    if len(self._raw) < 4:
+                        return
+                    need = 4 + self._raw[3] + 2
+                    if len(self._raw) < need:
+                        return
+                    try:
+                        frame_type, data = parse_key_frame(self._consume(need))
+                    except ValueError as exc:
+                        self._fail(str(exc))
+                        return
+                    if frame_type != TYPE_CHALLENGE_ACCEPTED or data != b"\x00":
+                        self._fail("BLUETTI challenge was not accepted")
+                        return
+                    self._state = "peer_key"
+                    continue
+                if self._raw[0] == 0x00:
+                    # Some firmware jumps straight to the encrypted key frame.
+                    self._state = "peer_key"
+                    continue
+                self._fail("unexpected BLUETTI challenge response")
+                return
+
+            if self._state == "peer_key":
+                plain = self._take_temp_plaintext()
+                if plain is None:
+                    return
+                try:
+                    frame_type, data = parse_key_frame(plain)
+                except ValueError as exc:
+                    self._fail(str(exc))
+                    return
+                if frame_type != TYPE_PEER_PUBKEY or len(data) != 128:
+                    self._fail("invalid BLUETTI peer key frame")
+                    return
+                peer_public, signature = data[:64], data[64:]
+                if not verify_raw(self._device_key,
+                                  peer_public + self._temp_iv, signature):
+                    self._fail("BLUETTI device signature did not verify")
+                    return
+                host_private, host_public = generate_keypair()
+                host_signature = sign_raw(l1_private_key(),
+                                          host_public + self._temp_iv)
+                host_frame = build_key_frame(TYPE_HOST_PUBKEY,
+                                             host_public + host_signature)
+                self._control.append(
+                    encrypt_temp(self._temp_key, self._temp_iv, host_frame))
+                self._host_private = host_private
+                self._peer_public = peer_public
+                self._state = "key_accepted"
+                continue
+
+            if self._state == "key_accepted":
+                plain = self._take_temp_plaintext()
+                if plain is None:
+                    return
+                try:
+                    frame_type, data = parse_key_frame(plain)
+                except ValueError as exc:
+                    self._fail(str(exc))
+                    return
+                if frame_type != TYPE_PUBKEY_ACCEPTED or data != b"\x00":
+                    self._fail("BLUETTI host key was not accepted")
+                    return
+                try:
+                    self._data_key = ecdh(self._host_private,
+                                          self._peer_public)
+                except ValueError as exc:
+                    self._fail(f"BLUETTI ECDH failed: {exc}")
+                    return
+                self._state = "encrypted"
+                self.settled = True
+                continue
+
+            if self._state == "encrypted":
+                if not self._raw:
+                    return
+                if self._raw[0] == 0x2A:
+                    if len(self._raw) < 2:
+                        return
+                    if self._raw[:2] != FRAME_MAGIC:
+                        self._fail("invalid BLUETTI encrypted stream")
+                        return
+                    if len(self._raw) < 4:
+                        return
+                    need = 4 + self._raw[3] + 2
+                    if len(self._raw) < need:
+                        return
+                    try:
+                        frame_type, data = parse_key_frame(self._consume(need))
+                    except ValueError as exc:
+                        self._fail(str(exc))
+                        return
+                    if frame_type != TYPE_CHALLENGE or len(data) != 4:
+                        self._fail("unexpected BLUETTI control frame")
+                        return
+                    # The device can restart the handshake mid-session; the
+                    # transport aborts the in-flight request and re-establishes.
+                    self.settled = False
+                    self._start_challenge(data)
+                    continue
+                if len(self._raw) < 2:
+                    return
+                length = int.from_bytes(self._raw[:2], "big")
+                if length <= 0 or length > MAX_DATA_PLAINTEXT:
+                    self._fail("invalid BLUETTI data envelope length")
+                    return
+                need = 6 + padded_size(length)
+                if len(self._raw) < need:
+                    return
+                plain = decrypt_data(self._data_key, self._consume(need))
+                if plain is None:
+                    self._fail("invalid BLUETTI data envelope")
+                    return
+                if len(self.plain) < self.MAX_BUFFER:
+                    self.plain.extend(plain)
+
 
 class BluettiProtocol(BmsProtocol):
     id = "bluetti"
@@ -74,12 +353,28 @@ class BluettiProtocol(BmsProtocol):
     supports_cells = True
     max_cells = 16
 
+    def create_link(self) -> BmsLink:
+        return BluettiLink()
+
+    def encryption_hint(self, adv: Advertisement) -> bool:
+        """``BLUETTE`` / ``BLUETTF`` manufacturer marker => lock indicator."""
+        for payload in (adv.manufacturer_data or {}).values():
+            if isinstance(payload, str):
+                try:
+                    payload = bytes.fromhex(payload.strip())
+                except ValueError:
+                    continue
+            if isinstance(payload, (bytes, bytearray, memoryview)):
+                if self.manufacturer_kind(bytes(payload)) == MANUFACTURER_ENCRYPTED:
+                    return True
+        return False
+
     def can_probe(self, name: str | None) -> bool:
         """Only the V2 register map is wired into polling so far.
 
-        V1 models (and unknown names) stay recognition-only; encrypted V2
-        units answer the plaintext probe with a 2A2A challenge/timeout and
-        never enrol.
+        V1 models (and unknown names) stay recognition-only; both plaintext and
+        encrypted V2 units are valid probe candidates (the link runs the
+        handshake when the unit sends a ``2A 2A`` challenge).
         """
         return self.iot_version(self.model_from_name(name)) == 2
 

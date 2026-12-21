@@ -16,6 +16,7 @@ function batteryCandidates(){
       const uid = i.uid || i.address;
       map.set(uid, {
         uid, address:i.address, name:i.display_name || i.name, rssi:i.rssi, ignored:!!i.ignored,
+        encrypted:!!i.encrypted,
         bms_version:i.bms_version, bms_hardware:i.bms_hardware,
         in_air:true, server:i.server || 'local', server_name:i.server_name || ''
       });
@@ -27,10 +28,12 @@ function batteryCandidates(){
     const uid = r.uid || r.address;
     const c = map.get(uid);
     if(c){ c.ignored = !!r.ignored; c.name = c.name || r.display_name || r.name;
+           c.encrypted = !!(c.encrypted || r.encrypted);
            c.bms_version = c.bms_version || r.bms_version;
            c.bms_hardware = c.bms_hardware || r.bms_hardware; }
     else map.set(uid, {
       uid, address:r.address, name:r.display_name || r.name, rssi:r.last_rssi, ignored:!!r.ignored,
+      encrypted:!!r.encrypted,
       bms_version:r.bms_version, bms_hardware:r.bms_hardware,
       in_air:false, last_seen:r.last_seen,
       server:r.server || 'local', server_name:r.server_name || ''
@@ -96,12 +99,12 @@ function renderBatteryList(){
                     data-bid="${esc(c.address)}">${esc(t('addDo'))}</button>`)
       : `<button class="iconbtn mini" data-badd="${esc(c.address)}"
            data-bserver="${esc(c.server)}"${c.hiddenLocal ? ' data-bhidden="1"' : ''}>${esc(t('addDo'))}</button>`;
-    const sub = c.in_air ? `${c.address} · ${c.rssi} dBm`
-      : c.last_seen ? `${c.address} · ${ago(c.last_seen)}` : c.address;
+    const sub = c.in_air ? `${esc(c.address)} · ${SignalBars.icon(c.rssi, false)}`
+      : c.last_seen ? `${esc(c.address)} · ${ago(c.last_seen)}` : esc(c.address);
     return `<div class="brow">
       <div class="nm">
-        <div>${c.name ? esc(c.name) : esc(t('unnamed'))}${verBadge(c.bms_version)}${serverBadge(c)}${c.shared ? ` <span class="browshare" title="${esc(t('share'))}">⇄</span>` : ''}</div>
-        <div class="mut">${esc(sub)}</div>
+        <div>${c.name ? esc(c.name) : esc(t('unnamed'))}${verBadge(c.bms_version)}${lockIcon(c.encrypted)}${serverBadge(c)}${c.shared ? ` <span class="browshare" title="${esc(t('share'))}">⇄</span>` : ''}</div>
+        <div class="mut">${sub}</div>
       </div>
       <div>${c.ignored ? `<span class="badge">${t('stRemoved')}</span>` : ''}
            ${c.remoteKnown || c.hiddenLocal ? '' : (c.in_air ? `<span class="badge ok">${t('inAir')}</span>`

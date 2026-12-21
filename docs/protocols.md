@@ -8,12 +8,13 @@ scripts/
   pp_monitor.py        discovery, workers, groups, CSV history, HTTP API, UI
   bms_ble.py           generic BLE reader, probe and error helpers
   protocols/
-    base.py            BmsProtocol contract, Advertisement, RequestKind, ProbeResult
+    base.py            BmsProtocol contract, BmsLink, Advertisement, RequestKind, ProbeResult
     registry.py        auto-discovered drivers, name/service matching, probe candidates
     pq.py              Power Queen / Redodo / LiTime driver
     jbd.py             JBD / Jiabaida driver (DD A5, read-only subset)
     jk.py              JK / Jikong BLE JK02 driver (read-only subset)
-    bluetti.py         BLUETTI power stations (recognition + read-only Modbus codec)
+    bluetti.py         BLUETTI power stations (recognition + read-only Modbus codec/link)
+    bluetti_crypto.py  BLUETTI encrypted link primitives (ECDH/AES/MD5)
 ```
 
 ## Driver contract
@@ -45,9 +46,15 @@ class BmsProtocol(ABC):
 
 `recognition_only = True` marks a driver that labels matching advertisements
 (and supplies their display name/label) but is never a probe candidate, is never
-enrolled and gets no Connect action in the dashboard. BLUETTI is the current
-example: it is recognised by model+serial name, reports `supported: false` and
-has no data decoding yet.
+enrolled and gets no Connect action in the dashboard. `can_probe(name)` narrows
+that per model (BLUETTI V2 is probeable, V1 is recognition-only).
+
+`create_link()` returns a [`BmsLink`](../scripts/protocols/base.py) for
+connection-level wire framing. The default is plaintext passthrough; drivers
+with a handshake/envelope (BLUETTI encrypted `2A 2A` link) return their own
+subclass and the transport calls `establish()` after enabling notifications.
+`encryption_hint(adv)` lets a driver expose the lock icon from advertisement
+metadata without affecting probe eligibility.
 
 `parse_data()` must return the dashboard payload with at least:
 
@@ -136,6 +143,7 @@ Protocol tests use recorded frames and do not need Bluetooth:
 - [`tests/test_jbd.py`](../tests/test_jbd.py) - JBD `DD A5` frames from the ubms vector file: checksum, resync, basic/cells/hardware decoders, names, registry and the cell merge.
 - [`tests/test_jk.py`](../tests/test_jk.py) - JK BLE JK02_24S / JK02_32S frames from the ubms vector file (`tests/jk_vectors.json`, MIT): requests, frame reassembly, cell info, device info, names and registry candidates.
 - [`tests/test_bluetti.py`](../tests/test_bluetti.py) - BLUETTI model+serial recognition, V2 per-model probe eligibility, read-only Modbus RTU frames/decoders and V2 polling payload mapping.
+- [`tests/test_bluetti_crypto.py`](../tests/test_bluetti_crypto.py) - BLUETTI encrypted link: challenge/response vectors, envelopes, ECDSA/ECDH, handshake state machine and `BleReader` encrypted polling.
 - [`tests/test_registry_discovery.py`](../tests/test_registry_discovery.py) - a dropped driver module registers itself, duplicate ids are rejected.
 - [`tests/test_raw_log.py`](../tests/test_raw_log.py) — journal format, migration of pre-`PPR2` files, raw rebuild.
 - [`tests/test_offline_data.py`](../tests/test_offline_data.py) — probe contract and archived values.

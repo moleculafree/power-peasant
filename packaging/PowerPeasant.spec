@@ -8,7 +8,7 @@ from PyInstaller.utils.hooks import collect_all
 ROOT = os.path.dirname(SPECPATH)
 
 datas, binaries, hiddenimports = [], [], []
-for package in ("bleak", "winrt", "webview", "pystray", "PIL"):
+for package in ("bleak", "winrt", "webview", "pystray", "PIL", "cryptography"):
     pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
     datas += pkg_datas
     binaries += pkg_binaries

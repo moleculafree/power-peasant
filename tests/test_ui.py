@@ -782,7 +782,34 @@ class ScanRssiTest(unittest.TestCase):
             self.assertIn("rssiLast", table, f"rssiLast missing in {code}")
 
     def test_history_tolerates_a_missing_rssi(self):
-        self.assertIn("r.last_rssi === null || r.last_rssi === undefined", HTML)
+        self.assertIn("rssi === null || rssi === undefined", HTML)
+
+    def test_scan_icons_harness_runs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "scan_icons_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("ALL SCAN ICON CHECKS PASSED", proc.stdout)
+
+    def test_scan_rows_use_signal_and_lock_icons(self):
+        history = function_body("renderHistory")
+        air = function_body("renderScan")
+        self.assertIn("SignalBars.icon(r.last_rssi", history)
+        self.assertIn("lockIcon(r.encrypted)", history)
+        self.assertIn("SignalBars.icon(i.rssi", air)
+        self.assertIn("lockIcon(i.encrypted)", air)
+        scan_js = (ROOT / "assets" / "ui" / "scan.js").read_text(encoding="utf-8")
+        devices_js = (ROOT / "assets" / "ui" / "devices.js").read_text(encoding="utf-8")
+        self.assertNotIn(" dBm", scan_js)
+        self.assertIn("SignalBars.icon(c.rssi", function_body("renderBatteryList"))
+        self.assertIn("lockIcon(c.encrypted)", function_body("renderBatteryList"))
+        self.assertIn("SignalBars.icon(c.rssi", devices_js)
+        self.assertNotIn(" dBm", devices_js)
+        self.assertIn(".sigbars{", CSS)
+        self.assertIn(".lockicon{", CSS)
 
     def test_unknown_devices_get_an_empty_status_cell(self):
         self.assertNotIn('badge">—</span>', HTML)
@@ -828,6 +855,12 @@ class TranslationsTest(unittest.TestCase):
         base = set(I18N["uk"])
         for code, table in I18N.items():
             self.assertEqual(set(table), base, f"{code} keys differ from uk")
+
+    def test_scan_icon_and_encrypted_labels_are_localised(self):
+        for code, table in I18N.items():
+            for key in ("encryptedHint", "signalStrength"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+                self.assertTrue(str(table[key]).strip(), f"{key} blank in {code}")
 
     def test_translations_are_loaded_from_files(self):
         self.assertIn("const STR = { uk:{}, en:{}, de:{} };", HTML)

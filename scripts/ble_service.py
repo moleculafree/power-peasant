@@ -87,6 +87,7 @@ class BleService:
                 target = dev if dev is not None else addr
                 async with self.app.BleakClient(target, timeout=20) as client:
                     await client.start_notify(protocol.notify_uuid, reader.on_notify)
+                    await reader.establish(client)
                     retries = 0
                     self.app.set_entry(addr, connected=True, error=None, error_detail=None, protocol=protocol.id, protocol_label=protocol.label, connected_since=self.app.time.time())
                     self.app.mark_bluetooth_ok()

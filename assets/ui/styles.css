@@ -353,6 +353,19 @@ padding:11px 16px;border-top:1px solid var(--line)}
 .badge.bad{background:#3a1717;color:#f08a8a}
 .badge.grp{background:#241d3d;color:#b8a4ff}
 .badge.ver{font-variant-numeric:tabular-nums;color:var(--txt)}
+.lockicon{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;
+  vertical-align:-2px;color:var(--mut);margin-left:4px}
+.lockicon svg{width:14px;height:14px;display:block}
+.sigbars{display:inline-flex;align-items:flex-end;gap:1.5px;height:12px;vertical-align:middle}
+.sigbars i{display:inline-block;width:3px;border-radius:1px;background:var(--line)}
+.sigbars i:nth-child(1){height:4px}
+.sigbars i:nth-child(2){height:6px}
+.sigbars i:nth-child(3){height:9px}
+.sigbars i:nth-child(4){height:12px}
+.sigbars i.on{background:var(--grn)}
+.sigbars.l2 i.on{background:var(--org)}
+.sigbars.l1 i.on{background:var(--red)}
+.sigbars.stale i.on{background:var(--mut)}
 html[data-theme=light] .badge.ok{background:#e3f7ec;color:#0f7a48}
 html[data-theme=light] .badge.warn{background:#fdf0dc;color:#9a6108}
 html[data-theme=light] .badge.bad{background:#fde7e7;color:#b02a2a}

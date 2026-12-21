@@ -319,6 +319,8 @@
   "onlyBatHint": "Blendet TVs, LED-Streifen, Telefone und andere Geräte in der Liste „Im Funk“ aus.",
   "onlyBatCheck": "Nur Batterien anzeigen",
   "rssiLast": "letzte Messung: ein verbundener Akku wirbt nicht",
+  "encryptedHint": "verschlüsselte Verbindung",
+  "signalStrength": "Signalstärke: {dbm} dBm",
   "secServer": "Server",
   "secLocalServer": "Lokaler Server",
   "secNetworkAccess": "Netzwerkzugriff",

@@ -44,6 +44,49 @@ class ProbeResult:
     not_found: bool = False
 
 
+class BmsLink:
+    """Per-connection wire layer between notifications and a protocol driver.
+
+    The default is a transparent plaintext link: notifications go straight into
+    ``plain`` and requests are written as the driver framed them. A driver with
+    a connection-level handshake or envelope (BLUETTI encrypted units) returns
+    its own subclass from ``BmsProtocol.create_link()``.
+    """
+
+    MAX_BUFFER = 4096
+
+    def __init__(self) -> None:
+        self.plain = bytearray()
+        self._control: list[bytes] = []
+        self.settled = True
+        self.ok = True
+        self.error: str | None = None
+
+    def feed(self, data: bytes) -> None:
+        if len(self.plain) < self.MAX_BUFFER:
+            self.plain.extend(data)
+
+    def encode(self, payload: bytes) -> bytes:
+        return payload
+
+    def take_control(self) -> list[bytes]:
+        frames, self._control = self._control, []
+        return frames
+
+    def has_control(self) -> bool:
+        return bool(self._control)
+
+    def next_timeout(self) -> float | None:
+        """Seconds to wait before ``on_timeout`` or None for the overall timeout."""
+        return None
+
+    def on_timeout(self) -> None:
+        pass
+
+    def clear_input(self) -> None:
+        self.plain.clear()
+
+
 class BmsProtocol(ABC):
     """One BLE BMS protocol. Add a subclass and register it to support a new BMS."""
 
@@ -77,6 +120,18 @@ class BmsProtocol(ABC):
     def display_name(self, raw: str) -> str:
         """Name shown in the dashboard (brand prefixes may be stripped)."""
         return (raw or "").strip()
+
+    def create_link(self) -> BmsLink:
+        """Per-connection wire layer; plaintext passthrough by default."""
+        return BmsLink()
+
+    def encryption_hint(self, adv: Advertisement) -> bool:
+        """Whether advertisement metadata hints an encrypted connection.
+
+        Used only by the UI lock indicator; the protocol link still decides at
+        runtime whether a challenge actually arrives.
+        """
+        return False
 
     @abstractmethod
     def request(self, kind: RequestKind) -> bytes:

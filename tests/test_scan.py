@@ -184,6 +184,59 @@ class ScanLockTest(unittest.IsolatedAsyncioTestCase):
             await pq.scan_all()
         self.assertEqual(len(calls), 2)
 
+    async def test_encrypted_hint_flows_to_air_history_and_rows(self):
+        encrypted_addr = "E8:3D:C1:01:A0:FA"
+        plain_addr = "78:1C:3C:3A:55:DA"
+        enc_adv = SimpleNamespace(
+            rssi=-68,
+            service_uuids=["0000ff00-0000-1000-8000-00805f9b34fb"],
+            manufacturer_data={19522: bytes.fromhex("424c5545545446")},
+            service_data={},
+            tx_power=-4,
+        )
+        plain_adv = SimpleNamespace(
+            rssi=-92,
+            service_uuids=["0000ff00-0000-1000-8000-00805f9b34fb"],
+            manufacturer_data={19522: bytes.fromhex("424c5545545449")},
+            service_data={},
+            tx_power=-4,
+        )
+
+        async def fake(timeout, return_adv):
+            return {
+                encrypted_addr: (SimpleNamespace(name="PR100V22633138701096"), enc_adv),
+                plain_addr: (SimpleNamespace(name="AC200PL2546110818707"), plain_adv),
+            }
+
+        with mock.patch.object(pq.BleakScanner, "discover", fake), \
+                mock.patch.object(pq.SCAN_SERVICE, "save_seen"):
+            items = {it["address"]: it for it in await pq.SCAN_SERVICE.scan_once()}
+            rows = {r["address"]: r for r in pq.SCAN_SERVICE.seen_rows()}
+            air = {it["address"]: it for it in pq.SCAN_SERVICE.air_items()}
+
+        for source in (items, rows, air):
+            self.assertTrue(source[encrypted_addr]["encrypted"])
+            self.assertFalse(source[plain_addr]["encrypted"])
+        self.assertEqual(items[encrypted_addr]["protocol"], "bluetti")
+        self.assertTrue(items[encrypted_addr]["supported"])
+        self.assertEqual(items[plain_addr]["protocol"], "bluetti")
+        self.assertFalse(items[plain_addr]["supported"])
+
+    async def test_old_history_derives_encrypted_hint_from_manufacturer_data(self):
+        addr = "E8:3D:C1:01:A0:FB"
+        pq.SCAN_SERVICE.seen[addr] = {
+            "address": addr,
+            "name": "PR100V22633138701097",
+            "last_rssi": -75,
+            "last_seen": 10.0,
+            "count": 1,
+            "bms": True,
+            "protocol": "bluetti",
+            "manufacturer_data": {"19522": "424c5545545446"},
+        }
+        row = next(r for r in pq.SCAN_SERVICE.seen_rows() if r["address"] == addr)
+        self.assertTrue(row["encrypted"])
+
 
 class BtFailureTest(unittest.TestCase):
     def test_powered_off_maps_to_a_ui_code(self):

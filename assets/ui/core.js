@@ -178,6 +178,32 @@ const isBms = x => !!(x && (x.bms || x.ffe0));
 // it stays visible in Air but cannot be added or probed.
 const supportsData = x => !!(x && x.protocol && x.supported !== false);
 const verBadge = v => v ? ` <span class="badge ver" title="${esc(t('srvVersion'))} ${esc(v)}">v${esc(v)}</span>` : '';
+// RSSI is rendered as a four-bar strength meter instead of raw dBm text.
+// Android mirrors these thresholds in ui/SignalStrength.kt (SignalStrengthTest).
+const SignalBars = (() => {
+  const THRESHOLDS = [-60, -72, -84];
+  function level(rssi){
+    if(rssi === null || rssi === undefined || Number.isNaN(Number(rssi))) return 0;
+    const value = Number(rssi);
+    if(value >= THRESHOLDS[0]) return 4;
+    if(value >= THRESHOLDS[1]) return 3;
+    if(value >= THRESHOLDS[2]) return 2;
+    return 1;
+  }
+  function icon(rssi, stale){
+    if(rssi === null || rssi === undefined) return '—';
+    const lvl = level(rssi);
+    const label = stale ? t('rssiLast') : t('signalStrength', {dbm: rssi});
+    const bars = [1, 2, 3, 4].map(n => `<i${n <= lvl ? ' class="on"' : ''}></i>`).join('');
+    return `<span class="sigbars l${lvl}${stale ? ' stale' : ''}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${bars}</span>`;
+  }
+  return {THRESHOLDS, level, icon};
+})();
+function lockIcon(encrypted){
+  if(!encrypted) return '';
+  const label = esc(t('encryptedHint'));
+  return ` <span class="lockicon" role="img" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z"/></svg></span>`;
+}
 
 function cfgGet(path, fallback){
   let o = cfg;

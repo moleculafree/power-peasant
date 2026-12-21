@@ -142,6 +142,15 @@ class ScanService:
                 protocol_driver is not None
                 and protocol_driver.can_probe(rec.get("name"))
             )
+            encrypted = bool(rec.get("encrypted"))
+            if not encrypted and protocol_driver is not None:
+                advanced = Advertisement(
+                    str(rec.get("address") or ""),
+                    str(rec.get("name") or ""),
+                    rec.get("last_rssi") if rec.get("last_rssi") is not None else -999,
+                    manufacturer_data=rec.get("manufacturer_data") or {},
+                )
+                encrypted = bool(protocol_driver.encryption_hint(advanced))
             rows.append({**rec, "known": bool(e), "protocol": protocol,
                          "display_name": self._registry.display_name(rec.get("name")),
                          "protocol_label": self._registry.label(protocol),
@@ -153,6 +162,7 @@ class ScanService:
                                         or (e.get("paused") if e else False)),
                          "bms": bool(rec.get("bms") or protocol),
                          "supported": supported,
+                         "encrypted": encrypted,
                          "ignored": (
                              self._registry.display_name(rec.get("name")) in ignored
                              or str(rec.get("name") or "").strip() in ignored
@@ -182,6 +192,15 @@ class ScanService:
             if not e.get("connected") or addr.lower() in in_air:
                 continue
             rec = self.seen.get(addr) or {}
+            driver = self._registry.by_id(e.get("protocol"))
+            encrypted = bool(rec.get("encrypted"))
+            if not encrypted and driver is not None:
+                encrypted = bool(driver.encryption_hint(Advertisement(
+                    addr,
+                    str(e.get("name") or ""),
+                    rec.get("last_rssi") if rec.get("last_rssi") is not None else -999,
+                    manufacturer_data=rec.get("manufacturer_data") or {},
+                )))
             item = {
                 "address": addr,
                 "name": e.get("name") or "",
@@ -191,6 +210,7 @@ class ScanService:
                 "last_seen": rec.get("last_seen"),
                 "bms": True,
                 "supported": True,
+                "encrypted": encrypted,
                 "protocol": e.get("protocol"),
                 "protocol_label": e.get("protocol_label"),
                 "bms_version": e.get("bms_version"),
@@ -317,6 +337,10 @@ class ScanService:
                     protocol is not None
                     and protocol.can_probe(name)
                 ),
+                "encrypted": bool(
+                    protocol is not None
+                    and protocol.encryption_hint(proto_adv)
+                ),
                 "services": uuids,
                 "protocol": protocol.id if protocol else None,
                 "protocol_label": protocol.label if protocol else None,
@@ -348,6 +372,7 @@ class ScanService:
                            "count": 0, "best_rssi": it["rssi"]}
                 rec["name"] = it["name"] or rec.get("name", "")
                 rec["bms"] = it["bms"]
+                rec["encrypted"] = it["encrypted"]
                 for key in ADV_FIELDS:
                     value = it.get(key)
                     if value is not None:
