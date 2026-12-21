@@ -158,9 +158,10 @@ Scan item fields:
   service UUID belongs to a driver;
 - `protocol` / `protocol_label` come from the name match (`match_adv()`);
 - `supported` is `true` only when `protocol` resolves to a registered driver
-  that is not recognition-only. BLUETTI rows keep `bms: true`, get
-  `protocol: "bluetti"` and `supported: false`, stay visible in Air, and get no
-  Connect action. Unknown-name `FFE0`/`FF00` rows are `bms: true`,
+  whose `can_probe(name)` allows this advertisement. BLUETTI V2 rows keep
+  `bms: true`, get `protocol: "bluetti"` and `supported: true`; BLUETTI V1
+  rows stay recognised with `supported: false`, stay visible in Air, and get
+  no Connect action. Unknown-name `FFE0`/`FF00` rows are `bms: true`,
   `protocol: null`, `supported: false` and are probed by service UUID when the
   API user calls `POST /api/devices`; the dashboard itself only offers Connect
   when `protocol` is set and `supported !== false` (`supportsData`).
@@ -312,9 +313,9 @@ Notes:
 - Android 0.1.15+ implements `/api/scan`, `/api/scan/clear` and
   `/api/scan/history`.
 - `bms` is true when the name matches a driver or an advertised service belongs
-  to a driver; `supported` is true only when `protocol` resolves to a
-  non-recognition-only driver (`bms: true, supported: false` covers BLUETTI and
-  unknown-name service candidates).
+  to a driver; `supported` is true only when `protocol` resolves to a driver
+  whose `can_probe(name)` accepts the model (`bms: true, supported: false`
+  covers V1 BLUETTI names and unknown-name service candidates).
 
 ## Raw advertisement data
 

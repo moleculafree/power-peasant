@@ -124,8 +124,9 @@ drivers instead of running blind.
 
 An unknown `FFE0`/`FF00` device with no name match is never auto-enrolled: it is
 still a service-UUID probe candidate (e.g. `jk`/`pq` for `FFE0`, `jbd` for
-`FF00`) and has to answer the probe first. Recognition-only names such as
-BLUETTI yield no candidates and stay visible as `supported: false`.
+`FF00`) and has to answer the probe first. A driver's `can_probe(name)` decides
+per model: BLUETTI V2 names yield the driver as a probe candidate, while V1
+BLUETTI names stay recognised with `supported: false` and no candidates.
 
 ## Tests
 
@@ -134,7 +135,7 @@ Protocol tests use recorded frames and do not need Bluetooth:
 - [`tests/test_protocol.py`](../tests/test_protocol.py) — PQ frames, decoder, version parser, names.
 - [`tests/test_jbd.py`](../tests/test_jbd.py) - JBD `DD A5` frames from the ubms vector file: checksum, resync, basic/cells/hardware decoders, names, registry and the cell merge.
 - [`tests/test_jk.py`](../tests/test_jk.py) - JK BLE JK02_24S / JK02_32S frames from the ubms vector file (`tests/jk_vectors.json`, MIT): requests, frame reassembly, cell info, device info, names and registry candidates.
-- [`tests/test_bluetti.py`](../tests/test_bluetti.py) - BLUETTI model+serial name recognition only (ubms pattern); never a probe candidate.
+- [`tests/test_bluetti.py`](../tests/test_bluetti.py) - BLUETTI model+serial recognition, V2 per-model probe eligibility, read-only Modbus RTU frames/decoders and V2 polling payload mapping.
 - [`tests/test_registry_discovery.py`](../tests/test_registry_discovery.py) - a dropped driver module registers itself, duplicate ids are rejected.
 - [`tests/test_raw_log.py`](../tests/test_raw_log.py) — journal format, migration of pre-`PPR2` files, raw rebuild.
 - [`tests/test_offline_data.py`](../tests/test_offline_data.py) — probe contract and archived values.

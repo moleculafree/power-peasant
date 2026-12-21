@@ -1,8 +1,8 @@
-"""Tests for BLUETTI recognition-only support.
+"""Tests for BLUETTI recognition and the read-only Modbus/V2 codec.
 
-The model + serial name pattern comes from supakov/ubms (MIT)
-packages/bms-drivers/src/bluetti/models.js NAME_PATTERN. No data decoding yet:
-the driver must label the advertisement but never become a probe candidate.
+The model + serial name pattern comes from supakov/ubms (MIT) and the register
+maps/frames follow `docs/protocols/bluetti.md`. Only V2 plaintext units are
+wired into polling; V1 names stay recognition-only (not probe candidates).
 """
 
 import sys
