@@ -184,7 +184,7 @@ class BluettiCodecTest(unittest.TestCase):
 
     def test_v2_home_decode(self):
         payload = bytearray(96)
-        payload[0:2] = u16(528)          # 52.8 V
+        payload[0:2] = u16(5280)         # 52.8 V (0.01 V units)
         payload[2:4] = u16(125)          # 12.5 A
         payload[4:6] = u16(87)           # SOC
         payload[6:8] = u16(2)            # charging status
@@ -222,16 +222,49 @@ class BluettiCodecTest(unittest.TestCase):
         )
 
     def test_v2_cells_decode(self):
-        payload = u16(4) + registers_payload([3300, 3301, 3299, 3302])
+        # Registers 6300 count, 6301 reserved, cells start at 6302.
+        payload = u16(4) + u16(4) + registers_payload([3300, 3301, 3299, 3302])
         self.assertEqual(
             BluettiProtocol.decode_v2_cells(payload),
             [3300, 3301, 3299, 3302],
         )
         self.assertIsNone(BluettiProtocol.decode_v2_cells(u16(0)))
+        self.assertIsNone(BluettiProtocol.decode_v2_cells(u16(4) + u16(0)))
         self.assertEqual(
-            BluettiProtocol.decode_v2_cells(u16(4) + u16(3300)),
+            BluettiProtocol.decode_v2_cells(u16(4) + u16(0) + u16(3300)),
             [3300],
         )
+        sixteen = list(range(3300, 3316))
+        full = u16(16) + u16(4) + registers_payload(sixteen)
+        self.assertEqual(BluettiProtocol.decode_v2_cells(full), sixteen)
+
+    def test_v2_pr100_captured_frames(self):
+        """Live PR100V2 capture: 0.01 V pack voltage and 6301 reserved word."""
+        driver = BluettiProtocol()
+        data_frame = bytes.fromhex(
+            "01036014a70012005c000202270227000000010001000052503031563000"
+            "32000000000328134c026500000001000000010208001200000000000000"
+            "00000000000000000000000000000000000000000000000000000000a900"
+            "00000000000000000095e9"
+        )
+        data = driver.parse_data(data_frame)
+        self.assertEqual(data["pack_mv"], 52870)
+        self.assertEqual(data["current_a"], 1.8)
+        self.assertEqual(data["soc"], 92)
+        self.assertEqual(data["state"], "discharging")
+        self.assertEqual(data["model"], "PR100V2")
+        self.assertEqual(data["serial"], 2633138701096)
+        self.assertEqual(data["ac_out_w"], 169)
+
+        cells_frame = bytes.fromhex(
+            "010322001000040cea0ce80ceb0cea0ce90ce90ce80ce90ce80ce70ce70c"
+            "e80ce60ce80ce6a77c"
+        )
+        cells = driver.parse_cells(cells_frame)
+        self.assertEqual(len(cells), 15)
+        self.assertEqual(cells[0], 3306)
+        self.assertEqual(min(cells), 3302)
+        self.assertLess(max(cells) - min(cells), 100)
 
     def test_v1_live_and_cells_decode(self):
         payload = registers_payload(
@@ -269,7 +302,7 @@ class BluettiCodecTest(unittest.TestCase):
         )
         self.assertEqual(
             driver.request(RequestKind.CELLS),
-            driver.read_request(6300, 17),
+            driver.read_request(6300, 18),
         )
         self.assertEqual(
             driver.request(RequestKind.VERSION),
@@ -277,7 +310,7 @@ class BluettiCodecTest(unittest.TestCase):
         )
 
         home = bytearray(96)
-        home[0:2] = u16(528)
+        home[0:2] = u16(5280)
         home[2:4] = u16(125)
         home[4:6] = u16(87)
         home[6:8] = u16(1)               # charging
@@ -309,8 +342,9 @@ class BluettiCodecTest(unittest.TestCase):
         self.assertEqual(payload["pv_in_w"], 250)
         self.assertEqual(payload["grid_in_w"], 300)
 
-        cells_payload = u16(4) + registers_payload([3300, 3301, 3299, 3302])
-        cells_frame = P_response(cells_payload, count=17)
+        cells_payload = u16(4) + u16(4) + registers_payload(
+            [3300, 3301, 3299, 3302])
+        cells_frame = P_response(cells_payload, count=18)
         self.assertEqual(driver.parse_cells(cells_frame),
                          [3300, 3301, 3299, 3302])
 

@@ -43,7 +43,7 @@ def encode_serial(value: int) -> bytes:
 def read_response(address: int, count: int) -> bytes:
     if address == blp.V2_HOME_ADDRESS:
         payload = bytearray(96)
-        payload[0:2] = u16(528)
+        payload[0:2] = u16(5280)
         payload[2:4] = u16(125)
         payload[4:6] = u16(87)
         payload[6:8] = u16(1)
@@ -52,7 +52,8 @@ def read_response(address: int, count: int) -> bytes:
         payload[80:82] = u16(55)
         return response_frame(bytes(payload))
     if address == blp.V2_CELLS_ADDRESS:
-        payload = u16(4) + u16(3300) + u16(3301) + u16(3299) + u16(3302)
+        payload = (u16(4) + u16(4)
+                   + u16(3300) + u16(3301) + u16(3299) + u16(3302))
         return response_frame(payload)
     if address == blp.V2_INFO_ADDRESS:
         payload = swap_string("AC180P", 6) + encode_serial(2527008714258)

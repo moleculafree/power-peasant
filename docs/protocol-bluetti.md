@@ -10,7 +10,7 @@ vendor application (`net.poweroak.bluetticloud` 3.2.2: `lib_ble`, `A5.M`,
 
 **V2 plaintext and encrypted units are wired into the BLE polling loop**
 (`request`, `extract`, `parse_data`, `parse_cells`, `parse_version`): HOME_DATA
-`100 × 48`, cells `6300 × 17`, device info `110 × 10`. `can_probe(name)` allows
+`100 × 48`, cells `6300 × 18`, device info `110 × 10`. `can_probe(name)` allows
 probing for V2 model names; V1 models stay recognition-only (their map needs a
 multi-block poll plan). The link detects the `2A 2A 01` challenge after
 notifications are enabled, runs the device-initiated ECDH P-256 handshake and
@@ -67,9 +67,9 @@ plaintext.
 | `parse_read_response`, `parse_exception` | register words or exception code |
 | `decode_v1_live` | V1 `read 36,8/14`: DC/AC in/out power, feedback, SOC, AC/DC output flags |
 | `decode_v1_cells` | V1 `read 105,16`: 16 raw × 10 mV pack cells |
-| `decode_v2_home` | V2 `read 100,48`: pack V (`raw/10`, vendor app), pack A (`raw/10`), SOC, charging status, charge/empty time, model/serial, DC/AC out and PV/grid in power |
+| `decode_v2_home` | V2 `read 100,48`: pack V (`raw/100`, real hardware; vendor app `/10` is 10x high), pack A (`raw/10`), SOC, charging status, charge/empty time, model/serial, DC/AC out and PV/grid in power |
 | `decode_v2_device_info` | V2 `read 110,10`: byte-swapped model + 4-register serial |
-| `decode_v2_cells` | V2 `read 6300,17`: cell count + mV cells |
+| `decode_v2_cells` | V2 `read 6300,18`: cell count + reserved word + mV cells (cells start at 6302) |
 | `model_from_name`, `iot_version` | model prefix and V1/V2 family (`AC200PL` V1; `AC180P` V2) |
 | `manufacturer_kind` | `plain` / `encrypted` / `unknown` from `BLUETT[IEF]` marker |
 | `encryption_hint(adv)` | scan/UI lock indicator from `BLUETTE`/`BLUETTF` manufacturer bytes |
@@ -84,17 +84,17 @@ plaintext.
 | V1 `48`, `49` | bool | AC output on, DC output on |
 | V1 `92`, `98`, `99` | dec/100 V, dec/100 V, % | total/selected pack voltage, selected pack SOC (siblings; conflicts documented in ubms) |
 | V1 `105..120` | dec/100 V | cell voltages (raw × 10 mV) |
-| V2 `100`, `101`, `102` | dec/10 V, dec/10 A, % | pack voltage (vendor `K5.h`), pack current, SOC |
+| V2 `100`, `101`, `102` | dec/100 V, dec/10 A, % | pack voltage (hardware; vendor `K5.h` dec/10 is 10x high; nhurman dec/100), pack current, SOC |
 | V2 `110..115`, `116..119` | swapped ASCII, serial | device model, serial number |
 | V2 `140`, `142`, `144`, `146` | u16 W | DC output, AC output, PV input, grid input |
-| V2 `6300`, `6302..` | u16 mV | cell count, cell voltages |
+| V2 `6300`, `6301`, `6302..` | u16 mV | cell count, reserved, cell voltages (up to 16 at 6302..6317) |
 
 ## Polling and dashboard mapping (V2 plaintext/encrypted)
 
 | Request kind | Register read | Decoded payload keys |
 |---|---|---|
-| `DATA` | `100 × 48` | `pack_mv` (`raw/10 V`), `current_a` (`raw/10 A`), `power_w`, `soc`, `state` (`charging` when charging status = 1, else `discharging` above 0.05 A), `model`, `serial`, `charging_status`, `chg_full_time`, `dsg_empty_time`, `dc_out_w`, `ac_out_w`, `pv_in_w`, `grid_in_w` |
-| `CELLS` | `6300 × 17` | `cells_mv` merged by the generic reader (`delta_mv` computed) |
+| `DATA` | `100 × 48` | `pack_mv` (`raw/100 V` × 1000), `current_a` (`raw/10 A`), `power_w`, `soc`, `state` (`charging` when charging status = 1, else `discharging` above 0.05 A), `model`, `serial`, `charging_status`, `chg_full_time`, `dsg_empty_time`, `dc_out_w`, `ac_out_w`, `pv_in_w`, `grid_in_w` |
+| `CELLS` | `6300 × 18` | `cells_mv` merged by the generic reader (`delta_mv` computed); count at `6300`, reserved at `6301`, mV from `6302` |
 | `VERSION` | `110 × 10` | `hardware` = byte-swapped model (`bms_hardware`; no firmware version in these registers) |
 
 The HOME_DATA block reports none of `remaining_ah`, `fcc_ah`, `cycles`, `soh`,

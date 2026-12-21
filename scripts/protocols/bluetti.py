@@ -9,7 +9,7 @@ notifications are enabled the link waits for the ``2A 2A 01`` challenge, runs
 the ECDH P-256 handshake (device-initiated, no pairing/password) and wraps the
 polls in AES-256-CBC envelopes. Polling reads the HOME_DATA block
 ``100 x 48`` (pack V/A, SOC, model/SN, power flows), the cell block
-``6300 x 17`` and the device-info block ``110 x 10``. V1 models stay
+``6300 x 18`` and the device-info block ``110 x 10``. V1 models stay
 recognition-only (their map needs a multi-block poll plan). The driver is
 read-only: no writes.
 """
@@ -84,7 +84,7 @@ FN_EXCEPTION_FLAG = 0x80
 V2_HOME_ADDRESS = 100
 V2_HOME_COUNT = 48       # 100..147: pack V/A/SOC, model/SN, output/input powers
 V2_CELLS_ADDRESS = 6300
-V2_CELLS_COUNT = 17      # cell count + up to 16 cell voltages (mV)
+V2_CELLS_COUNT = 18      # count + reserved + up to 16 cell voltages (6302..6317, mV)
 V2_INFO_ADDRESS = 110
 V2_INFO_COUNT = 10       # swapped model (6) + serial (4)
 
@@ -555,15 +555,15 @@ class BluettiProtocol(BmsProtocol):
     def decode_v2_home(cls, payload: bytes) -> dict | None:
         """V2 HOME_DATA block starting at register 100 (ubms 5.8).
 
-        Payload = data bytes of `read 100, 48` (96 bytes). Voltage/current use
-        the vendor app scales (0.1 V, 0.1 A); fields beyond the payload are
-        omitted (None).
+        Payload = data bytes of `read 100, 48` (96 bytes). Pack voltage is
+        0.01 V (nhurman/hardware; the vendor app's /10 is 10x high), current
+        is 0.1 A; fields beyond the payload are omitted (None).
         """
         data = bytes(payload)
         if len(data) < 6:
             return None
         return {
-            "pack_v": cls._u16(data, 0) / 10.0,
+            "pack_v": cls._u16(data, 0) / 100.0,
             "current_a": cls._u16(data, 2) / 10.0,
             "soc": min(100, cls._u16(data, 4)),
             "charging_status": cls._opt_u16(data, 6),
@@ -590,15 +590,15 @@ class BluettiProtocol(BmsProtocol):
 
     @classmethod
     def decode_v2_cells(cls, payload: bytes) -> list[int] | None:
-        """V2 cell voltages: `read 6300, 17` -> count + mV values."""
+        """V2 cell voltages: `read 6300, 18` -> count, reserved word, mV cells."""
         data = bytes(payload)
-        if len(data) < 2:
+        if len(data) < 4:
             return None
         count = cls._u16(data, 0)
-        available = min(max(count, 0), 32, (len(data) - 2) // 2)
+        available = min(max(count, 0), 32, (len(data) - 4) // 2)
         if available <= 0:
             return None
-        return [cls._u16(data, 2 + 2 * index) for index in range(available)]
+        return [cls._u16(data, 4 + 2 * index) for index in range(available)]
 
     @classmethod
     def decode_v1_live(cls, payload: bytes) -> dict | None:
