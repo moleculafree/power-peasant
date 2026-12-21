@@ -797,15 +797,22 @@ class ScanRssiTest(unittest.TestCase):
     def test_scan_rows_use_signal_and_lock_icons(self):
         history = function_body("renderHistory")
         air = function_body("renderScan")
-        self.assertIn("SignalBars.icon(r.last_rssi", history)
-        self.assertIn("lockIcon(r.encrypted)", history)
-        self.assertIn("SignalBars.icon(i.rssi", air)
-        self.assertIn("lockIcon(i.encrypted)", air)
+        self.assertIn("${nm}${SignalBars.icon(r.last_rssi, false)}${lockIcon(r.encrypted)}", history)
+        self.assertIn("${nm}${SignalBars.icon(i.rssi, !!i.rssi_stale)}${lockIcon(i.encrypted)}", air)
         scan_js = (ROOT / "assets" / "ui" / "scan.js").read_text(encoding="utf-8")
         devices_js = (ROOT / "assets" / "ui" / "devices.js").read_text(encoding="utf-8")
         self.assertNotIn(" dBm", scan_js)
-        self.assertIn("SignalBars.icon(c.rssi", function_body("renderBatteryList"))
-        self.assertIn("lockIcon(c.encrypted)", function_body("renderBatteryList"))
+        self.assertNotIn("scanHead('air', 'rssi'", scan_js)
+        self.assertNotIn("scanHead('hist', 'rssi'", scan_js)
+        battery_list = function_body("renderBatteryList")
+        self.assertIn(
+            "${c.name ? esc(c.name) : esc(t('unnamed'))}${SignalBars.icon(c.rssi, false)}${lockIcon(c.encrypted)}",
+            battery_list,
+        )
+        self.assertIn("addedIcon(r.known, r.ignored)", history)
+        self.assertIn("addedIcon(i.known, i.ignored)", air)
+        self.assertNotIn("stAdded", scan_js)
+        self.assertIn(".addedicon{", CSS)
         self.assertIn("SignalBars.icon(c.rssi", devices_js)
         self.assertNotIn(" dBm", devices_js)
         self.assertIn(".sigbars{", CSS)

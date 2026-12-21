@@ -99,11 +99,11 @@ function renderBatteryList(){
                     data-bid="${esc(c.address)}">${esc(t('addDo'))}</button>`)
       : `<button class="iconbtn mini" data-badd="${esc(c.address)}"
            data-bserver="${esc(c.server)}"${c.hiddenLocal ? ' data-bhidden="1"' : ''}>${esc(t('addDo'))}</button>`;
-    const sub = c.in_air ? `${esc(c.address)} · ${SignalBars.icon(c.rssi, false)}`
+    const sub = c.in_air ? esc(c.address)
       : c.last_seen ? `${esc(c.address)} · ${ago(c.last_seen)}` : esc(c.address);
     return `<div class="brow">
       <div class="nm">
-        <div>${c.name ? esc(c.name) : esc(t('unnamed'))}${verBadge(c.bms_version)}${lockIcon(c.encrypted)}${serverBadge(c)}${c.shared ? ` <span class="browshare" title="${esc(t('share'))}">⇄</span>` : ''}</div>
+        <div>${c.name ? esc(c.name) : esc(t('unnamed'))}${SignalBars.icon(c.rssi, false)}${lockIcon(c.encrypted)}${verBadge(c.bms_version)}${serverBadge(c)}${c.shared ? ` <span class="browshare" title="${esc(t('share'))}">⇄</span>` : ''}</div>
         <div class="mut">${sub}</div>
       </div>
       <div>${c.ignored ? `<span class="badge">${t('stRemoved')}</span>` : ''}
