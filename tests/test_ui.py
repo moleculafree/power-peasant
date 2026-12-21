@@ -1086,15 +1086,31 @@ class SettingsTabsLayoutTest(unittest.TestCase):
                     "cfgTraySoc"):
             self.assertNotIn(f'id="{cid}"', local)
 
-    def test_remote_servers_panel_holds_remote_sync_and_merge_settings(self):
+    def test_remote_servers_panel_holds_remote_sync_settings(self):
         remote = self.panel("remote")
         for cid in ("cfgRemotePoll", "cfgAutoSync", "cfgSyncInterval",
-                    "cfgBackfillDays", "cfgAutoScan", "cfgMerge"):
+                    "cfgBackfillDays", "cfgAutoScan"):
             self.assertIn(f'id="{cid}"', remote)
         self.assertIn('data-i18n="secRemoteServers"', remote)
         for cid in ("cfgUseBluetooth", "cfgPoll", "cfgScanDur",
-                    "cfgAllowScan", "cfgAllowRebuild", "cfgTraySoc"):
+                    "cfgAllowScan", "cfgAllowRebuild", "cfgTraySoc",
+                    "cfgMerge"):
             self.assertNotIn(f'id="{cid}"', remote)
+        self.assertNotIn('data-i18n="secMerge"', remote)
+
+    def test_storage_panel_starts_with_merge_batteries_setting(self):
+        storage = self.panel("storage")
+        self.assertIn('id="cfgMerge"', storage)
+        self.assertLess(storage.index('data-i18n="secMerge"'),
+                        storage.index('data-i18n="secStorage"'))
+        self.assertLess(storage.index('id="cfgMerge"'),
+                        storage.index('id="cfgStorage"'))
+        self.assertEqual(I18N["uk"]["mergeSameDevice"],
+                         "Об'єднувати однакові батареї")
+        self.assertEqual(I18N["en"]["mergeSameDevice"],
+                         "Merge identical batteries")
+        self.assertEqual(I18N["de"]["mergeSameDevice"],
+                         "Identische Batterien zusammenführen")
 
 
 class SettingsTooltipUiTest(unittest.TestCase):
