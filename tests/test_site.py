@@ -321,6 +321,43 @@ class LandingPageTest(unittest.TestCase):
         ):
             self.assertIn(needle, html)
 
+    def test_hardware_table_separates_brand_model_voltage_and_capacity(self) -> None:
+        html = INDEX.read_text(encoding="utf-8")
+        start = html.index('<table class="hardware-table">')
+        table = html[start:html.index("</table>", start)]
+        headers = re.findall(
+            r'<th scope="col" data-i18n="([^"]+)"[^>]*>([^<]+)</th>', table
+        )
+        self.assertEqual(
+            [key for key, _label in headers],
+            [
+                "hardware.th.brand",
+                "hardware.th.model",
+                "hardware.th.voltage",
+                "hardware.th.capacity",
+                "hardware.th.protocol",
+                "hardware.th.firmware",
+                "hardware.th.notes",
+            ],
+        )
+        rows = re.findall(r'<tr>\s*<th scope="row">(.*?)</th>(.*?)</tr>', table, re.S)
+        self.assertEqual(len(rows), 6)
+        brand, rest = rows[0]
+        self.assertEqual(brand, "<strong>Power Queen</strong>")
+        self.assertNotIn("12.8 V", brand)
+        self.assertNotIn("12100BNNA70", brand)
+        self.assertIn('data-i18n-data-label="hardware.th.model"><code>12100BNNA70</code>', rest)
+        self.assertIn('data-i18n-data-label="hardware.th.voltage">12.8 V</td>', rest)
+        self.assertIn('data-i18n-data-label="hardware.th.capacity">100 Ah</td>', rest)
+        jbd_brand, jbd_rest = rows[5]
+        self.assertIn("JBD / Jiabaida", jbd_brand)
+        self.assertNotIn("DP04S007L4S150A", jbd_brand)
+        self.assertIn(
+            'data-i18n-data-label="hardware.th.model"><code>DP04S007L4S150A</code>',
+            jbd_rest,
+        )
+        self.assertIn('data-i18n-data-label="hardware.th.capacity">150 A</td>', jbd_rest)
+
     def test_og_image_is_1200_by_630_png(self) -> None:
         data = (SITE / "assets" / "og-image.png").read_bytes()
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")

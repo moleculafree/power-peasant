@@ -1631,27 +1631,28 @@ pre {
 
 .hardware-table {
   width: 100%;
-  min-width: 760px;
+  min-width: 920px;
   border-collapse: collapse;
 }
 
 .hardware-table thead th {
-  padding: 13px 18px;
+  padding: 12px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-2);
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 500;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.07em;
+  line-height: 1.45;
   text-align: left;
   text-transform: uppercase;
+  vertical-align: bottom;
   color: var(--muted);
-  white-space: nowrap;
 }
 
 .hardware-table tbody th,
 .hardware-table tbody td {
-  padding: 16px 18px;
+  padding: 14px 12px;
   border-bottom: 1px solid var(--line);
   font-size: 12.5px;
   font-weight: 400;
@@ -1675,7 +1676,7 @@ pre {
 }
 
 .hardware-table tbody th {
-  min-width: 230px;
+  width: 12%;
   font-weight: 400;
 }
 
@@ -1683,20 +1684,18 @@ pre {
   display: block;
   font-size: 13.5px;
   font-weight: 800;
+  line-height: 1.35;
   letter-spacing: -0.015em;
   color: var(--ink);
 }
 
-.hardware-table tbody th span {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--muted);
+.hardware-table tbody td:nth-child(3),
+.hardware-table tbody td:nth-child(4) {
+  white-space: nowrap;
 }
 
-.hardware-table tbody th code {
-  display: inline-block;
-  margin-top: 5px;
+.hardware-table tbody td:nth-child(2) code {
+  white-space: nowrap;
 }
 
 .hardware-table code {
@@ -1713,6 +1712,7 @@ pre {
   margin-top: 3px;
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .proto-badge {
@@ -3041,6 +3041,7 @@ pre {
 
   .hardware-table tbody th,
   .hardware-table tbody td {
+    width: 100%;
     min-width: 0;
     padding: 0;
     border: 0;
