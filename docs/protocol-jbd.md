@@ -83,29 +83,36 @@ Frame offset = data offset + 4.
 | d16 | u16 | protection status bits | |
 | d18 | u8 | software version: high nibble major, low nibble minor (`0x10` = 1.0) | |
 | d19 | u8 | SOC | 1 % |
-| d20 | u8 | FET status: bit 0 charge MOSFET on, bit 1 discharge MOSFET on, bit 7 unit flag | |
+| d20 | u8 | FET status: bit 0 charge MOSFET on, bit 1 discharge MOSFET on, bits 3/4 heating state, bit 7 unit flag | |
 | d21 | u8 | cell count | |
 | d22 | u8 | NTC count | |
-| d23 | N × u16 | temperatures | 0.1 K + 2731 → °C = (raw − 2731) / 10 |
+| d23 | N × u16 | temperatures | 0.1 K + 2731 → °C = (raw − 2731) / 10; NTC0 is the MOSFET sensor, NTC1.. are the cell/sensor NTCs (vendor UI) |
 
 Answer validity used by the probe and the poll (a single malformed field still
 gives a readable frame): length ≥ 23, `1 ≤ cell count ≤ 32`, NTC count ≤ 16 and
 `23 + 2 × NTC ≤ length`, SOC ≤ 100.
 
-**V11 tail.** When the frame is at least `23 + 2 × NTC + 9` bytes long and the
-word at tail offset +5 repeats the remaining capacity (d4), the nine tail bytes
-are decoded:
+**Optional tail.** The vendor decoder reads every tail field by frame length
+(no remaining-capacity consistency check is required):
 
-| Tail offset | Type | Field |
-|---|---|---|
-| +0 | u8 | humidity (bit 7 = 100 mA / 100 mAh unit flag) |
-| +1 | u16 | alarm bits (V11; zero in every capture) |
-| +3 | u16 | full charge capacity (10 mAh, 100 mAh with the flag) |
-| +5 | u16 | remaining capacity, a copy of d4 — the consistency rule |
-| +7 | u16 | balance current (0 in every capture) |
+| Tail offset | Type | Min tail length | Field |
+|---|---|---|---|
+| +0 | u8 | 1 | humidity; the exact value `0x88` selects the 100 mA / 100 mAh unit flag |
+| +1 | u16 | 3 | alarm bits (V11; zero in every capture) |
+| +3 | u16 | 5 | full charge capacity (10 mAh, 100 mAh with the unit flag) |
+| +5 | u16 | 7 | remaining capacity; a copy of d4 in captured frames, not used for decoding |
+| +7 | s16 | 9 | equilibrium (balance) current, 1 mA units → A |
+| +9 | u16 | 11 | heating current, 10 mA units, only when the heating state bit is set |
+| +11 | u8 | 12 | protocol version |
+| +14 | u16 | 16 | BMS status bits (bit 0 inCabinet, 1 inactive, 2 storageTransport, 3 heating, 4 externalPower, 5 chargerConnected, 6 loadConnected, 7 weakPowerSwitch, 8 currentLimitingModule, 9 energyRecovery, 10 manualDischargeMosOff, 11 manualChargeMosOff, 12 relayConducting) |
 
-Without a valid tail `fcc_ah` falls back to the nominal capacity and `failure`
-reads `000000`. The unit flag is taken from d20 bit 7 or from tail +0 bit 7.
+Without a full-capacity tail field `fcc_ah` falls back to the nominal capacity
+and `failure` reads `000000`. The unit flag is taken from d20 bit 7 or from the
+exact tail +0 marker `0x88` (other values with bit 7 set do not change units).
+
+**SOH** is a vendor heuristic, not a reported field: packs with `cycles ≤ 100`
+report 100 %; above that, `min(100, trunc(fcc_ah / nominal_ah × 100))` when the
+nominal capacity is positive, otherwise `null`.
 
 ## Register 0x04 — cell voltages
 
@@ -139,20 +146,30 @@ first.
 | `cells_mv`, `delta_mv` | separate `0x04` answer merged by the reader |
 | `current_a`, `power_w` | d2 scaled, power = voltage × current |
 | `soc` | d19 |
-| `soh` | `null` — not reported by `0x03` (only some clones send it in a tail) |
+| `soh` | vendor heuristic above |
 | `remaining_ah` | d4 scaled |
-| `fcc_ah` | V11 tail +3, else d6 (nominal) |
-| `cell_temp_c`, `mos_temp_c` | first two NTCs (the second falls back to the first); which NTC sits on the MOSFETs is not documented |
+| `fcc_ah` | tail +3 when the tail is ≥5 bytes, else d6 (nominal) |
+| `nominal_ah` | d6 scaled |
+| `mos_temp_c` | NTC0 (the MOSFET sensor); `null` when there are no NTCs |
+| `cell_temp_c` | NTC1 (first cell/sensor NTC); `null` when the frame has only the MOSFET NTC |
 | `cycles` | d8 |
 | `discharged_ah` | `null` — not reported by `0x03` |
 | `protect`, `failure` | protection bits and V11 alarm bits as padded hex (`00000000` / `000000` when clear, the format the dashboard already compares against) |
-| `balance_mask`, `balance_cells` | d12 + d16 << 16, 1-based cell numbers |
+| `balance_mask`, `balance_cells` | d12 + d14 << 16, 1-based cell numbers |
 | `balancing` | boolean: `balance_cells` is non-empty |
 | `state` | current sign: `charging` > +0.05 A, `discharging` < −0.05 A, else `idle` |
 
 Extra keys: `software_version`, `production_date`, `cell_count`, `ntc_count`,
-`temperatures`, `fet_status`, `charge_mos`, `discharge_mos`. The version badge
-uses `software_version` when the `0x05` answer has no version of its own.
+`temperatures`, `fet_status`, `charge_mos`, `discharge_mos`,
+`equilibrium_current_a`, `heating`, `heating_current_a`, `protocol_version`,
+`bms_status`, `bms_status_flags` (active flag names in bit order, empty when no
+tail status is present). The version badge uses `software_version` when the
+`0x05` answer has no version of its own.
+
+Cross-checked against the vendor application (嘉佰达BMS 2.1.4, `@jiabaida/tools`
+`codecs/dd.js`): NTC0 → MOS, NTC1+ → T1/T2…, exact `0x88` humidity marker,
+length-based tail fields and the SOH heuristic. The vendor `0x0F` combined
+frame, `0x07`/`0x08` event history and write commands stay out of scope.
 
 ## Limits
 

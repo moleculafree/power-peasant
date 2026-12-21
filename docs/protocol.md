@@ -140,5 +140,7 @@ the orange protection badge; `failure` is never bit-decoded and stays red
 `F:<hex>`. Hovering a badge in the desktop UI (or the accessibility description
 on Android) exposes the raw `P:`/`F:` values via `flagsRawTip`.
 
-Android mirrors the decoder in `ui/BmsFlags.kt`; the shared vectors live in
-[`tests/flags_check.js`](../tests/flags_check.js) and `BmsFlagsTest.kt`.
+Android mirrors the decoder through `BmsProtocol.decodeFlags()` (the PQ bit table
+lives in `PqProtocol.kt`) and formats the result in `ui/BmsFlags.kt`; the shared
+vectors live in [`tests/flags_check.js`](../tests/flags_check.js) and
+`BmsFlagsTest.kt`.

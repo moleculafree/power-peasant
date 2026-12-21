@@ -28,6 +28,9 @@ BASIC_MOS_LOCK = bytes.fromhex(
 BASIC_EXTENDED = bytes.fromhex(
     "DD03002605350000746576C000042EA800000000000025620304030B5F0B4D0B4F"
     "00000076C074650000F8FB77")
+BASIC_V11_FULL = bytes.fromhex(
+    "DD03002D05350000746576C000042EA800000000000025620B04030B5F0B4D0B4F"
+    "00000076C07465FEBF007D0200001229F67577")
 BASIC_REFUSAL = bytes.fromhex("DD038000FF8077")
 
 CELLS_15S = bytes.fromhex(
@@ -37,6 +40,15 @@ CELLS_NOISE = bytes.fromhex("0000DD0400080F460F3E0F370F3DFEC477")
 
 HWVER = bytes.fromhex(
     "DD0500194A42442D53503034533033342D4C34532D323030412D422D55FA0877")
+
+
+def with_checksum(data: bytes) -> bytes:
+    """Rebuild a 0x03 answer around `data` with a fresh length/checksum."""
+    length = len(data)
+    body = bytes([0x00, length]) + data
+    checksum = (0x10000 - (sum(body) & 0xFFFF)) & 0xFFFF
+    return (bytes([0xDD, 0x03, 0x00, length]) + data
+            + checksum.to_bytes(2, "big") + bytes([0x77]))
 
 
 def set_unit_flag(frame: bytes) -> bytes:
@@ -140,12 +152,19 @@ class DecodeBasicTest(unittest.TestCase):
         self.assertAlmostEqual(d["current_a"], 0.0)
         self.assertAlmostEqual(d["power_w"], 0.0)
         self.assertEqual(d["soc"], 72)
-        self.assertIsNone(d["soh"])
+        self.assertEqual(d["soh"], 100)
         self.assertAlmostEqual(d["remaining_ah"], 7.2)
         self.assertAlmostEqual(d["fcc_ah"], 10.0)
+        self.assertAlmostEqual(d["nominal_ah"], 10.0)
         self.assertEqual(d["cycles"], 0)
-        self.assertAlmostEqual(d["cell_temp_c"], 20.3)
-        self.assertAlmostEqual(d["mos_temp_c"], 21.5)
+        self.assertAlmostEqual(d["mos_temp_c"], 20.3)
+        self.assertAlmostEqual(d["cell_temp_c"], 21.5)
+        self.assertIsNone(d["equilibrium_current_a"])
+        self.assertFalse(d["heating"])
+        self.assertIsNone(d["heating_current_a"])
+        self.assertIsNone(d["protocol_version"])
+        self.assertIsNone(d["bms_status"])
+        self.assertEqual(d["bms_status_flags"], [])
         self.assertEqual(d["protect"], "00000000")
         self.assertEqual(d["failure"], "000000")
         self.assertEqual(d["balance_mask"], 0)
@@ -188,17 +207,91 @@ class DecodeBasicTest(unittest.TestCase):
 
     def test_v11_tail_fields(self):
         d = jbdp.decode_basic(BASIC_EXTENDED)
+        self.assertEqual(d["soh"], 100)
         self.assertAlmostEqual(d["remaining_ah"], 297.97)
         self.assertAlmostEqual(d["fcc_ah"], 304.0)   # tail, not nominal
+        self.assertAlmostEqual(d["nominal_ah"], 304.0)
         self.assertEqual(d["failure"], "000000")
         self.assertEqual(d["temperatures"], [18.0, 16.2, 16.4])
+        # Vendor UI: NTC0 is the MOSFET sensor, the rest are cell/sensor NTCs.
+        self.assertAlmostEqual(d["mos_temp_c"], 18.0)
+        self.assertAlmostEqual(d["cell_temp_c"], 16.2)
+        self.assertAlmostEqual(d["equilibrium_current_a"], 0.0)
+        self.assertFalse(d["heating"])
+        self.assertIsNone(d["heating_current_a"])
+        self.assertIsNone(d["protocol_version"])
+        self.assertIsNone(d["bms_status"])
         self.assertEqual(d["production_date"], "2023-05-08")
         self.assertEqual(d["software_version"], "2.5")
+
+    def test_single_ntc_is_the_mos_sensor(self):
+        data = bytearray(BASIC_15S[4:-3])
+        data[22] = 1
+        d = jbdp.decode_basic(with_checksum(bytes(data)))
+        self.assertEqual(d["temperatures"], [20.3])
+        self.assertAlmostEqual(d["mos_temp_c"], 20.3)
+        self.assertIsNone(d["cell_temp_c"])
+
+    def test_tail_fields_are_read_by_length_not_consistency_copy(self):
+        data = bytearray(BASIC_EXTENDED[4:-3])
+        tail_start = 23 + 2 * data[22]
+        data[8:10] = (150).to_bytes(2, "big")            # cycles > 100
+        data[tail_start + 1:tail_start + 3] = (0x12).to_bytes(2, "big")
+        data[tail_start + 3:tail_start + 5] = (28000).to_bytes(2, "big")
+        data[tail_start + 5:tail_start + 7] = (1234).to_bytes(2, "big")
+        d = jbdp.decode_basic(with_checksum(bytes(data)))
+        self.assertEqual(d["cycles"], 150)
+        self.assertAlmostEqual(d["fcc_ah"], 280.0)
+        self.assertAlmostEqual(d["nominal_ah"], 304.0)
+        self.assertEqual(d["soh"], 92)                    # int(280 / 304 * 100)
+        self.assertEqual(d["failure"], "000012")
+        self.assertAlmostEqual(d["remaining_ah"], 297.97)
+
+    def test_fcc_is_available_from_a_five_byte_tail(self):
+        data = bytes(BASIC_EXTENDED[4:-3])
+        tail_start = 23 + 2 * data[22]
+        d = jbdp.decode_basic(with_checksum(data[:tail_start + 5]))
+        self.assertAlmostEqual(d["fcc_ah"], 304.0)
+        self.assertEqual(d["failure"], "000000")
+        self.assertIsNone(d["equilibrium_current_a"])
+        self.assertIsNone(d["protocol_version"])
+        self.assertIsNone(d["bms_status"])
+
+    def test_extended_tail_fields(self):
+        d = jbdp.decode_basic(BASIC_V11_FULL)
+        self.assertAlmostEqual(d["equilibrium_current_a"], -0.321)
+        self.assertTrue(d["heating"])
+        self.assertAlmostEqual(d["heating_current_a"], 1.25)
+        self.assertEqual(d["protocol_version"], 2)
+        self.assertEqual(d["bms_status"], 0x1229)
+        self.assertEqual(
+            d["bms_status_flags"],
+            ["inCabinet", "heating", "chargerConnected", "energyRecovery",
+             "relayConducting"],
+        )
 
     def test_unit_flag_scales_current_and_capacity(self):
         d = jbdp.decode_basic(set_unit_flag(BASIC_15S))
         self.assertAlmostEqual(d["remaining_ah"], 72.0)
         self.assertAlmostEqual(d["fcc_ah"], 100.0)
+        self.assertAlmostEqual(d["nominal_ah"], 100.0)
+
+    def test_humidity_marker_0x88_selects_100_ma_units(self):
+        data = bytearray(BASIC_EXTENDED[4:-3])
+        tail_start = 23 + 2 * data[22]
+        data[tail_start] = 0x88
+        d = jbdp.decode_basic(with_checksum(bytes(data)))
+        self.assertAlmostEqual(d["remaining_ah"], 2979.7)
+        self.assertAlmostEqual(d["fcc_ah"], 3040.0)
+        self.assertAlmostEqual(d["nominal_ah"], 3040.0)
+
+    def test_other_humidity_values_do_not_change_units(self):
+        data = bytearray(BASIC_EXTENDED[4:-3])
+        tail_start = 23 + 2 * data[22]
+        data[tail_start] = 0x80
+        d = jbdp.decode_basic(with_checksum(bytes(data)))
+        self.assertAlmostEqual(d["remaining_ah"], 297.97)
+        self.assertAlmostEqual(d["fcc_ah"], 304.0)
 
     def test_rejects_wrong_register(self):
         self.assertIsNone(jbdp.decode_basic(CELLS_4S))

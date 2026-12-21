@@ -4,8 +4,8 @@ Implemented subset (read-only monitoring, see ``docs/protocol-jbd.md``):
 
 * 0x03 basic information, 0x04 cell voltages, 0x05 hardware/model string;
 * frame resynchronisation and the 16-bit checksum of the vendor protocol;
-* the V11 tail (alarm bits, full charge capacity, 100 mA unit flag) when its
-  remaining-capacity copy matches the basic frame.
+* the V11 tail (alarm bits, full charge capacity, 100 mA unit flag and the
+  optional extended fields) decoded by length, like the vendor application.
 
 Settings, MOSFET switches (0xE1), factory mode, the ``FF AA`` module login and
 the FFF0 GATT layout are not implemented: the monitor only reads.
@@ -30,9 +30,36 @@ REG_HWVER = 0x05
 MAX_CELLS = 32
 MAX_NTC = 16
 BASIC_MIN_LEN = 23          # d0..d22 before the NTC words
-TAIL_MIN_LEN = 9            # V11 extension after the NTC words
 TEMP_OFFSET = 2731          # temperature raw value is 0.1 K + 2731
 IDLE_CURRENT = 0.05         # |A| at or below this reads as idle
+
+# Optional tail after the NTC words, as decoded by the vendor application:
+# fields are read by frame length instead of a consistency check.
+TAIL_ALARM_MIN_LEN = 3      # tail +1..+2: alarm bits
+TAIL_FCC_MIN_LEN = 5        # tail +3..+4: full charge capacity
+TAIL_CURRENT_MIN_LEN = 9    # tail +7..+8: equilibrium (balance) current
+TAIL_HEATING_MIN_LEN = 11   # tail +9..+10: heating current
+TAIL_PROTOCOL_MIN_LEN = 12  # tail +11: protocol version
+TAIL_BMS_STATUS_MIN_LEN = 16  # tail +14..+15: BMS status bits
+UNIT_100MA_TAIL_MARKER = 0x88  # tail +0 value selecting 100 mA / 100 mAh units
+HEATING_BITS = 0x18         # d20 bit 3 or bit 4: heating state
+
+# Vendor `bmsStatusBits` (tail +14..+15), bit 0 first.
+BMS_STATUS_BITS = (
+    (0, "inCabinet"),
+    (1, "inactive"),
+    (2, "storageTransport"),
+    (3, "heating"),
+    (4, "externalPower"),
+    (5, "chargerConnected"),
+    (6, "loadConnected"),
+    (7, "weakPowerSwitch"),
+    (8, "currentLimitingModule"),
+    (9, "energyRecovery"),
+    (10, "manualDischargeMosOff"),
+    (11, "manualChargeMosOff"),
+    (12, "relayConducting"),
+)
 
 # Name patterns of the JBD family: vendor prefixes, model codes and the
 # rebrands that keep the JBD board. LiTime uses "LT-" and belongs to PQ, so
@@ -128,13 +155,15 @@ def decode_basic(frame: bytes) -> dict | None:
     if data[19] > 100:                      # SOC is a percentage
         return None
 
-    # V11 tail: only when it repeats the remaining capacity (d4) at +5.
-    tail = None
+    # Optional tail after the NTC words. The vendor decoder reads every piece
+    # by frame length: no remaining-capacity copy check is required.
     tail_start = BASIC_MIN_LEN + 2 * ntc_count
-    if length >= tail_start + TAIL_MIN_LEN and u16(data, tail_start + 5) == u16(data, 4):
-        tail = data[tail_start:tail_start + TAIL_MIN_LEN]
+    tail_len = length - tail_start
+    has_alarm = tail_len >= TAIL_ALARM_MIN_LEN
+    has_fcc = tail_len >= TAIL_FCC_MIN_LEN
 
-    unit_100ma = bool(data[20] & 0x80) or bool(tail and tail[0] & 0x80)
+    unit_100ma = (bool(data[20] & 0x80)
+                  or (tail_len > 0 and data[tail_start] == UNIT_100MA_TAIL_MARKER))
     current_scale = 0.1 if unit_100ma else 0.01
     capacity_scale = 0.1 if unit_100ma else 0.01
 
@@ -144,7 +173,37 @@ def decode_basic(frame: bytes) -> dict | None:
     pack_mv = u16(data, 0) * 10
     protection = u16(data, 16)
     balance = u16(data, 12) | (u16(data, 14) << 16)
-    alarm = u16(tail, 1) if tail else 0
+    alarm = u16(data, tail_start + 1) if has_alarm else 0
+    nominal_ah = u16(data, 6) * capacity_scale
+    fcc_ah = (u16(data, tail_start + 3) if has_fcc else u16(data, 6)) * capacity_scale
+    cycles = u16(data, 8)
+    # Vendor SOH estimate: packs up to 100 cycles report 100 %; above that
+    # full-charge capacity over nominal capacity, capped at 100 %.
+    if cycles <= 100:
+        soh = 100
+    elif nominal_ah > 0:
+        soh = min(100, int(fcc_ah / nominal_ah * 100))
+    else:
+        soh = None
+    equilibrium_current_a = (
+        s16(data, tail_start + 7) / 1000.0
+        if tail_len >= TAIL_CURRENT_MIN_LEN else None
+    )
+    heating = bool(data[20] & HEATING_BITS)
+    heating_current_a = (
+        u16(data, tail_start + 9) * 0.01
+        if heating and tail_len >= TAIL_HEATING_MIN_LEN else None
+    )
+    protocol_version = (
+        data[tail_start + 11] if tail_len >= TAIL_PROTOCOL_MIN_LEN else None
+    )
+    bms_status = (
+        u16(data, tail_start + 14) if tail_len >= TAIL_BMS_STATUS_MIN_LEN else None
+    )
+    bms_status_flags = (
+        [name for bit, name in BMS_STATUS_BITS if bms_status & (1 << bit)]
+        if bms_status is not None else []
+    )
 
     return {
         "pack_mv": pack_mv,
@@ -153,14 +212,13 @@ def decode_basic(frame: bytes) -> dict | None:
         "current_a": current,
         "power_w": (pack_mv / 1000.0) * current,
         "soc": data[19],
-        "soh": None,                        # not reported by the 0x03 frame
+        "soh": soh,
         "remaining_ah": u16(data, 4) * capacity_scale,
-        "fcc_ah": (u16(tail, 3) * capacity_scale if tail
-                   else u16(data, 6) * capacity_scale),
-        "cell_temp_c": temperatures[0] if temperatures else None,
-        "mos_temp_c": (temperatures[1] if len(temperatures) > 1
-                       else (temperatures[0] if temperatures else None)),
-        "cycles": u16(data, 8),
+        "fcc_ah": fcc_ah,
+        "nominal_ah": nominal_ah,
+        "cell_temp_c": temperatures[1] if len(temperatures) > 1 else None,
+        "mos_temp_c": temperatures[0] if temperatures else None,
+        "cycles": cycles,
         "discharged_ah": None,              # not reported by the 0x03 frame
         "protect": f"{protection:08X}",
         "failure": f"{alarm:06X}",
@@ -179,6 +237,12 @@ def decode_basic(frame: bytes) -> dict | None:
         "fet_status": data[20],
         "charge_mos": bool(data[20] & 0x01),
         "discharge_mos": bool(data[20] & 0x02),
+        "equilibrium_current_a": equilibrium_current_a,
+        "heating": heating,
+        "heating_current_a": heating_current_a,
+        "protocol_version": protocol_version,
+        "bms_status": bms_status,
+        "bms_status_flags": bms_status_flags,
     }
 
 
