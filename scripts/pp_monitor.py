@@ -59,6 +59,7 @@ from api.routes.devices import DeviceRoutes
 from api.routes.groups import GroupRoutes
 from api.routes.history import HistoryRoutes
 from api.routes.meta import MetaRoutes
+from api.routes.raw import RawRoutes
 from api.routes.scan import ScanRoutes
 from api.routes.servers import ServerRoutes
 from api.routes.storage import StorageRoutes
@@ -69,6 +70,8 @@ from journal import (JOURNAL, JOURNAL_MAX, LOG_DEBUG,  # noqa: F401
                      LOG_LEVELS, LOG_MISC, LOG_WARNING, clear_journal,
                      journal_snapshot, log_event)
 from raw_store import SqliteRawJournal
+from raw_viewer import RawViewerService
+from remote_raw import RemoteRawClient
 from scan_service import ScanService, _remote_added
 from updates import UpdateService, version_tuple
 from ble_service import BleService
@@ -1151,6 +1154,16 @@ def http_json(url: str, payload=None, timeout: float = REMOTE_TIMEOUT,
     return _HTTP_CLIENT.request(url, payload=payload, timeout=timeout,
                                 token=token,
                                 headers=client_headers(name, version, "hub"))
+
+
+def http_bytes(url: str, timeout: float = REMOTE_TIMEOUT,
+               token: str | None = None, max_bytes: int | None = None) -> bytes:
+    """Binary GET client for remote raw journal files."""
+    name, version = _client_identity()
+    return _HTTP_CLIENT.request_bytes(
+        url, timeout=timeout, token=token,
+        headers=client_headers(name, version, "hub"),
+        max_bytes=max_bytes)
 
 
 
@@ -3880,6 +3893,9 @@ def public_devices(visibility=None, include_hidden=False, merge: bool = False,
             "id": addr, "kind": "device",
             "name": e.get("name") or addr,
             "original_name": e.get("original_name") or e.get("name") or addr,
+            "log_name": (e.get("log_name")
+                         or getattr(e.get("logger"), "base", None)
+                         or e.get("name") or addr),
             "connected": bool(e.get("connected")),
             "error": e.get("error"),
             "error_detail": e.get("error_detail"),
@@ -4475,6 +4491,16 @@ STORAGE_ROUTES = StorageRoutes(
 )
 
 
+REMOTE_RAW = RemoteRawClient(
+    server_lookup=server_by_id,
+    remote_base=remote_base,
+    http_json=http_json,
+    http_bytes=http_bytes,
+)
+RAW_VIEWER = RawViewerService(journal=lambda: raw_journal(), remote=REMOTE_RAW)
+RAW_ROUTES = RawRoutes(viewer=RAW_VIEWER)
+
+
 GROUP_ROUTES = GroupRoutes(
     sanitize_id=lambda value: sanitize_id(value),
     groups_payload=lambda: groups_payload(),
@@ -4817,6 +4843,12 @@ class Handler(BaseHandler):
     def _get_storage_raw_download(self, url, q):
         STORAGE_ROUTES.raw_download(self, q)
 
+    def _get_raw_sources(self, url, q):
+        RAW_ROUTES.sources(self, q)
+
+    def _get_raw_frames(self, url, q):
+        RAW_ROUTES.frames(self, q)
+
     def _get_data(self, url, q):
         HISTORY_ROUTES.data(self, q)
 
@@ -4905,6 +4937,12 @@ class Handler(BaseHandler):
 
     def _post_app_restart(self, url, q):
         STORAGE_ROUTES.restart(self)
+
+    def _post_raw_decode(self, url, q):
+        RAW_ROUTES.decode(self)
+
+    def _post_raw_import(self, url, q):
+        RAW_ROUTES.import_journal(self)
 
     def _post_server_token(self, url, q):
         SERVER_ROUTES.save_local_token(self)

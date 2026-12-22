@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .base import Advertisement, BmsProtocol, RequestKind
+from .base import Advertisement, BmsProtocol, FrameField, FrameInspection, RequestKind
 
 
 CH_NOTIFY = "0000ffe1-0000-1000-8000-00805f9b34fb"
@@ -113,9 +113,17 @@ def decode(fr: bytes) -> dict:
         "bms_state": BMS_STATE_NAMES.get(state_code, "unknown"),
         "bms_state_code": state_code,
         "full_charge": charge_code == FULL_CHARGE_CODE,
+        "charge_phase_code": charge_code,
         "discharge_switch_off": bool(fr[68] & DISCHARGE_SWITCH_OFF_BITS),
         "status_raw": fr[68:72].hex().upper(),
     }
+
+
+def _frame_field(fr: bytes, key: str, offset: int, length: int, value,
+                 kind: str = "raw", flags: dict | None = None) -> FrameField:
+    return FrameField(key=key, offset=offset, length=length,
+                      raw=fr[offset:offset + length].hex().upper(),
+                      value=value, kind=kind, flags=flags)
 
 
 def parse_version_response(fr: bytes) -> dict:
@@ -183,3 +191,33 @@ class PqProtocol(BmsProtocol):
 
     def parse_version(self, frame: bytes) -> dict:
         return parse_version_response(frame)
+
+    def inspect(self, frame: bytes) -> FrameInspection | None:
+        fr = frame[:FRAME_LEN]
+        if not valid(fr):
+            return FrameInspection(valid=False)
+        data = decode(fr)
+        fields = (
+            _frame_field(fr, "pack_voltage", 12, 4,
+                         data["pack_mv"] / 1000.0, "voltage"),
+            _frame_field(fr, "current", 48, 4, data["current_a"], "current"),
+            _frame_field(fr, "remaining_capacity", 62, 2,
+                         data["remaining_ah"], "capacity"),
+            _frame_field(fr, "full_capacity", 64, 2,
+                         data["fcc_ah"], "capacity"),
+            _frame_field(fr, "status_block", 68, 4, data["status_raw"],
+                         "status",
+                         {"discharge_switch_off": data["discharge_switch_off"]}),
+            _frame_field(fr, "charge_phase", 72, 2,
+                         data["charge_phase_code"], "code"),
+            _frame_field(fr, "protection", 76, 4, data["protect"], "hex"),
+            _frame_field(fr, "failure", 80, 3, data["failure"], "hex"),
+            _frame_field(fr, "bms_state", 88, 2,
+                         data["bms_state_code"], "state"),
+            _frame_field(fr, "soc", 90, 1, data["soc"], "percent"),
+            _frame_field(fr, "soh", 92, 1, data["soh"], "percent"),
+            _frame_field(fr, "checksum", 104, 1,
+                         fr[104:105].hex().upper(), "hex"),
+        )
+        return FrameInspection(valid=True, fields=fields,
+                               focus="status_block")

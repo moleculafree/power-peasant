@@ -181,7 +181,19 @@ function renderServerRows(){
   list.querySelectorAll('[data-srvurl]').forEach(inp =>
     inp.oninput = () => { srvDraft[+inp.dataset.srvurl].url = inp.value; });
   list.querySelectorAll('[data-srvdel]').forEach(btn =>
-    btn.onclick = () => { srvDraft.splice(+btn.dataset.srvdel, 1); renderServerRows(); });
+    btn.onclick = async () => {
+      syncServerDraft();
+      const srv = srvDraft[+btn.dataset.srvdel];
+      if(!srv) return;
+      const name = serverDisplayName(srv) || srv.url || t('srvUnsaved');
+      const ok = await askConfirm(t('confirmDeleteServerTitle'),
+        t('confirmDeleteServer', {name}), t('del'));
+      if(!ok) return;
+      const i = srvDraft.indexOf(srv);
+      if(i < 0) return;
+      srvDraft.splice(i, 1);
+      renderServerRows();
+    });
   list.querySelectorAll('[data-srvvis]').forEach(btn =>
     btn.onclick = () => {
       syncServerDraft();

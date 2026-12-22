@@ -44,7 +44,11 @@
 | Remote history archive | [`scripts/remote_history.py`](../scripts/remote_history.py) (`RemoteHistoryStore`, `RemoteSyncService`) | `sqlite3`; `pp_monitor` injects HTTP/registry callbacks |
 | Client identity and sessions | [`scripts/client_identity.py`](../scripts/client_identity.py) (`ClientRegistry`) | stdlib only, `pp_monitor` |
 | Remote JSON transport | [`scripts/http_pool.py`](../scripts/http_pool.py) | `http.client` |
+| Raw frame viewer service | [`scripts/raw_viewer.py`](../scripts/raw_viewer.py) (`RawViewerService`) | `raw_log`, `remote_raw`, `protocols.registry` |
+| Remote raw journal client | [`scripts/remote_raw.py`](../scripts/remote_raw.py) (`RemoteRawClient`) | `raw_log`, `http_pool` callbacks |
+| Raw frame viewer routes | [`scripts/api/routes/raw.py`](../scripts/api/routes/raw.py) (`RawRoutes`) | `RawViewerService`, [raw.md](specs/raw.md) |
 | Dashboard | [`assets/ui/index.html`](../assets/ui/index.html) + [`assets/ui/*.js`](../assets/ui/) | HTTP API, [`assets/ui/i18n/uk.json`](../assets/ui/i18n/uk.json) |
+| Raw-frame viewer dialog | [`assets/ui/rawviewer.js`](../assets/ui/rawviewer.js) + [`index.html`](../assets/ui/index.html) (`#rawmodal`) | `/api/raw/*` (local only), `ValueFormat` |
 | Display precision | [`assets/ui/core.js`](../assets/ui/core.js) (`ValueFormat`) | Android `ui/ValueFormat.kt` mirrors the names |
 | Protection/failure flags | [`assets/ui/core.js`](../assets/ui/core.js) (`BmsFlags`) + [`assets/ui/render.js`](../assets/ui/render.js) (`flagsHtml`) | Android `ui/BmsFlags.kt` mirrors the PQ bit map; vectors in [`tests/flags_check.js`](../tests/flags_check.js) |
 | Tests | [`tests/`](../tests/) | `scripts/`, `assets/`, `packaging/` |
@@ -124,6 +128,13 @@ Client identity chain:
 
 `http_json → User-Agent: PowerPeasant/<version> (<name>) → ClientRegistry →`
 `/api/clients (local only) → "Local connections" block`
+
+Raw-frame viewer chain:
+
+`local raw journal / remote GET /api/storage/raw + download → RemoteRawClient`
+`(parsed-file cache) → RawViewerService (protocol inspect) →`
+`/api/raw/sources, /api/raw/frames, /api/raw/decode → rawviewer.js`
+`(status card, byte strip, field table, HTML report)`
 
 History bucket chain (the chart scale stays stable across refreshes):
 

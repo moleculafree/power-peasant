@@ -112,6 +112,30 @@ class SqliteRawJournal:
         for ts, protocol_id, frame in rows:
             yield float(ts), str(protocol_id), bytes(frame)
 
+    def recent_records(self, base: str, before: float | None = None,
+                       limit: int = 100, since: float | None = None,
+                       until: float | None = None
+                       ) -> list[tuple[float, str, bytes]]:
+        """Latest records of one device, oldest first, inside optional bounds."""
+        sql = "SELECT ts, protocol, frame FROM raw_frames WHERE base=?"
+        args: list[object] = [base]
+        if since is not None:
+            sql += " AND ts>=?"
+            args.append(float(since))
+        if until is not None:
+            sql += " AND ts<=?"
+            args.append(float(until))
+        if before is not None:
+            sql += " AND ts<?"
+            args.append(float(before))
+        sql += " ORDER BY ts DESC LIMIT ?"
+        args.append(max(1, int(limit)))
+        with self._lock:
+            rows = self._conn.execute(sql, args).fetchall()
+        rows.reverse()
+        return [(float(ts), str(protocol_id), bytes(frame))
+                for ts, protocol_id, frame in rows]
+
     def maintain(self, days: int, mode: str = "archive") -> dict:
         cutoff = time.time() - max(1, int(days)) * 86400
         with self._lock, self._conn:

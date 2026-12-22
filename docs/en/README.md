@@ -31,7 +31,7 @@ The monitor talks to the BMS directly over Bluetooth LE and no control commands 
   groups before a hub can receive them;
 - important warnings (Bluetooth, unreachable server) open a dialog that closes after
   12 seconds or with **Close**; routine errors stay as short toasts;
-- theme (auto/dark/light) and language (UA/EN/DE) in the **☰** menu;
+- theme (auto/dark/light) and language (UA/EN/DE) in **☰ → Settings → General**;
 - update check on start (cached for 24 h) and a manual check in About;
   an available release opens its GitHub page;
 - UI in Ukrainian, English and German (English by default).
@@ -345,6 +345,26 @@ second action cannot run in parallel. Dialog windows can be resized by dragging
 their bottom-right corner; lists, tables and logs stretch vertically, and each
 dialog has a minimum size. They close only through **✕**, not by clicking the
 overlay.
+
+### Raw frame viewer
+
+**☰ → Raw frames** opens a local-only diagnostic dialog for the raw BLE
+journal. The same dialog is available from a battery's edit dialog (**Raw
+frames** in **Actions**), which preselects that battery's journal base. Pick a
+battery to list its latest frames, press **Older** to page back, or narrow the
+list with **Period** (all history, last hour/day/week or a custom date-time
+range); `↑`/`↓` move through the frame list with the keyboard. Open a `.bin` /
+`.bin.gz` file (the desktop build uses the native file dialog) or paste frame
+hex to decode a frame without a live connection. The viewer highlights the status block, shows the nearby
+bytes with decimal offsets, the decoded field table and the full frame hex, and
+can save the current view as a self-contained HTML report for support or
+protocol analysis. While sources or frames are read (especially from a remote
+phone), a dialog-wide loading overlay blocks the controls and shows a spinner;
+the dialog keeps a fixed size when switching batteries or periods. The source
+selector switches between the local journal and configured remote servers;
+remote raw frames are fetched read-only by the hub with the server token from
+`/api/storage/raw` (the phone app exposes it), while servers without that
+endpoint show a hint. See [the raw-frame API](../specs/raw.md).
 
 ### Remote history archive
 

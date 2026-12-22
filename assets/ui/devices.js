@@ -291,6 +291,7 @@ function openDevice(x){
     : `<span class="mut">—</span>`;
   $('devsave').style.display = remote ? 'none' : '';
   $('devsave').disabled = false;
+  $('devraw').style.display = '';
   $('devforget').style.display = remote ? 'none' : '';
   $('devmodal').classList.add('show');
   setTimeout(() => { if(!remote) $('devname').focus(); }, 50);

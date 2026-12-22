@@ -14,8 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = (ROOT / "assets" / "ui" / "index.html").read_text(encoding="utf-8")
 JS_FILES = ("core.js", "charts.js", "servers.js", "scan.js", "journal.js",
-            "groups.js", "devices.js", "settings.js", "boot.js", "render.js",
-            "app.js", "interactions.js")
+            "rawviewer.js", "groups.js", "devices.js", "settings.js", "boot.js",
+            "render.js", "app.js", "interactions.js")
 APP_JS = "\n".join(
     (ROOT / "assets" / "ui" / name).read_text(encoding="utf-8")
     for name in JS_FILES)
@@ -152,6 +152,16 @@ class ScopedConfigWritesTest(unittest.TestCase):
         self.assertIn('class="srvhead"', HTML)
         self.assertIn('class="srvacts"', function_body("renderServerRows"))
         self.assertIn("data-srvdel", function_body("renderServerRows"))
+
+    def test_deleting_a_server_asks_for_confirmation(self):
+        body = function_body("renderServerRows")
+        self.assertIn("askConfirm", body)
+        self.assertIn("t('confirmDeleteServerTitle')", body)
+        self.assertIn("t('confirmDeleteServer'", body)
+        for code, table in I18N.items():
+            for key in ("confirmDeleteServerTitle", "confirmDeleteServer"):
+                self.assertTrue(table.get(key, "").strip(),
+                                f"{key} missing in {code}")
 
     def test_servers_hints_are_removed(self):
         for key in ("serversHint", "srvAddHint", "srvApply"):
@@ -1252,6 +1262,119 @@ class ValueFormatUiTest(unittest.TestCase):
                               text=True, cwd=str(ROOT), timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("ALL VALUE FORMAT CHECKS PASSED", proc.stdout)
+
+
+class RawViewerUiTest(unittest.TestCase):
+    """The raw-frame viewer is a local-only diagnostic dialog."""
+
+    def test_theme_and_language_live_in_settings_general(self):
+        menu = INDEX[INDEX.index('id="scanmenu"'):INDEX.index('class="chipbar"')]
+        self.assertNotIn('name="theme"', menu)
+        self.assertNotIn('name="lang"', menu)
+        panel = INDEX[INDEX.index('data-panel="server"'):INDEX.index('data-panel="local"')]
+        for token in ('name="theme"', 'value="auto"', 'value="dark"',
+                      'value="light"', 'name="lang"', 'value="de"',
+                      'value="en"', 'value="uk"', 'class="full cfgpills"'):
+            self.assertIn(token, panel)
+        self.assertIn('data-i18n="theme"', panel)
+        self.assertIn('data-i18n="language"', panel)
+
+    KEYS = (
+        "rawViewer", "rawTitle", "rawSource", "rawReload", "rawOpenFile",
+        "rawHexPh", "rawDecodeHex", "rawFrames", "rawOlder", "rawExport",
+        "rawEmpty", "rawNoJournal", "rawLocalOnly", "rawFileTooLarge",
+        "rawFileReadFailed", "rawLoading", "rawLoadingFile", "rawFileCount",
+        "rawPasteSource", "rawMetaSource", "rawMetaTime", "rawMetaFrame",
+        "rawMetaProtocol", "rawStatusTitle", "rawStatusFlags",
+        "rawDischargeOff", "rawBytesTitle", "rawHighlighted",
+        "rawDecodedFields", "rawColOffset", "rawColRaw", "rawColField",
+        "rawColValue", "rawFullFrame", "rawUnsupported", "rawInvalidFrame",
+        "rawChargePhaseSummary", "rawPhaseFullName", "rawPhaseCodeName",
+        "rawPhaseFull", "rawStateIdle", "rawStateCharging",
+        "rawStateDischarging", "rawStateFull", "rawStateUnknown",
+        "rawField_pack_voltage", "rawField_current",
+        "rawField_remaining_capacity", "rawField_full_capacity",
+        "rawField_status_block", "rawField_charge_phase",
+        "rawField_protection", "rawField_failure", "rawField_bms_state",
+        "rawField_soc", "rawField_soh", "rawField_checksum",
+        "rawReportTitle", "rawExported",
+        "rawViewerTip", "rawSourceTip", "rawReloadTip", "rawOpenFileTip",
+        "rawHexTip", "rawDecodeHexTip", "rawOlderTip", "rawExportTip",
+        "rawOpenFromBattery", "rawOpenFromBatteryTip", "rawFrameTip",
+        "rawByteTip", "rawStatusTip", "rawNoBase",
+        "rawPeriod", "rawPeriodTip", "rawPeriodAll", "rawPeriodHour",
+        "rawPeriodDay", "rawPeriodWeek", "rawPeriodCustom",
+        "rawApplyPeriod", "rawApplyPeriodTip", "rawPeriodInvalid",
+        "rawFromTip", "rawToTip", "rawFramesTip",
+        "rawServer", "rawServerTip", "rawRemoteUnsupported",
+        "rawNoJournalRemote", "rawUnknownServer",
+    )
+
+    def test_raw_viewer_is_wired(self):
+        self.assertIn('id="menuraw"', HTML)
+        self.assertIn("$('menuraw').onclick = () => openRawViewer();", HTML)
+        self.assertIn('id="rawmodal"', HTML)
+        self.assertIn('<script src="rawviewer.js" defer></script>', HTML)
+        for endpoint in ("/api/raw/sources", "/api/raw/frames",
+                         "/api/raw/decode", "/api/raw/import"):
+            self.assertIn(endpoint, HTML, f"{endpoint} is not wired in the UI")
+        self.assertIn("rawRenderDetail", function_body("openRawViewer"))
+        self.assertIn("rawLoadSources", function_body("openRawViewer"))
+        self.assertIn("o.base", function_body("openRawViewer"))
+        self.assertIn('id="devraw"', HTML)
+        self.assertIn("$('devraw').onclick = openRawFromDevice;", HTML)
+        self.assertIn("openRawViewer({server, base, candidates})",
+                      function_body("openRawFromDevice"))
+        self.assertIn("x.log_name", function_body("openRawFromDevice"))
+        self.assertIn("rawNoBase", HTML)
+        self.assertIn('id="rawopenfile"', HTML)
+        self.assertIn('class="rawfileinput"', HTML)
+        self.assertNotIn("rawfilebtn", HTML)
+        self.assertIn("$('rawopenfile').onclick = rawOpenFilePicker;", HTML)
+        self.assertIn("pick_raw_file", function_body("rawOpenFilePicker"))
+        self.assertIn("rawImportPayload", function_body("rawImportFileInner"))
+        self.assertIn('id="rawperiod"', HTML)
+        self.assertIn('id="rawapply"', HTML)
+        self.assertIn("rawPeriodRange", function_body("rawApplyPeriod"))
+        self.assertIn("ArrowDown", HTML)
+        self.assertIn("ArrowUp", HTML)
+        self.assertIn("rawFocusFrame", function_body("rawRenderList"))
+        self.assertIn('role="listbox"', HTML)
+        self.assertIn('role="option"', function_body("rawRenderList"))
+        self.assertIn('id="rawserver"', HTML)
+        self.assertIn("rawSyncServerSelect", function_body("rawLoadSourcesInner"))
+        self.assertIn("rawServerList", HTML)
+        self.assertIn("x.server", function_body("openRawFromDevice"))
+        self.assertIn("rawSafeBase", function_body("openRawFromDevice"))
+        self.assertIn("candidates", function_body("openRawFromDevice"))
+        self.assertIn("rawNoJournalRemote", HTML)
+        self.assertIn("$('devraw').style.display = '';", HTML)
+        self.assertIn('id="rawbusy"', HTML)
+        self.assertIn(".rawbusy{position:absolute", CSS)
+        self.assertIn("height:min(92vh,980px);max-height:min(92vh,980px)", CSS)
+        self.assertIn("rawWithBusy", HTML)
+        self.assertIn("rawBusyStart", HTML)
+        self.assertIn("rawSelectFrameInner", HTML)
+        self.assertIn("rawLoadFramesInner", HTML)
+        self.assertIn("rawLoadSourcesInner", HTML)
+        self.assertIn("rawImportPayloadInner", HTML)
+        self.assertIn("rawDecodeHexInner", HTML)
+
+    def test_raw_viewer_i18n_keys_exist(self):
+        for code, table in I18N.items():
+            missing = [key for key in self.KEYS
+                       if not str(table.get(key, "")).strip()]
+            self.assertEqual([], missing, f"{code}.json missing: {missing}")
+
+    def test_raw_viewer_harness_runs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ROOT / "tests" / "raw_viewer_check.js"
+        proc = subprocess.run([node, str(script)], capture_output=True,
+                              text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("RAW VIEWER CHECKS PASSED", proc.stdout)
 
 
 class ChartScaleTest(unittest.TestCase):

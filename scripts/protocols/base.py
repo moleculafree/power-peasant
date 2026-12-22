@@ -44,6 +44,28 @@ class ProbeResult:
     not_found: bool = False
 
 
+@dataclass(frozen=True)
+class FrameField:
+    """One named slice of a stored frame for the raw-frame viewer."""
+
+    key: str
+    offset: int
+    length: int
+    raw: str
+    value: object
+    kind: str = "raw"
+    flags: dict | None = None
+
+
+@dataclass(frozen=True)
+class FrameInspection:
+    """Driver-provided field layout of one frame (valid or not)."""
+
+    valid: bool
+    fields: tuple[FrameField, ...] = ()
+    focus: str | None = None
+
+
 class BmsLink:
     """Per-connection wire layer between notifications and a protocol driver.
 
@@ -170,6 +192,14 @@ class BmsProtocol(ABC):
     def parse_version(self, frame: bytes) -> dict:
         """Firmware/hardware info, or {} when unsupported/invalid."""
         return {}
+
+    def inspect(self, frame: bytes) -> FrameInspection | None:
+        """Field layout for the raw-frame viewer, or None when unsupported.
+
+        Values come from the same decode as ``parse_data``; the service layer
+        only serializes them. Drivers without a field layout keep raw hex.
+        """
+        return None
 
     def capabilities(self) -> dict:
         return {"cells": self.max_cells, "version": self.supports_version}

@@ -94,7 +94,9 @@ hypothesis for the self-heating bits (`[70]` source, `[71]` state) is unconfirme
 "heater powered from charger" without a controlled capture. The full capture
 procedure is kept in internal workspace notes, and
 [`status_audit.py`](../scripts/status_audit.py) summarizes `status_raw` blocks
-in existing raw journals before/after a brand-app session:
+in existing raw journals before/after a brand-app session, and **☰ → Raw
+frames** in the dashboard opens a single stored frame with its decoded fields
+([raw-frame API](specs/raw.md)):
 
 ```bash
 python scripts/status_audit.py data/raw

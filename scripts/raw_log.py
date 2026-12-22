@@ -30,6 +30,7 @@ Files are rolled per local day and per device base name::
 from __future__ import annotations
 
 import gzip
+import io
 import re
 import struct
 import time
@@ -195,6 +196,32 @@ def read_records(path: Path) -> Iterator[tuple[float, str, bytes]]:
     yield from _read_all(Path(path))
 
 
+def file_order(path: Path) -> tuple[int, int, int]:
+    """Chronological sort key for a day file or a monthly archive."""
+    name = path.name
+    if name.endswith(".bin.gz"):
+        tail = name[:-7][-7:]
+        try:
+            return int(tail[:4]), int(tail[5:7]), 0
+        except ValueError:
+            return 0, 0, 0
+    if name.endswith(_SUFFIX):
+        tail = path.stem[-10:]
+        try:
+            return int(tail[:4]), int(tail[5:7]), int(tail[8:10])
+        except ValueError:
+            return 0, 0, 0
+    return 0, 0, 0
+
+
+def records_from_bytes(data: bytes) -> Iterator[tuple[float, str, bytes]]:
+    """Parse an in-memory PPR2/legacy journal (optionally gzip-compressed)."""
+    raw = bytes(data or b"")
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    yield from _iter_records(io.BytesIO(raw))
+
+
 class RawJournal:
     """Append-only store of raw frames, one file per device and day."""
 
@@ -252,6 +279,39 @@ class RawJournal:
     def all_files(self, base: str | None = None) -> list[Path]:
         """Live day files plus compressed archives (used for rebuilds)."""
         return self.files(base) + self.archived_files(base)
+
+    def recent_records(self, base: str, before: float | None = None,
+                       limit: int = 100, since: float | None = None,
+                       until: float | None = None
+                       ) -> list[tuple[float, str, bytes]]:
+        """Latest records of one device, oldest first, inside optional bounds.
+
+        `since`/`until` are inclusive period bounds; `before` is the exclusive
+        cursor used to page further back.
+        """
+        size = max(1, int(limit))
+        found: list[tuple[float, str, bytes]] = []
+        files = sorted(self.all_files(base), key=file_order, reverse=True)
+        stop = False
+        for path in files:
+            records = list(_read_all(path))
+            for record in reversed(records):
+                ts = record[0]
+                if since is not None and ts < since:
+                    stop = True
+                    break
+                if until is not None and ts > until:
+                    continue
+                if before is not None and ts >= before:
+                    continue
+                found.append(record)
+                if len(found) >= size:
+                    stop = True
+                    break
+            if stop:
+                break
+        found.reverse()
+        return found
 
     @staticmethod
     def records(path: Path) -> Iterator[tuple[float, str, bytes]]:

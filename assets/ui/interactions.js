@@ -91,6 +91,7 @@ document.addEventListener('keydown', e => {
     closeWindowMenu();
     closeAxisMenu();
     if($('jclearmodal').classList.contains('show')) closeJournalClear();
+    else if($('rawmodal').classList.contains('show')) closeRawViewer();
     else if($('rebuildmodal').classList.contains('show')) closeRebuild();
     else closeJournal();
   }
@@ -186,6 +187,7 @@ $('menusettings').onclick = () => { setMenu(false); openSettings(); };
 $('menuservers').onclick = () => openServers();
 $('menuair').onclick = () => openScan();
 $('menujournal').onclick = () => openJournal();
+$('menuraw').onclick = () => openRawViewer();
 $('journalclose').onclick = closeJournal;
 $('journalrefresh').onclick = () => refreshJournal(true);
 $('journalfilters').addEventListener('click', e => {
@@ -237,6 +239,7 @@ $('tokenclose').onclick = () => $('tokenmodal').classList.remove('show');
 
 $('bserver').onchange = () => { syncScanButtons(); renderBatteryList(); };
 $('devsave').onclick = saveDevice;
+$('devraw').onclick = openRawFromDevice;
 $('devdel').onclick = deleteDevice;
 $('devforget').onclick = forgetDevice;
 $('devrebuild').onclick = openRebuild;

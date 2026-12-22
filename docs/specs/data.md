@@ -354,6 +354,7 @@ Host: 127.0.0.1:8791
       "kind": "device",
       "name": "B01607",
       "original_name": "12100BNNA70-B01607",
+      "log_name": "12100BNNA70-B01607",
       "connected": true,
       "error": null,
       "error_detail": null,

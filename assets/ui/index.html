@@ -49,18 +49,10 @@
       <button type="button" class="menuitem" id="menujournal">
         <span class="mi-ic">📜</span><span data-i18n="journal">Журнал</span>
       </button>
-      <div class="menugroup">
-        <div class="menutitle" data-i18n="theme">Тема</div>
-        <label class="menuradio"><input type="radio" name="theme" value="auto"><span data-i18n="themeAuto">Авто</span></label>
-        <label class="menuradio"><input type="radio" name="theme" value="dark"><span data-i18n="themeDark">Темна</span></label>
-        <label class="menuradio"><input type="radio" name="theme" value="light"><span data-i18n="themeLight">Світла</span></label>
-      </div>
-      <div class="menugroup">
-        <div class="menutitle" data-i18n="language">Мова</div>
-        <label class="menuradio"><input type="radio" name="lang" value="de"><span>Deutsch</span></label>
-        <label class="menuradio"><input type="radio" name="lang" value="en"><span>English</span></label>
-        <label class="menuradio"><input type="radio" name="lang" value="uk"><span>Українська</span></label>
-      </div>
+      <button type="button" class="menuitem" id="menuraw" data-i18n-title="rawViewerTip"
+              title="Локальний перегляд і декодування сирих BLE-кадрів">
+        <span class="mi-ic">🔬</span><span data-i18n="rawViewer">Raw-кадри</span>
+      </button>
     </div>
   </div>
 </div>
@@ -362,6 +354,9 @@
     </div>
     <div class="devsection" id="devactions">
       <div class="devsectiontitle" data-i18n="devActions">Дії</div>
+      <button class="iconbtn" id="devraw" type="button"
+              data-i18n="rawOpenFromBattery" data-i18n-title="rawOpenFromBatteryTip"
+              title="Відкрити декодування raw-кадрів цієї батареї">Raw-кадри</button>
       <button class="iconbtn" id="devrebuild" type="button" data-i18n="rebuildCsv">Перерахувати історію</button>
       <button class="iconbtn danger" id="devdel" data-i18n="delBattery">Прибрати з головної</button>
       <button class="iconbtn danger" id="devforget" type="button" data-i18n="forgetBattery">Забути…</button>
@@ -567,6 +562,18 @@
           <label class="switchrow full" data-i18n-title="trayStateHint" title="Додає стан (заряджання, розряджання, очікування) до підказки в треї."><input type="checkbox" id="cfgTrayState">
             <span class="switch" aria-hidden="true"></span>
             <span data-i18n="trayShowState">Показувати стан групи/батареї</span></label>
+          <div class="sec full" data-i18n="theme">Тема</div>
+          <div class="full cfgpills" role="radiogroup" data-i18n-aria="theme" aria-label="Тема">
+            <label class="menuradio"><input type="radio" name="theme" value="auto"><span data-i18n="themeAuto">Авто</span></label>
+            <label class="menuradio"><input type="radio" name="theme" value="dark"><span data-i18n="themeDark">Темна</span></label>
+            <label class="menuradio"><input type="radio" name="theme" value="light"><span data-i18n="themeLight">Світла</span></label>
+          </div>
+          <div class="sec full" data-i18n="language">Мова</div>
+          <div class="full cfgpills" role="radiogroup" data-i18n-aria="language" aria-label="Мова">
+            <label class="menuradio"><input type="radio" name="lang" value="de"><span>Deutsch</span></label>
+            <label class="menuradio"><input type="radio" name="lang" value="en"><span>English</span></label>
+            <label class="menuradio"><input type="radio" name="lang" value="uk"><span>Українська</span></label>
+          </div>
 
           </section>
 
@@ -772,6 +779,95 @@
   </div>
 </div>
 
+<div class="modal" id="rawmodal">
+  <div class="box wide rawbox">
+    <div class="modalhead">
+      <h3 data-i18n="rawTitle">Декодування raw-кадру</h3>
+      <button class="iconbtn" id="rawclose" type="button"
+              data-i18n-title="close" data-i18n-aria="close"
+              title="Закрити" aria-label="Закрити">✕</button>
+    </div>
+    <div class="rawtools">
+      <select class="langsel" id="rawserver" data-i18n-aria="rawServer"
+              data-i18n-title="rawServerTip"
+              title="Джерело raw-журналу: локальний сервер або віддалений телефон"
+              aria-label="Сервер"></select>
+      <select class="langsel" id="rawbase" data-i18n-aria="rawSource"
+              data-i18n-title="rawSourceTip"
+              title="Батарея з локального raw-журналу" aria-label="Джерело"></select>
+      <button class="iconbtn mini" id="rawreload" type="button"
+              data-i18n="rawReload" data-i18n-title="rawReloadTip"
+              title="Оновити список батарей і кадрів">Оновити</button>
+      <button class="iconbtn mini" id="rawopenfile" type="button"
+              data-i18n="rawOpenFile" data-i18n-title="rawOpenFileTip"
+              title="Відкрити локальний файл .bin або .bin.gz; файл не зберігається на сервері">Відкрити .bin</button>
+      <input type="file" id="rawfile" class="rawfileinput"
+             accept=".bin,.gz,application/gzip,application/octet-stream"
+             tabindex="-1" aria-hidden="true">
+      <span class="rawhexwrap">
+        <input type="text" id="rawhex" class="stylesel" data-i18n-ph="rawHexPh"
+               data-i18n-title="rawHexTip"
+               title="Вставте hex кадру (з пробілами або без); протокол визначиться автоматично"
+               placeholder="Hex кадру…" spellcheck="false" autocomplete="off">
+        <button class="iconbtn mini" id="rawdecodehex" type="button"
+                data-i18n="rawDecodeHex" data-i18n-title="rawDecodeHexTip"
+                title="Декодувати вставлений hex-кадр">Декодувати</button>
+      </span>
+    </div>
+    <div class="rawrange">
+      <label for="rawperiod" data-i18n="rawPeriod">Період</label>
+      <select class="langsel" id="rawperiod" data-i18n-aria="rawPeriod"
+              data-i18n-title="rawPeriodTip"
+              title="Обмежити список кадрів вибраним періодом" aria-label="Період">
+        <option value="all" data-i18n="rawPeriodAll">Уся історія</option>
+        <option value="hour" data-i18n="rawPeriodHour">Остання година</option>
+        <option value="day" data-i18n="rawPeriodDay">Остання доба</option>
+        <option value="week" data-i18n="rawPeriodWeek">Останні 7 діб</option>
+        <option value="custom" data-i18n="rawPeriodCustom">Довільний період</option>
+      </select>
+      <span class="rawcustom" id="rawcustom" hidden>
+        <label for="rawfrom" data-i18n="syncFrom">Від</label>
+        <input type="datetime-local" id="rawfrom" class="stylesel"
+               data-i18n-title="rawFromTip"
+               title="Початок періоду (включно)">
+        <label for="rawto" data-i18n="syncTo">До</label>
+        <input type="datetime-local" id="rawto" class="stylesel"
+               data-i18n-title="rawToTip"
+               title="Кінець періоду (включно)">
+        <button class="iconbtn mini" id="rawapply" type="button"
+                data-i18n="rawApplyPeriod" data-i18n-title="rawApplyPeriodTip"
+                title="Застосувати вибраний період">Застосувати</button>
+      </span>
+    </div>
+    <div class="rawbusy" id="rawbusy" role="status" aria-live="polite" hidden>
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="rawbusytext" data-i18n="rawLoading">Читання…</span>
+    </div>
+    <div class="rawbody">
+      <div class="rawside">
+        <div class="rawsidehead">
+          <span data-i18n="rawFrames">Кадри</span>
+          <span class="mut" id="rawcount"></span>
+        </div>
+        <div class="rawframes" id="rawframes" role="listbox" tabindex="0"
+             data-i18n-aria="rawFrames" data-i18n-title="rawFramesTip"
+             title="↑/↓ — переміщення по кадрах, Home/End — початок/кінець"
+             aria-label="Кадри"></div>
+        <button class="iconbtn mini" id="rawolder" type="button"
+                data-i18n="rawOlder" data-i18n-title="rawOlderTip"
+                title="Завантажити старіші кадри цієї батареї" hidden>Старіші</button>
+      </div>
+      <div class="rawdetail" id="rawdetail"></div>
+    </div>
+    <div class="rawfoot">
+      <span class="mut" id="rawhint"></span>
+      <button class="iconbtn mini" id="rawexport" type="button"
+              data-i18n="rawExport" data-i18n-title="rawExportTip"
+              title="Зберегти самодостатній HTML-звіт із поточного кадру" disabled>Зберегти HTML-звіт</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="jclearmodal">
   <div class="box">
     <div class="modalhead">
@@ -866,6 +962,7 @@
 <script src="servers.js" defer></script>
 <script src="scan.js" defer></script>
 <script src="journal.js" defer></script>
+<script src="rawviewer.js" defer></script>
 <script src="groups.js" defer></script>
 <script src="devices.js" defer></script>
 <script src="settings.js" defer></script>

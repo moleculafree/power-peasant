@@ -1,6 +1,7 @@
 """Desktop shell: pywebview window, tray icon and restart helpers."""
 from __future__ import annotations
 
+import base64
 import getpass
 import json
 import os
@@ -53,6 +54,46 @@ TRAY_STATE_LABELS = {
 _TRAY_STATE_KEYS = {"idle": "bmsIdle", "charging": "bmsCharging",
                     "discharging": "bmsDischarging", "full": "bmsFull"}
 _TRAY_STATE_CACHE: dict[str, dict] = {}
+
+
+class RawFileBridge:
+    """Native file picker exposed to the dashboard through pywebview's JS API.
+
+    WebView2 file inputs are not reliable in every desktop runtime, so the
+    dashboard prefers this bridge when it runs inside the embedded window.
+    """
+
+    MAX_BYTES = 5 * 1024 * 1024
+    FILTERS = ("Raw journal (*.bin;*.bin.gz;*.gz)", "All files (*.*)")
+
+    def __init__(self, webview_module=None):
+        self._webview = webview_module
+        self._window = None
+
+    def _bind(self, window):
+        self._window = window
+
+    def pick_raw_file(self):
+        if self._window is None or self._webview is None:
+            return {"ok": False, "error": "unavailable"}
+        dialog = getattr(self._webview, "FileDialog", None)
+        dialog_type = dialog.OPEN if dialog is not None else 10
+        try:
+            result = self._window.create_file_dialog(
+                dialog_type, allow_multiple=False, file_types=self.FILTERS)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        if not result:
+            return {"ok": False, "cancelled": True}
+        path = Path(result[0])
+        try:
+            if path.stat().st_size > self.MAX_BYTES:
+                return {"ok": False, "error": "file too large"}
+            data = path.read_bytes()
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "name": path.name,
+                "data_base64": base64.b64encode(data).decode("ascii")}
 
 
 class DesktopShell:
@@ -551,8 +592,11 @@ class DesktopShell:
         except OSError as exc:
             print(f"[-] webview cache: {exc} (using a temporary profile)")
             webview_kwargs = {}
+        bridge = RawFileBridge(webview)
         window = webview.create_window(
-            "Power Peasant", url, width=1120, height=840, min_size=(860, 620))
+            "Power Peasant", url, width=1120, height=840, min_size=(860, 620),
+            js_api=bridge)
+        bridge._bind(window)
         state = {"icon": None, "ready": False, "quitting": False,
                  "minimized": False}
 

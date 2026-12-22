@@ -225,6 +225,8 @@ class DesktopDownloadsTest(unittest.TestCase):
 
         self.assertTrue(fake.settings["ALLOW_DOWNLOADS"])
         fake.create_window.assert_called_once()
+        bridge = fake.create_window.call_args.kwargs.get("js_api")
+        self.assertTrue(callable(getattr(bridge, "pick_raw_file", None)))
         fake.start.assert_called_once()
 
 

@@ -49,9 +49,9 @@ class JsonHttpClient:
         except Exception:
             pass
 
-    def request(self, url: str, payload=None, timeout: float = 2.5,
-                token: str | None = None,
-                headers: dict | None = None) -> dict:
+    def _request_raw(self, url: str, payload=None, timeout: float = 2.5,
+                     token: str | None = None, headers: dict | None = None,
+                     max_bytes: int | None = None):
         data = None
         request_headers = {"User-Agent": "PowerPeasant",
                            "Accept-Encoding": "gzip"}
@@ -69,6 +69,7 @@ class JsonHttpClient:
         path = parsed.path or "/"
         if parsed.query:
             path += "?" + parsed.query
+        limit = self._max_bytes if max_bytes is None else int(max_bytes)
         with lock:
             response = None
             for attempt in (0, 1):
@@ -76,7 +77,7 @@ class JsonHttpClient:
                     conn.timeout = timeout
                     conn.request(method, path, body=data, headers=headers)
                     response = conn.getresponse()
-                    raw = response.read(self._max_bytes)
+                    raw = response.read(limit)
                     break
                 except (http.client.HTTPException, OSError):
                     self._drop(key, conn)
@@ -96,9 +97,26 @@ class JsonHttpClient:
                 will_close = True
             if will_close:
                 self._drop(key, conn)
+        return status, reason, raw
+
+    def request(self, url: str, payload=None, timeout: float = 2.5,
+                token: str | None = None,
+                headers: dict | None = None) -> dict:
+        status, reason, raw = self._request_raw(
+            url, payload=payload, timeout=timeout, token=token, headers=headers)
         if status >= 400:
             raise HTTPError(url, status, reason, None, None)
         result = json.loads(raw.decode("utf-8"))
         if not isinstance(result, dict):
             raise ValueError("server returned a non-object payload")
         return result
+
+    def request_bytes(self, url: str, timeout: float = 2.5,
+                      token: str | None = None, headers: dict | None = None,
+                      max_bytes: int | None = None) -> bytes:
+        status, reason, raw = self._request_raw(
+            url, timeout=timeout, token=token, headers=headers,
+            max_bytes=max_bytes)
+        if status >= 400:
+            raise HTTPError(url, status, reason, None, None)
+        return raw

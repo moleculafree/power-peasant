@@ -124,6 +124,26 @@ class JsonHttpClientTest(unittest.TestCase):
         headers = FakeConnection.instances[0].requests[0][3]
         self.assertEqual(headers["Accept-Encoding"], "gzip")
 
+    def test_request_bytes_returns_binary_with_auth(self):
+        body = b"\x50\x50\x52\x32\x01\x02"
+        FakeConnection.response = FakeResponse(body=body)
+        with mock.patch("http.client.HTTPConnection", FakeConnection):
+            result = self._client().request_bytes(
+                "http://pi:8791/api/storage/raw/download?name=x.bin",
+                timeout=1, token="secret", max_bytes=1024)
+        self.assertEqual(result, body)
+        headers = FakeConnection.instances[0].requests[0][3]
+        self.assertEqual(headers["Authorization"], "Bearer secret")
+        self.assertEqual(headers["X-Api-Key"], "secret")
+
+    def test_request_bytes_raises_on_http_error(self):
+        FakeConnection.response = FakeResponse(
+            body=b"{}", status=403, reason="Forbidden")
+        with mock.patch("http.client.HTTPConnection", FakeConnection):
+            with self.assertRaises(HTTPError):
+                self._client().request_bytes(
+                    "http://pi:8791/api/storage/raw/download", timeout=1)
+
 
 if __name__ == "__main__":
     unittest.main()

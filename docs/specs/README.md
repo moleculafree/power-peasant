@@ -25,6 +25,7 @@ side that reads remote servers.
 | [`scan.md`](scan.md) | `/api/bluetooth/check`, `/api/scan`, `/api/scan/clear`, `/api/scan/history` |
 | [`federation.md`](federation.md) | `/api/servers`, `/api/servers/add`, `/api/servers/hide`, `/api/servers/show`, `/api/servers/visibility`, `/api/servers/token`, `/api/server/token`, `/api/servers/sync`, `/api/servers/sync/status`, `/api/servers/sync/cancel`, `/api/servers/catalog`, `/api/clients` |
 | [`storage.md`](storage.md) | `/api/storage`, `/api/storage/progress`, `/api/storage/switch`, `/api/storage/purge`, `/api/storage/vacuum`, `/api/storage/raw-transfer`, `/api/app/restart` |
+| [`raw.md`](raw.md) | `/api/raw/sources`, `/api/raw/frames`, `/api/raw/decode`, `/api/raw/import` |
 | [`journal.md`](journal.md) | `/api/journal`, `/api/journal/clear` |
 | [`compatibility.md`](compatibility.md) | Desktop/Android compatibility matrix, fallback rules, known gaps |
 
