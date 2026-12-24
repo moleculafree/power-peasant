@@ -401,13 +401,13 @@ class DashboardBrowserTest(unittest.TestCase):
 
     def test_hidden_tab_pauses_data_polling(self):
         self._load()
-        self.page.wait_for_timeout(400)
-        before = len(self._api_requests())
-
+        # Hide first and count in-flight requests as baseline; a request
+        # started after visibilitychange would prove that polling continued.
         self.page.evaluate(
             "() => { Object.defineProperty(document, 'visibilityState',"
             " {value: 'hidden', configurable: true});"
             " document.dispatchEvent(new Event('visibilitychange')); }")
+        before = len(self._api_requests())
         self.page.wait_for_timeout(2400)
         hidden = len(self._api_requests())
 
@@ -480,14 +480,27 @@ class DashboardBrowserTest(unittest.TestCase):
         self.page.click(f'.chip[data-id="{GROUP_ID}"]')
         self.page.wait_for_selector(".row.mem .dot", timeout=10000)
         motion = self.page.evaluate(
-            "() => ['#dot', '.row.mem .dot'].map(sel => {"
-            " const el = document.querySelector(sel);"
-            " return {cls: el.className,"
-            " anim: getComputedStyle(el, '::after').animationName};"
-            "})")
-        for item in motion:
+            "async () => {"
+            " const angle = () => parseFloat(getComputedStyle("
+            "   document.documentElement)"
+            "   .getPropertyValue('--pp-angle-charge')) || 0;"
+            " const first = angle();"
+            " await new Promise(resolve => setTimeout(resolve, 300));"
+            " return {"
+            "  dots: ['#dot', '.row.mem .dot'].map(sel => ({"
+            "   cls: document.querySelector(sel).className,"
+            "   ring: getComputedStyle(document.querySelector(sel), '::after')"
+            "     .content"
+            "  }))"
+            "  ,"
+            "  first, second: angle(), timer: ppMotionTimer !== null"
+            " };"
+            "}")
+        for item in motion["dots"]:
             self.assertIn("orbit-discharge", item["cls"])
-            self.assertIn("pp-spin", item["anim"])
+            self.assertNotEqual(item["ring"], "none")
+        self.assertTrue(motion["timer"])
+        self.assertNotAlmostEqual(motion["first"], motion["second"], places=1)
 
     def test_settings_merge_toggle_persists_and_updates_markers(self):
         self._load()
@@ -906,7 +919,7 @@ class DashboardBrowserTest(unittest.TestCase):
         self.assertEqual(
             self.page.eval_on_selector_all(
                 "#devactions button", "els => els.map(e => e.id)"),
-            ["devrebuild", "devdel"])
+            ["devraw", "devrebuild", "devdel", "devforget"])
 
         self.page.click("#devrebuild")
         self.page.wait_for_selector("#rebuildmodal.show", timeout=10000)
