@@ -87,12 +87,15 @@ Return `200` with an empty payload, or `400` for a malformed ID. A hub interpret
 - Two groups with the same members and mode return the same history.
 - Deleting a group is a soft delete: its definition is kept; member history is
   owned by the batteries and is not deleted.
-- The owner’s retention window is `server.historyHours`.
-  - desktop: `0.1–48` hours in history files/database;
-  - Android 0.1.15: SQLite, default 2 hours, maximum 48 hours;
-  - Android 0.1.16+: SQLite, `0` = unlimited (default), positive values are
-    retention hours.
-- An owner cannot serve history older than its retention window.
+- History retention differs by implementation:
+  - desktop: `server.historyHours` (`0.1–48` h, default 2) is only the
+    startup/connect preload window (`LOAD_HOURS`); it does not delete stored
+    CSV/SQLite rows — explicit purge/forget removes data;
+  - Android 0.1.15: SQLite, default 2 hours, maximum 48 hours (retention);
+  - Android 0.1.16+: SQLite, phone-only `historyRetentionHours`, `0` = unlimited
+    (default), positive values prune rows older than that many hours on flush.
+- An owner cannot serve history older than what it still stores (desktop:
+  explicit purge/forget; Android: `historyRetentionHours`).
 - A hub can keep its own archive longer than the owner, but cannot invent data
   the owner never had.
 
@@ -105,8 +108,9 @@ Both contain the same two batteries.
 - `Bank` has local history from 26 November.
 - `P2` was created on the phone at 16:51 on 3 December. Its series starts there.
 - Retention cannot add points from before the group existed. Android 0.1.16+
-  keeps every stored sample by default (`historyHours = 0`); an explicit
-  positive retention limit only removes older samples.
+  keeps every stored sample by default (`historyRetentionHours = 0`); an explicit
+  positive retention limit only removes older samples. Desktop
+  `server.historyHours` is a preload window and does not delete stored rows.
 - The hub archives live snapshots from the moment P2 appears, and the rows
   endpoint/fallback adds whatever the phone still stores. Neither path can
   create points from before the group existed.

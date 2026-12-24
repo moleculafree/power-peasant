@@ -24,7 +24,9 @@ A group has:
 - Group history is **derived on read** from the current members' history and the
   group's `mode`. No separate group series is stored. Two groups with the same
   members and mode therefore return the same history, even if they were created
-  at different times or one is a local fork of the other.
+  at different times or one is a local fork of the other. Legacy `group-*.csv` /
+  SQLite `kind='group'` series (desktop) and group-owned `history_points` rows
+  (Android) are ignored and never read as history.
 - Editing members or mode changes the whole derived history retroactively: the
   group is a view, not an archive. A range before any member has data is empty.
 - Remote groups are read-only on the hub. Use `/api/groups/fork` to create a

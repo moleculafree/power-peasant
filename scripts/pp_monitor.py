@@ -3248,29 +3248,6 @@ def _collect_points(points: list, start: float, end: float,
     return out, step, seen_from, seen_to
 
 
-def legacy_group_logger(gid: str):
-    """Read-only access to the old per-group log, kept as a history fallback."""
-    for root in _csv_roots():
-        logger = CsvLog(root / f"group-{gid}.csv")
-        if logger.files():
-            return logger
-    # Storage-backend migrations kept the original monthly CSVs under the CSV
-    # backup directory (and, before the layout refactor, data/backup-*).
-    backups = list(csv_backup_dir().glob("*"))
-    backups += list(DATA_DIR.glob("backup-*"))
-    for backup in sorted({path for path in backups if path.is_dir()},
-                         reverse=True):
-        logger = CsvLog(backup / f"group-{gid}.csv")
-        if logger.files():
-            return logger
-    store = local_storage()
-    if store is not None and hasattr(store, "find_series"):
-        base = f"group-{gid}"
-        if store.find_series(base):
-            return SqliteLogger(store, base, "group")
-    return None
-
-
 def _history_source_versions(sources: list) -> tuple:
     """Change markers for every stored source of a derived group read."""
     out = []
@@ -3352,39 +3329,6 @@ def _group_history_payload_uncached(g: dict, sources: list, window: int,
             end = effective
             points = group_history_points(g, sources, start, end,
                                           max_points=MAX_POINTS * 2)
-    # Compatibility fallback: the pre-derived group log may cover periods that
-    # the current member histories no longer reproduce (e.g. a removed member).
-    if "/" not in str(g.get("id") or ""):
-        legacy = legacy_group_logger(str(g.get("id") or ""))
-        if legacy is not None:
-            old = legacy.history(window, frm, to_ts) or {}
-            old_points = old.get("points") or []
-            if old_points:
-                merged = {round(float(point[0]), 1): point
-                          for point in old_points}
-                for point in points:
-                    merged[round(float(point[0]), 1)] = point
-                points = [merged[key] for key in sorted(merged)]
-                old_bounds = old.get("bounds") or {}
-                old_from = old_bounds.get("from")
-                old_to = old_bounds.get("to")
-                if old_from is None:
-                    try:
-                        old_from = float(old_points[0][0])
-                        old_to = float(old_points[-1][0])
-                    except (IndexError, TypeError, ValueError):
-                        old_from = old_to = None
-                if old_from is not None:
-                    start = min(start, float(old_from))
-                    end = max(end, float(old_to))
-                    if bounds is None:
-                        bounds = {"from": float(old_from),
-                                  "to": float(old_to)}
-                    else:
-                        bounds = {"from": min(bounds["from"],
-                                              float(old_from)),
-                                  "to": max(bounds["to"],
-                                            float(old_to))}
     points, step, seen_from, seen_to = _collect_points(points, start, end)
     return {"points": points, "from": seen_from, "to": seen_to,
             "step": step, "bounds": bounds}

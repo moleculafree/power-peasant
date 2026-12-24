@@ -41,15 +41,21 @@ current group members' battery history and the group's `mode`. Consequently:
   `/api/history/rows` and export. See [groups.md](groups.md#derived-history-performance)
   and [storage.md](storage.md#backend-neutral-history-contract).
 
-Retention is governed by `server.historyHours` (desktop: `0.1–48` hours in
-CSV/SQLite files; Android 0.1.16+: SQLite, `0` = unlimited, positive values are
-retention hours). A hub can only cache what the owner still stores.
+History retention differs by platform:
+- desktop `server.historyHours` is only the startup/connect preload window
+  (`0.1–48` hours, default `2`, `LOAD_HOURS`); it does not delete stored
+  CSV/SQLite rows — explicit purge/forget removes data;
+- Android 0.1.16+ uses SQLite with phone-only `historyRetentionHours`
+  (`0` = unlimited, positive values prune rows older than that many hours on
+  every flush).
+A hub can only cache what the owner still stores.
 
 Legacy storage from the old “group has its own series” model is no longer
-written. Desktop keeps `data/group-*.csv*` and SQLite `kind='group'` series
-read-only as a fallback for periods the current member histories cannot
-reproduce; Android deletes legacy group-owned `history_points` rows on startup.
-Battery history is never touched.
+written or read. `data/group-*.csv*` files and SQLite `kind='group'` series on
+desktop, and legacy group-owned `history_points` rows on Android, are ignored
+by group history; only the current members' battery history is used. Android
+deletes its legacy group-owned rows on startup; desktop removes a local group's
+legacy files/series only on permanent delete. Battery history is never touched.
 
 ## Common chart point shape
 

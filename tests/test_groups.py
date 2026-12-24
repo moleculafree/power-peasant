@@ -636,7 +636,7 @@ class DerivedGroupHistoryTest(unittest.TestCase):
         self.assertGreater(len(rows), 10)
         self.assertGreaterEqual(rows[0][0], self.start)
 
-    def test_legacy_group_log_fills_periods_missing_from_members(self):
+    def test_legacy_group_log_is_ignored_for_group_history(self):
         devices, groups = self._seed()
         old = self.start - 10_000
         logger = pq.CsvLog(self.root / "group-g1.csv")
@@ -648,8 +648,9 @@ class DerivedGroupHistoryTest(unittest.TestCase):
                 mock.patch.object(pq, "merge_same_device", return_value=False):
             payload = pq.get_history("g1", 0)
 
-        self.assertAlmostEqual(payload["bounds"]["from"], old, delta=1)
-        self.assertLess(payload["points"][0][0], self.start)
+        self.assertAlmostEqual(payload["bounds"]["from"], self.start, delta=1)
+        self.assertGreaterEqual(payload["points"][0][0], self.start - 1)
+        self.assertFalse(hasattr(pq, "legacy_group_logger"))
 
     def test_remote_group_uses_merged_local_and_remote_member_history(self):
         devices, groups = self._seed()

@@ -273,9 +273,9 @@ both ids to one canonical BLE address:
   sources the owner shares, otherwise the chart is partial;
 - merged chips and the device dialog show a **⧉** marker and the source list. Group
   history is derived on read from the current members' history; sharing a group shares
-  that aggregate, not the per-source histories. A new group log is not written, but
-  legacy `group-*.csv` files and SQLite group series are kept read-only as a fallback
-  for periods no longer present in the current members' history.
+  that aggregate, not the per-source histories. A new group log is not written, and
+  legacy `group-*.csv` files and SQLite group series are not read — group history
+  comes only from the current members' history.
   Groups and batteries are selected independently: a group can be shown while its
   member batteries are hidden;
 - **Delete** on a remote battery or group only hides it on this hub - the remote
@@ -429,8 +429,9 @@ file on startup.
   mode changes the whole history retroactively (the group is a view, not an archive). If
   the newest sample is a lone frame after a long outage, a windowed chart anchors to the
   previous continuous run instead of showing "collecting". Legacy `data/group-*.csv*`
-  files and SQLite group series are no longer written but are kept as a read-only
-  fallback for older periods; battery history is untouched;
+  files and SQLite group series are no longer written or read; they are ignored by the
+  derived group history (and removed only by **Delete permanently**). Battery history is
+  untouched;
 - capacity is added automatically from the connected members (BMS FCC), and updated when
   a battery disappears (`100 / 201 Ah`);
 - parallel: voltage is averaged, current and capacity are summed;
@@ -493,7 +494,7 @@ on first start and is not part of the template.
 | `server.pollIntervalSec` | BLE poll interval (after restart) |
 | `server.logIntervalSec` | CSV row interval; `0` disables periodic logging (after restart) |
 | `server.scanDurationSec` | radio scan duration, s (5..30, default 10; applies immediately; manual/hub scans pause polling until done) |
-| `server.historyHours` | history preloaded on start |
+| `server.historyHours` | history preloaded on start (`0.1..48`, default 2; preload window only — does not delete stored history) |
 | `server.rawLog` / `rawLogDays` / `rawMode` | raw-frame journal on/off, retention 1..30 days (default 7), `archive` or `delete` |
 | `server.host` / `server.port` | local HTTP bind address (default `127.0.0.1:8791`); `--host`/`--port` override |
 | `server.token` | access token for API requests from other hosts; auto-generated on first start |
