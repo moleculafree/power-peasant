@@ -17,7 +17,9 @@ A group has:
 
 - `mode` is `parallel` or `series`.
 - `members` are local device IDs or `serverId/address` on a hub-created group.
-- `hidden` is a soft delete; the definition and member history stay.
+- `hidden` is a soft delete; the definition and member history stay. Permanent
+  deletion (`/api/groups/delete` with `permanent: true`) drops the group and
+  its legacy stored rows; battery history stays.
 - `shared` exposes the group to other hubs.
 - Group history is **derived on read** from the current members' history and the
   group's `mode`. No separate group series is stored. Two groups with the same
@@ -162,11 +164,13 @@ Status codes:
 
 ## `POST /api/groups/delete`
 
-Soft-deletes a local group. The group is hidden; its definition and the
-members' battery history stay, so restoring it brings the same derived chart
-back.
+Soft-deletes a local group by default (`permanent` omitted or `false`). The
+group is hidden; its definition and the members' battery history stay, so
+restoring it brings the same derived chart back. With `"permanent": true` the
+group definition is removed for good together with any legacy `group-<id>`
+files/series; member batteries and their own history are not touched.
 
-### Request
+### Request — soft delete
 
 ```http
 POST /api/groups/delete HTTP/1.1
@@ -179,19 +183,32 @@ Content-Type: application/json
 }
 ```
 
+### Request — permanent delete
+
+```json
+{
+  "server": "local",
+  "id": "ed161c92-157b-4f6d-ab85-c10b1f9c08d1",
+  "permanent": true
+}
+```
+
 ### Response
 
 ```json
 {
-  "ok": true
+  "ok": true,
+  "permanent": false
 }
 ```
+
+`permanent` is `true` in the response for a permanent delete.
 
 Status codes:
 
 | Code | Meaning |
 |---|---|
-| `200` | hidden |
+| `200` | hidden or deleted permanently |
 | `400` | remote group or invalid request |
 | `401` | token missing or invalid |
 | `404` | unknown group |

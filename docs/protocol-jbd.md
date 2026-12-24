@@ -12,9 +12,10 @@ Jiabaida protocol documents V4 and V11, the Overkill Solar register map and the
 open source projects listed there. The frames used by the tests are real
 captures and vendor examples from that vector file.
 
-> **Not tested on real JBD hardware yet.** The driver is verified against the
-> captured frames only; it is not offered as a settings editor and never
-> writes to the BMS.
+> **Verified against captured frames and real hardware.** The driver is
+> confirmed on a `DP04S007L4S150A` pack (software `2.9`, production
+> `2024-05-13`) for read-only monitoring (data and cell frames); it is not
+> offered as a settings editor and never writes to the BMS.
 
 ## Link
 

@@ -32,7 +32,13 @@ Host: 127.0.0.1:8791
       "cellCritical": "#ef5b5b",
       "chartNegative": "#4dd0e1",
       "offline": "#ef5b5b",
-      "chartPalette": ["#58a6ff", "#35d07f", "#f2a33c"]
+      "socCharge": "#35d07f",
+      "socDischarge": "#f2a33c",
+      "socIdle": "#8b94a7",
+      "chartPalette": [
+        "#58a6ff", "#35d07f", "#f2a33c", "#c792ea",
+        "#ef5b5b", "#4dd0e1", "#f78fb3", "#a3e635"
+      ]
     },
     "cells": {
       "scaleMinV": 3.0,
@@ -498,7 +504,7 @@ Host: 127.0.0.1:8791
       "groups_total": 1,
       "bluetooth": {"ok": true, "reason": null, "checked": 1796310124.7},
       "has_token": true,
-      "version": "1.1.14"
+      "version": "1.2.60"
     }
   ],
   "bluetooth": {"ok": true, "reason": null, "message": null, "checked": 1796310124.7},
@@ -603,9 +609,9 @@ Host: 127.0.0.1:8791
 ```json
 {
   "name": "Power Peasant",
-  "version": "1.1.14",
-  "build": "v1.1.14",
-  "date": "2026-12-03",
+  "version": "1.2.60",
+  "build": "v1.2.60",
+  "date": "2026-12-22",
   "repo": "https://moleculafree.github.io/power-peasant/",
   "donate": "",
   "funding": [
@@ -621,8 +627,8 @@ Host: 127.0.0.1:8791
 ```json
 {
   "name": "Power Peasant",
-  "version": "0.1.15",
-  "build": "1015",
+  "version": "0.1.91",
+  "build": "1091",
   "date": null,
   "repo": "https://moleculafree.github.io/power-peasant/",
   "donate": "",
@@ -659,12 +665,12 @@ Host: 127.0.0.1:8791
 ```json
 {
   "ok": true,
-  "current": "1.1.14",
-  "latest": "1.2.0",
-  "latest_tag": "v1.2.0",
+  "current": "1.2.60",
+  "latest": "1.2.61",
+  "latest_tag": "v1.2.61",
   "update": true,
-  "url": "https://github.com/moleculafree/power-peasant/releases/tag/v1.2.0",
-  "published_at": "2026-12-01T10:00:00Z",
+  "url": "https://github.com/moleculafree/power-peasant/releases/tag/v1.2.61",
+  "published_at": "2026-12-22T10:00:00Z",
   "checked": 1796310200.0,
   "cached": false
 }
@@ -687,7 +693,7 @@ Host: 127.0.0.1:8791
 ```json
 {
   "ok": false,
-  "current": "1.1.14",
+  "current": "1.2.60",
   "error": "timed out",
   "checked": 1796310200.0,
   "cached": false

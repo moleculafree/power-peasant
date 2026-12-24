@@ -16,7 +16,8 @@ The monitor talks to the BMS directly over Bluetooth LE and no control commands 
 - groups of batteries (parallel or series) with aggregated values and capacity;
 - several Power Peasant servers at once: the local instance plus remote ones on
   other hosts/ports, with batteries from different servers in one group;
-- charts in five styles (line, area, step, bars, dots) backed by CSV history;
+- charts in five styles (line, area, step, bars, dots) backed by the active
+  history backend (CSV or SQLite);
   windows 5m–2y plus All (measured back from the newest record, downsampled with
   a step label); drag to pan, Ctrl+drag to zoom into any range, Shift+wheel to
   zoom around the cursor, double-click or ↺ to reset; a zoom that reaches the newest
@@ -54,7 +55,7 @@ Protocol details and the compatibility rules are in
 - Python **3.10+** (tested with 3.13)
 - Bluetooth LE adapter for local batteries (a hub that only aggregates remote servers can run without one) on Windows 10/11 or Linux with BlueZ
 - Windows binaries target **Windows 10/11 x64** (Windows 7 is not supported)
-- `pip install -r requirements.txt` (`bleak`, `pywebview`, `pystray`, `pillow`)
+- `pip install -r requirements.txt` (`bleak`, `cryptography`, `pywebview`, `pystray`, `pillow`)
 
 ### Linux prerequisites
 
@@ -353,7 +354,8 @@ journal. The same dialog is available from a battery's edit dialog (**Raw
 frames** in **Actions**), which preselects that battery's journal base. Pick a
 battery to list its latest frames, press **Older** to page back, or narrow the
 list with **Period** (all history, last hour/day/week or a custom date-time
-range); `↑`/`↓` move through the frame list with the keyboard. Open a `.bin` /
+range); `↑`/`↓` move through the frame list, `Home`/`End` jump to the first and
+last frame and `PageUp`/`PageDown` step by ten. Open a `.bin` /
 `.bin.gz` file (the desktop build uses the native file dialog) or paste frame
 hex to decode a frame without a live connection. The viewer highlights the status block, shows the nearby
 bytes with decimal offsets, the decoded field table and the full frame hex, and
@@ -450,6 +452,8 @@ Switch OFF*). The monitor decodes the confirmed status bit
 the state. Fix: open the brand app to the battery and switch the discharge path
 back on (or lower the charger absorption to 13.8–14.0 V so it does not trigger).
 The monitor never switches anything itself — it only reads frames.
+A captured Power Queen firmware 2.0.0 example is in
+[`bug_power_queen_firmware_2_0_0.jpg`](../images/bug_power_queen_firmware_2_0_0.jpg).
 
 Other group banners cover a member with active BMS protection/failure
 (`member_protection`), an offline/missing member while others are live
@@ -471,11 +475,17 @@ on first start and is not part of the template.
 | `ui.colors.chartPalette` | chart line colors |
 | `ui.colors.chartNegative` | negative current color (bars go down from zero; shared by both themes) |
 | `ui.colors.offline` | offline status dot color (header and group/battery cards) |
+| `ui.colors.socCharge` / `socDischarge` / `socIdle` | SOC text, status-ring and orbit colors while charging / discharging / idle |
 | `ui.cells.scaleMinV` / `scaleMaxV` | cell bar scale |
 | `ui.cells.criticalMv` | critically low threshold, mV |
 | `ui.thresholds.cellDeltaOkMv` / `cellDeltaWarnMv` | cell delta thresholds |
 | `ui.thresholds.packSpreadOkMv` / `packSpreadBadMv` | group pack-spread thresholds |
 | `ui.chart.defaultWindowSec` | default chart window, s (0 = all) |
+| `ui.chart.axis.cellsMinV` / `cellsMaxV` | fixed chart Y scale crop per cell, V |
+| `ui.chart.axis.currentMinA` / `currentMaxA` | fixed chart Y scale current, A |
+| `ui.chart.axis.socMinPct` / `socMaxPct` | fixed chart Y scale SOC, % |
+| `ui.tray.showSoc` / `ui.tray.showState` | include selected item SOC / state in the tray tooltip |
+| `ui.tray.closeToTray` / `ui.tray.lazyWindow` | tray close keeps running; unload the WebView2 window when closed |
 | `ui.view.metric` / `chartStyle` / `windowSec` / `selected` / `charts` | last chart and filter state; `charts` keeps per-tab metric/style/window |
 | `ui.scan.onlyBatteries` | "show only batteries" in the scan dialog |
 | `ui.scan.onlySupported` | "show only supported batteries" in the scan dialog |
@@ -484,6 +494,7 @@ on first start and is not part of the template.
 | `server.logIntervalSec` | CSV row interval; `0` disables periodic logging (after restart) |
 | `server.scanDurationSec` | radio scan duration, s (5..30, default 10; applies immediately; manual/hub scans pause polling until done) |
 | `server.historyHours` | history preloaded on start |
+| `server.rawLog` / `rawLogDays` / `rawMode` | raw-frame journal on/off, retention 1..30 days (default 7), `archive` or `delete` |
 | `server.host` / `server.port` | local HTTP bind address (default `127.0.0.1:8791`); `--host`/`--port` override |
 | `server.token` | access token for API requests from other hosts; auto-generated on first start |
 | `servers.pollIntervalSec` | how often remote servers are polled |
@@ -496,6 +507,7 @@ on first start and is not part of the template.
 | `servers.items[].hiddenDevices` / `hiddenGroups` | remote items removed locally on this hub; reversible via **Show** |
 | `data.mergeSameDevice` | merge local and remote sources of the same BLE address into one data stream (local first, full merge-on-read history; groups count aliases once) |
 | `server.allowRemoteScan` | let other hosts trigger a radio scan on this server (default `false`; local scanning is always allowed) |
+| `server.allowRemoteRebuild` | let other hosts request a history rebuild from raw frames (default `false`) |
 | `server.useBluetooth` | use the local Bluetooth radio for scanning and battery polling (default `true`); when `false` the app performs no BLE operations, reports `bluetooth_disabled`, keeps history/remote servers working, and applies the change immediately |
 | `ui.about.repo` | project website link in the About dialog (default `https://moleculafree.github.io/power-peasant/`; the old GitHub default is normalized to it) |
 | `ui.about.donate` | extra donation link (FUNDING.yml links are shown anyway) |
@@ -504,21 +516,24 @@ Invalid values fall back to defaults; colors must be `#rgb` / `#rrggbb`.
 The selected battery, chart tab, style and window are written to `ui.view` right
 after each change and restored on restart; every write is verified by reading the
 file back, and the panel shows “Saved” or “Could not save”.
-CLI options (`--interval`, `--log-interval`, `--history-hours`) override `server.*`.
+CLI options (`--interval`, `--log-interval`, `--history-hours`,
+`--raw-log`/`--no-raw-log`, `--raw-days`, `--raw-mode`) override `server.*`.
 
 ## Structure
 
 ```
-scripts/pp_monitor.py    # BLE orchestration, HTTP server and remote-server federation
+scripts/pp_monitor.py    # composition root: services, workers and HTTP routing
+scripts/runtime.py       # CLI entrypoint, process/window/tray launch
 scripts/bms_ble.py       # generic BLE reader and protocol probe
-scripts/protocols/       # BMS drivers (pq.py) and the registry
+scripts/protocols/       # BMS drivers (pq, jbd, jk, bluetti) and the registry
 assets/ui/               # dashboard (HTML/JS/CSS), served from disk
 assets/ui/i18n/          # UI translations: uk.json, en.json, de.json
 assets/config.json       # default values (runtime copy: data/config.json)
-data/                    # CSV history, config.json, groups, scan history, logs,
-                         # WebView2 profile (gitignored)
+site/                    # landing page and privacy policy (GitHub Pages)
+data/                    # active history store, config.json, groups,
+                         # scan history, raw/adv journals, logs, WebView2 profile
 packaging/               # Windows build: spec, icon, build.ps1, BUILD.md
-docs/                    # documentation, screenshots
+docs/                    # documentation, screenshots, protocol references
 tests/                   # unittest suite: protocol, config, groups, servers, history
 ```
 
@@ -558,11 +573,13 @@ options.
   with no configured batteries the "＋ Battery" dialog opens instead of waiting for a
   radio scan; a page reload always shows the dashboard at once, and a "No connection"
   dialog appears if the server stops answering for 10 s;
-- history lives in monthly `data/<name>-YYYY-MM.csv` files (new month = new file);
-  the file prefix is the original BMS name, so renaming the public name does not split
-  history; older single-file `data/<name>.csv` logs are imported once on first start and
-  renamed to `*.csv.imported`; the last CSV column `balance` lists balancing cells
-  (e.g. `1 3`);
+- history lives in the active backend from **Settings → Storage**: monthly
+  `data/csv/<name>-YYYY-MM.csv` files (new month = new file) or
+  `data/sqlite/power-peasant.db` (`samples`); the CSV prefix is the original
+  BMS name, so renaming the public name does not split history; older
+  single-file `data/<name>.csv` logs are imported once on first start and
+  renamed to `*.csv.imported`; the last CSV column `balance` lists balancing
+  cells (e.g. `1 3`);
 - remote hubs request `/api/data?scope=shared` with the access token; the owner only
   returns batteries and groups marked **Share**, and rejects history for everything
   else. The local API is open to loopback so the local dashboard does not need the

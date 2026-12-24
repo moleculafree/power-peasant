@@ -58,7 +58,7 @@ history is checked on its first connection instead.
 | `[76..79]` | protection state |
 | `[80..82]` | failure state |
 | `[84..87]` | cell balancing bitmask |
-| `[88..89]` | BMS state: `0` idle, `1` charging, `2` discharging (observed) |
+| `[88..89]` | BMS state: `0` idle, `1` charging, `2` discharging, `4` full (observed) |
 | `[90]` | SOC, % |
 | `[92]` | SOH, % |
 | `[96..99]` | cycle count |

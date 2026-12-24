@@ -15,25 +15,31 @@ that reads remote owners.
 
 ## Implementation matrix
 
-| Capability | Desktop 1.1.x | Android 0.1.15 | Android 0.1.16 | Notes |
-|---|---|---|---|---|
-| `/api/about` | yes | yes | yes | Android reports `platform: "android"` |
-| `/api/health` | no | yes | yes | Android-only liveness probe |
-| `/api/data` | yes | yes | yes | shared scope supported |
-| `/api/history` | yes | yes | yes | chart points |
-| `/api/history/rows` | yes | **no** | yes | raw federation rows |
-| `/api/history/export` | yes | no | no | CSV stream |
-| `/api/groups*` | yes | yes | yes | local groups only |
-| `/api/scan` | yes | yes | yes | remote scan requires permission |
-| `/api/scan/clear` | yes | yes | yes | |
-| `/api/scan/history` | yes | **yes** | **yes** | persisted discovery history |
-| `/api/servers*`, `/api/clients` | yes | no | no | phone is not a hub |
-| `/api/storage*` | yes | no | no | phone uses one SQLite store |
-| `/api/app/restart` | yes | no | no | desktop-only process relaunch |
-| `/api/config`, `/api/meta`, `/api/view` | yes | no | no | phone has its own settings UI |
+| Capability | Desktop 1.2.x | Android 0.1.15 | Android 0.1.16+ |
+|---|---|---|---|
+| `/api/about` | yes | yes | yes |
+| `/api/health` | no | yes | yes |
+| `/api/data` | yes | yes | yes |
+| `/api/history` | yes | yes | yes |
+| `/api/history/rows` | yes | **no** | yes |
+| `/api/history/point` | yes | no | no |
+| `/api/history/export` | yes | no | no |
+| `/api/groups*` | yes | yes | yes |
+| `/api/scan` | yes | yes | yes |
+| `/api/scan/clear` | yes | yes | yes |
+| `/api/scan/history` | yes | **yes** | **yes** |
+| `/api/storage/raw`, `/api/storage/raw/download` | yes | no | **yes** (read-only journals) |
+| other `/api/storage*`, `/api/app/restart` | yes | no | no |
+| `/api/servers*`, `/api/clients` | yes | no | no |
+| `/api/config`, `/api/meta`, `/api/view` | yes | no | no |
+| `/api/raw/*` (raw-frame viewer) | yes (local only) | no | no |
 
 Android treats `/api/about` and `/api/health` as public probes. Desktop applies
-its normal token check to `/api/about`; loopback is always open.
+its normal token check to `/api/about`; loopback is always open. The Android raw
+journal export (`GET /api/storage/raw`, `GET /api/storage/raw/download`) is
+token-protected like the other phone endpoints and returns the phone's `raw`
+(`PPR2` journal) and `adv` (JSONL) files; desktop consumes it for the remote
+raw-frame viewer.
 
 ## Owners without `/api/history/rows`
 
@@ -115,8 +121,8 @@ Use `/api/about` to identify the implementation:
 ```json
 {
   "name": "Power Peasant",
-  "version": "0.1.16",
-  "build": "1016",
+  "version": "0.1.91",
+  "build": "1091",
   "platform": "android"
 }
 ```
@@ -149,6 +155,7 @@ Access control belongs to the owner’s `scope=shared` handling.
 | desktop owner + desktop hub | rows sync, coverage, offline archive |
 | Android 0.1.15 + desktop hub | legacy `/api/history` fallback, chart works, coverage recorded |
 | Android 0.1.16 + desktop hub | rows sync, coverage, offline archive |
+| Android 0.1.91 + desktop hub | raw/adv journal export for remote raw viewer; `/api/storage/raw*` requires the server token |
 | phone updated while the hub runs | rows re-probed after the retry window |
 | both history APIs return 404 | sync reports an error, no false coverage |
 | shared group + `scope=shared` | derived group history and members available |
@@ -160,12 +167,18 @@ Access control belongs to the owner’s `scope=shared` handling.
 
 ## Android rows endpoint
 
-Android 0.1.16 now implements the server-side `/api/history/rows` route:
+Android 0.1.16+ implements the server-side `/api/history/rows` route (current
+Android 0.1.91 keeps it):
 
 - it exposes raw SQLite rows with `after`/`limit` pagination;
 - it provides `bounds` for backfill;
 - `/api/history` is unchanged;
 - it adds no client code to the phone.
+
+The current Android app (0.1.91) additionally exposes the read-only journal
+routes `GET /api/storage/raw` and `GET /api/storage/raw/download` for the
+desktop raw-frame viewer; all other `/api/storage/*` mutation routes stay
+desktop-only.
 
 Older phones remain valid owners through the legacy fallback. Group rows are
 derived from the owner's current member history, so a fork such as P2 returns the

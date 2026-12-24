@@ -19,12 +19,12 @@ side that reads remote servers.
 | File | Endpoints |
 |---|---|
 | [`data.md`](data.md) | `/api/config`, `/api/meta`, `/api/view`, `/api/data`, `/api/about`, `/api/update` |
-| [`history.md`](history.md) | `/api/history`, `/api/history/rows`, `/api/history/export` |
+| [`history.md`](history.md) | `/api/history`, `/api/history/rows`, `/api/history/point`, `/api/history/export` |
 | [`devices.md`](devices.md) | `/api/devices`, `/api/devices/remove`, `/api/devices/forget`, `/api/devices/update`, `/api/devices/rebuild`, `/api/devices/share` |
 | [`groups.md`](groups.md) | `/api/groups`, `/api/groups/update`, `/api/groups/delete`, `/api/groups/restore`, `/api/groups/share`, `/api/groups/fork` |
 | [`scan.md`](scan.md) | `/api/bluetooth/check`, `/api/scan`, `/api/scan/clear`, `/api/scan/history` |
 | [`federation.md`](federation.md) | `/api/servers`, `/api/servers/add`, `/api/servers/hide`, `/api/servers/show`, `/api/servers/visibility`, `/api/servers/token`, `/api/server/token`, `/api/servers/sync`, `/api/servers/sync/status`, `/api/servers/sync/cancel`, `/api/servers/catalog`, `/api/clients` |
-| [`storage.md`](storage.md) | `/api/storage`, `/api/storage/progress`, `/api/storage/switch`, `/api/storage/purge`, `/api/storage/vacuum`, `/api/storage/raw-transfer`, `/api/app/restart` |
+| [`storage.md`](storage.md) | `/api/storage`, `/api/storage/progress`, `/api/storage/raw`, `/api/storage/raw/download`, `/api/storage/switch`, `/api/storage/purge`, `/api/storage/vacuum`, `/api/storage/raw-transfer`, `/api/app/restart` |
 | [`raw.md`](raw.md) | `/api/raw/sources`, `/api/raw/frames`, `/api/raw/decode`, `/api/raw/import` |
 | [`journal.md`](journal.md) | `/api/journal`, `/api/journal/clear` |
 | [`compatibility.md`](compatibility.md) | Desktop/Android compatibility matrix, fallback rules, known gaps |
@@ -147,21 +147,27 @@ Rules:
 
 ## Endpoint status
 
-| Area | Desktop 1.1.x | Android 0.1.15 | Android 0.1.16 |
+| Area | Desktop 1.2.x | Android 0.1.15 | Android 0.1.16+ (current 0.1.91) |
 |---|---|---|---|
-| `/api/data`, `/api/about` | yes | yes | yes |
-| `/api/history` | yes | yes | yes |
+| `/api/about` | yes | yes | yes (public) |
+| `/api/health` | no | yes | yes (public) |
+| `/api/data`, `/api/history` | yes | yes | yes |
 | `/api/history/rows` | yes | **no** | yes |
-| `/api/history/export` | yes | no | no |
+| `/api/history/point`, `/api/history/export` | yes | no | no |
 | groups | yes | yes | yes |
-| `/api/scan` | yes | yes | yes |
+| `/api/scan`, `/api/scan/clear` | yes | yes | yes |
 | `/api/scan/history` | yes | **yes** | **yes** |
+| `/api/storage/raw`, `/api/storage/raw/download` | yes (local only) | no | read-only journal export |
+| other `/api/storage/*`, `/api/app/restart` | yes | no | no |
+| `/api/raw/*` (local viewer) | yes (local only) | no | no |
 | `/api/journal` | yes | no | no |
-| federation, storage, config | yes | no | no |
+| federation, config, meta, view | yes | no | no |
 
-Android 0.1.15 lacks `/api/history/rows`; a hub falls back to the phone’s
-`/api/history` and retries rows later, so it can still backfill the archive. See
-[`compatibility.md`](compatibility.md).
+Android 0.1.15 lacks `/api/history/rows`; a hub falls back to the phone's
+`/api/history` and retries rows later, so it can still backfill the archive.
+Android 0.1.16+ adds `/api/history/rows`; current 0.1.91 also exposes the
+read-only raw journal exports so the desktop raw-frame viewer can inspect a
+phone capture. See [`compatibility.md`](compatibility.md).
 
 ## Versioning
 
@@ -173,8 +179,8 @@ Android 0.1.15 lacks `/api/history/rows`; a hub falls back to the phone’s
 ```json
 {
   "name": "Power Peasant",
-  "version": "1.1.14",
-  "build": "v1.1.14",
+  "version": "0.1.91",
+  "build": "1091",
   "platform": "android"
 }
 ```

@@ -12,6 +12,10 @@ A hub’s Show/Hide lists do not filter `/api/scan/history`.
 
 Probes the local Bluetooth adapter.
 
+With `server.useBluetooth: false` it returns
+`{"ok": false, "reason": "bluetooth_disabled", "message": null, "checked": …}`
+(HTTP 200) without touching the radio.
+
 The desktop app also watches the Windows radio state directly (no scanning).
 When the radio turns on, one confirmation probe runs in the background; while
 it is off there is no periodic scanning and no repeated system prompts.
@@ -153,13 +157,15 @@ Status codes:
 Remote scanning requires `server.allowRemoteScan` on the target. A target with
 Bluetooth off returns `reason: "no_bluetooth"`. When the target has
 `server.useBluetooth: false`, local scanning is disabled without touching the
-radio and the request returns `reason: "bluetooth_disabled"` (HTTP 403 for a
-denied target; local `/api/scan` answers `{"ok": false, "reason":
-"bluetooth_disabled"}` and `/api/data` reports `bluetooth.ok: false` with the
-same reason). Switching the setting off also cancels an in-flight radio scan
-and closes active BLE links before the settings response returns (bounded by
-the 5 s apply timeout; the coroutine keeps closing in the background if the
-stack is slower). The scan runs for
+radio: a local single-target request returns
+`403 {"ok": false, "error": "bluetooth_disabled", "reason":
+"bluetooth_disabled", "server": "local"}`. In an `all` scan the denied target
+is listed in `errors` while reachable targets still run, and `/api/data`
+reports `bluetooth.ok: false` with the same reason; `/api/bluetooth/check`
+returns that status without a radio probe. Switching the setting off also
+cancels an in-flight radio scan and closes active BLE links before the
+settings response returns (bounded by the 5 s apply timeout; the coroutine
+keeps closing in the background if the stack is slower). The scan runs for
 `server.scanDurationSec` seconds (default 10, clamped 5..30). Manual and
 `POST /api/scan` hub scans pause local BLE polling for the active scan and
 resume with an immediate fresh poll afterwards; background rediscovery scans do
@@ -329,7 +335,7 @@ Notes:
   ignored set written by `POST /api/devices/forget`; forgotten batteries remain
   in discovery history but are not offered in **Available** until explicitly
   added again;
-- Android 0.1.15+ implements `/api/scan`, `/api/scan/clear` and
+- Android 0.1.15+ (current 0.1.91) implements `/api/scan`, `/api/scan/clear` and
   `/api/scan/history`.
 - `bms` is true when the name matches a driver or an advertised service belongs
   to a driver; `supported` is true only when `protocol` resolves to a driver

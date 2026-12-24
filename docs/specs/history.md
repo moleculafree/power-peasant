@@ -469,8 +469,8 @@ remote chip can fall back to local rows.
 
 ## `GET /api/history/export`
 
-Streams the history as CSV. This is a desktop-only endpoint; Android 0.1.15 does
-not implement it.
+Streams the history as CSV. This is a desktop-only endpoint; Android (including
+current 0.1.91) does not implement it.
 
 With `data.mergeSameDevice`, a device export streams the merged raw rows from
 every stored source in timestamp order (local wins duplicate timestamps); the

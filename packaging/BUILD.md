@@ -34,7 +34,7 @@ python -m unittest tests.test_e2e -v
 The smoke test starts the real HTTP handler on loopback with temporary data and
 drives the dashboard in headless Chromium: merged chips and group members,
 on-demand scan history, the incremental history tail, hidden-tab polling pause
-and the settings merge toggle.
+and the Settings → Storage → Device data **Merge identical batteries** toggle.
 
 If PowerShell blocks the script (`running scripts is disabled on this system`):
 
@@ -91,9 +91,11 @@ Other details:
   profile) stays in `<install folder>\data`; the installer grants `Users` modify
   rights on that one subfolder with `icacls`, so a normal launch from the shortcut
   works even under `C:\Program Files` — the `%LOCALAPPDATA%\PowerPeasant` fallback is
-  only for read-only locations without that permission. The remote archive
-  `data\remote_history.db` is part of the same folder; SQLite comes from the
-  Python standard library and needs no extra runtime;
+  only for read-only locations without that permission. The legacy remote
+  archive `data\remote_history.db` is migrated into
+  `data\sqlite\power-peasant.db` (`remote_*` tables) on startup; the shared
+  SQLite file is part of the same folder and SQLite comes from the Python
+  standard library, so no extra runtime is needed;
 - `assets/config.json` is shipped next to the exe as the single source of default
   values; `data/config.json` is the runtime copy and is created on first start. The
   access token is generated in `data/config.json`, never shipped;

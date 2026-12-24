@@ -434,6 +434,11 @@ analysis. `raw` contains accepted BMS frames (`data/raw/*.bin` and compressed
 archives); `adv` contains distinct advertisement payloads (`data/adv/*.jsonl`).
 The JSONL journal is written on every changed advertisement and keeps 30 days.
 
+`raw` lists only the file-backed journal (`storage.raw.backend: "files"`).
+With the SQLite raw backend (`data/sqlite/raw_frames.db`) the `raw` list is
+empty and there is no file to download — move frames to files with
+`POST /api/storage/raw-transfer` first. `adv` is always file-backed.
+
 ### Response
 
 ```json

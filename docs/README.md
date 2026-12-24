@@ -45,12 +45,16 @@
 | Client identity and sessions | [`scripts/client_identity.py`](../scripts/client_identity.py) (`ClientRegistry`) | stdlib only, `pp_monitor` |
 | Remote JSON transport | [`scripts/http_pool.py`](../scripts/http_pool.py) | `http.client` |
 | Raw frame viewer service | [`scripts/raw_viewer.py`](../scripts/raw_viewer.py) (`RawViewerService`) | `raw_log`, `remote_raw`, `protocols.registry` |
+| Raw frame journal (files) | [`scripts/raw_log.py`](../scripts/raw_log.py) (`RawJournal`) | stdlib only |
+| Raw frame journal (SQLite BLOB) | [`scripts/raw_store.py`](../scripts/raw_store.py) (`SqliteRawJournal`) | `sqlite3` |
+| Advertisement journal | [`scripts/advert_log.py`](../scripts/advert_log.py) (`AdvertJournal`) | stdlib only |
+| Status-block audit CLI | [`scripts/status_audit.py`](../scripts/status_audit.py) | `raw_log`, `protocols.pq` |
 | Remote raw journal client | [`scripts/remote_raw.py`](../scripts/remote_raw.py) (`RemoteRawClient`) | `raw_log`, `http_pool` callbacks |
 | Raw frame viewer routes | [`scripts/api/routes/raw.py`](../scripts/api/routes/raw.py) (`RawRoutes`) | `RawViewerService`, [raw.md](specs/raw.md) |
 | Dashboard | [`assets/ui/index.html`](../assets/ui/index.html) + [`assets/ui/*.js`](../assets/ui/) | HTTP API, [`assets/ui/i18n/uk.json`](../assets/ui/i18n/uk.json) |
 | Raw-frame viewer dialog | [`assets/ui/rawviewer.js`](../assets/ui/rawviewer.js) + [`index.html`](../assets/ui/index.html) (`#rawmodal`) | `/api/raw/*` (local only), `ValueFormat` |
 | Display precision | [`assets/ui/core.js`](../assets/ui/core.js) (`ValueFormat`) | Android `ui/ValueFormat.kt` mirrors the names |
-| Protection/failure flags | [`assets/ui/core.js`](../assets/ui/core.js) (`BmsFlags`) + [`assets/ui/render.js`](../assets/ui/render.js) (`flagsHtml`) | Android `ui/BmsFlags.kt` mirrors the PQ bit map; vectors in [`tests/flags_check.js`](../tests/flags_check.js) |
+| Protection/failure flags | [`assets/ui/core.js`](../assets/ui/core.js) (`BmsFlags`) + [`assets/ui/render.js`](../assets/ui/render.js) (`flagsHtml`) | Android decodes PQ masks in `protocol/PqProtocol.kt` (`BmsProtocol.decodeFlags()`) and formats badges in `ui/BmsFlags.kt`; vectors in [`tests/flags_check.js`](../tests/flags_check.js) |
 | Tests | [`tests/`](../tests/) | `scripts/`, `assets/`, `packaging/` |
 | Browser smoke test | [`tests/test_e2e.py`](../tests/test_e2e.py) (optional) | real handler + headless Chromium (`playwright`) |
 | Chart behaviour harnesses | [`tests/chart_axis_check.js`](../tests/chart_axis_check.js), [`tests/zoom_check.js`](../tests/zoom_check.js) (run by [`tests/test_ui.py`](../tests/test_ui.py)) | Node.js ≥ 18; **skipped** when `node` is not on `PATH` |
@@ -163,8 +167,9 @@ Merged sources are described in the
   flags; other protocols stay raw and `failure` is never bit-decoded.
   [`flagsHtml`](../assets/ui/render.js) renders the `none` / warn protection /
   red `F:<hex>` badges with raw-value tooltips (see
-  [`protocol.md`](protocol.md#protection-and-failure-flags)). Android mirrors
-  the decoder in `ui/BmsFlags.kt`; shared vectors are in
+  [`protocol.md`](protocol.md#protection-and-failure-flags)). Android decodes
+  through `BmsProtocol.decodeFlags()` (`protocol/PqProtocol.kt`) and formats
+  badges in `ui/BmsFlags.kt`; shared vectors are in
   [`tests/flags_check.js`](../tests/flags_check.js) and `BmsFlagsTest`.
 - **History reads** go through [`HistoryReader`](../scripts/history_service.py):
   chart, point, rows and CSV export share the merge/`scope=shared` policy.
@@ -293,7 +298,10 @@ storage-backed.
   (manufacturer/service data, TX power, raw bytes when the OS exposes them).
   Scan history rows carry the newest payload; the journal is the full capture
   used to add a new protocol. `GET /api/storage/raw` and
-  `GET /api/storage/raw/download` export both journals; see
+  `GET /api/storage/raw/download` export the advertisement journal and the
+  file-backed raw journal; when `storage.raw.backend` is `sqlite`, raw frames
+  live in `raw_frames.db` (not exposed by the download route — move them to
+  files with raw-transfer first). See
   [storage.md](specs/storage.md#get-apistorageraw).
 - Raw-frame rebuild (`--rebuild-csv` / `POST /api/devices/rebuild`) writes to
   whichever history backend is active; in SQLite mode it updates samples in
@@ -305,7 +313,9 @@ storage-backed.
   flags cover remote measurements, air history, raw packets and
   `allow_resync`. `latest` is preserved. SQLite mode creates a database backup
   first; raw packets are purged in both file and SQLite journals.
-- `POST /api/storage/vacuum` compacts the active SQLite files.
+- `POST /api/storage/vacuum` compacts the active SQLite files: the local
+  history DB, the `raw_frames.db` journal when present and the remote archive
+  tables in the shared DB.
 - `POST /api/app/restart` relaunches the desktop process (local-only) after a
   backend switch; the UI polls the server and reloads when it is back.
 - `POST /api/storage/raw-transfer` copies raw frames into the selected backend

@@ -78,6 +78,7 @@ Status codes:
 | `200` | added, already present, or rejected with `ok: false` because the protocol could not be verified |
 | `400` | remote server or invalid request |
 | `401` | token missing or invalid |
+| `403` | local `server.useBluetooth` is `false`: `{"ok": false, "error": "bluetooth_disabled", "reason": "bluetooth_disabled"}` (no probe is attempted) |
 | `404` | address is not in scan history and not known |
 | `503` | BLE loop is not ready |
 
@@ -86,8 +87,9 @@ Notes:
 - the server probes the BMS before adding when the device is in air: it builds
   `registry.candidates(adv)` from the live advertisement (raw name + service
   UUIDs) and calls `bms_ble.probe_any()`; an unknown `FFE0`/`FF00` device with no
-  name match is still probed by service UUID, while recognition-only drivers
-  such as BLUETTI are never candidates;
+  name match is still probed by service UUID, while a driver whose
+  `can_probe(name)` rejects the model (for example BLUETTI V1) is not a
+  candidate; BLUETTI V2 model names are probeable;
 - a failed or empty probe rejects the add (`ok: false`) instead of persisting a
   guessed protocol; the user can retry once the battery answers;
 - when the device is not in air, no radio probe is performed: the add proceeds
@@ -315,7 +317,7 @@ Status codes:
 | Code | Meaning |
 |---|---|
 | `200` | rebuilt |
-| `400` | invalid request, invalid period or no history logger |
+| `400` | invalid request, invalid period or no history logger (`no csv logger`) |
 | `401` | token missing or invalid |
 | `403` | remote rebuild disabled |
 | `404` | unknown device/server |
@@ -326,6 +328,8 @@ Stored rows keep their timestamps and cadence. In CSV mode each rewritten
 monthly file is copied to `<name>.csv.bak` before the rows are replaced; in
 SQLite mode matching samples are updated in place. `files` is the number of
 files changed, and `skipped` counts raw frames that could not be decoded.
+`POST /api/devices/rebuild` only updates the active backend; the loader returns
+`400` when the device has no attached logger.
 
 ---
 

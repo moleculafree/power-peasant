@@ -55,7 +55,7 @@ servers usable and only disables local scanning and polling.
       "has_token": true,
       "scan_allowed": false,
       "scan_reason": "no_bluetooth",
-      "version": "1.1.14",
+      "version": "1.2.60",
       "token": "local-token"
     },
     {
@@ -80,7 +80,7 @@ servers usable and only disables local scanning and polling.
       "has_token": true,
       "scan_allowed": true,
       "scan_reason": "",
-      "version": "0.1.15",
+      "version": "0.1.91",
       "app": "Power Peasant",
       "archive": {
         "series": 5,
@@ -703,7 +703,7 @@ Host: 127.0.0.1:8791
       "address": "192.168.2.10",
       "name": "MOTO",
       "type": "hub",
-      "version": "0.1.15",
+      "version": "0.1.91",
       "first_seen": 1796309900.0,
       "last_seen": 1796310299.0,
       "requests": 42,
