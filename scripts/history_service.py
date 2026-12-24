@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 from device_merge import DeviceSource
 
@@ -207,11 +208,12 @@ class HistoryService:
                 if any(str(g.get("id")) == addr
                        for g in remote.get("groups") or []):
                     return None
+            now = time.time()
             logical = self.merge_service().logical_device(
-                canonical, self.devices(), self.federation.remote)
+                canonical, self.devices(), self.federation.remote, now=now)
         if not logical:
             return None
-        primary = logical.primary()
+        primary = logical.primary(now)
         ordered = [primary] + [s for s in logical.sources if s is not primary]
         return logical, ordered
 

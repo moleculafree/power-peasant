@@ -46,12 +46,14 @@ def _remote_added(devices, visible, hidden) -> dict:
     return out
 
 
-def _tag_remote_scan(sid, sname, item, added, online):
+def _tag_remote_scan(sid, sname, item, added, online, live_addrs=None):
     row = _tag_scan(sid, sname, item)
-    dev = added.get(str(row.get("address") or ""))
+    addr = str(row.get("address") or "")
+    dev = added.get(addr)
     row["known"] = dev is not None
     if dev is not None:
-        row["connected"] = bool(dev.get("connected")) and online
+        row["connected"] = (addr in live_addrs if live_addrs is not None
+                            else bool(dev.get("connected")) and online)
         row["label"] = dev.get("name") or row.get("label")
     return row
 
@@ -65,7 +67,7 @@ class ScanService:
                  storage_meta_set=None, seen_file=None, save_interval=20.0,
                  lock=None, bt_failure=None, show_all=None, scan_lock=None,
                  scan_all_fn=None, adv_journal=None, scan_duration_fn=None,
-                 use_bluetooth_fn=None):
+                 use_bluetooth_fn=None, remote_state_fn=None):
         self.scan = {"ts": 0.0, "items": []}
         self.seen: dict[str, dict] = {}
         self.bt_status = {"ok": None, "reason": None, "message": None,
@@ -94,6 +96,7 @@ class ScanService:
         self._registry = protocol_registry
         self._scan_duration_fn = scan_duration_fn or (lambda: 10.0)
         self._use_bluetooth_fn = use_bluetooth_fn or (lambda: True)
+        self._remote_state_fn = remote_state_fn
         self._manual_scan_active = False
         self._active_scan_task = None
 
@@ -334,6 +337,7 @@ class ScanService:
         seen = [_tag_scan("local", local_name, rec) for rec in local_seen]
         seen_total = len(seen)
         ts = float(self.scan.get("ts") or 0)
+        now = time.time()
         visibility = self._visibility_fn()
         for sid, st in self._remote_fn().items():
             scan = (st.get("data") or {}).get("scan") or {}
@@ -343,14 +347,23 @@ class ScanService:
                 self._visibility_parts_fn(visibility.get(sid))
             added = _remote_added((st.get("data") or {}).get("devices"),
                                   visible, hidden)
+            live_addrs = None
+            if self._remote_state_fn is not None:
+                live_addrs = {
+                    addr for addr, dev in added.items()
+                    if bool(getattr(self._remote_state_fn(st, dev, now),
+                                    "live", False))
+                }
             ts = max(ts, float(scan.get("ts") or 0))
             for it in scan.get("items") or []:
                 if isinstance(it, dict):
-                    items.append(_tag_remote_scan(sid, sname, it, added, online))
+                    items.append(_tag_remote_scan(
+                        sid, sname, it, added, online, live_addrs))
             remote_seen = [rec for rec in (scan.get("seen") or [])
                            if isinstance(rec, dict)]
             for rec in remote_seen:
-                seen.append(_tag_remote_scan(sid, sname, rec, added, online))
+                seen.append(_tag_remote_scan(
+                    sid, sname, rec, added, online, live_addrs))
             seen_total += max(len(remote_seen), int(scan.get("seen_total") or 0))
         items.sort(key=lambda x: -(x.get("rssi") or -999))
         seen.sort(key=lambda x: -float(x.get("last_seen") or 0))

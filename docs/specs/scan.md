@@ -329,6 +329,9 @@ Notes:
 
 - `server=all` merges local and cached remote histories;
 - remote rows are tagged with `server`, `server_name`, `uid`;
+- remote `connected` uses the same freshness rule as remote cards, groups and
+  merged snapshots (`data.md`): a stale cached owner snapshot does not mark the
+  row connected;
 - `known` means the row is a battery added on the viewer’s dashboard for that
   server;
 - `ignored` is true when the row’s address or display/raw name is in the local

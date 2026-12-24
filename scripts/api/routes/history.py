@@ -64,15 +64,17 @@ class HistoryRoutes:
     def data(self, handler, query):
         shared_only = (query.get("scope") or [""])[0] == "shared"
         with self.lock:
+            now = time.time()
             visibility = self.remote_visibility()
             shared_only = (query.get("scope") or [""])[0] == "shared"
             merge = self.merge_same_device() and not shared_only
             service = self.merge_service()
             devices = self.devices()
-            logical = (service.logical_devices(devices, self.federation.remote)
+            logical = (service.logical_devices(devices, self.federation.remote,
+                                               now=now)
                        if merge else {})
             full_lookup = self.device_lookup(merge=merge, service=service,
-                                             logical=logical)
+                                             logical=logical, now=now)
             scan_items = []
             ignored = self.ignored()
             ignored_lower = {str(x).strip().lower() for x in ignored}
@@ -143,7 +145,8 @@ class HistoryRoutes:
                 servers = []
             else:
                 devs = self.public_devices(visibility, merge=True,
-                                           service=service, logical=logical)
+                                           service=service, logical=logical,
+                                           now=now)
                 scan_payload["seen_total"] = scan_payload.get(
                     "seen_total", len(scan_payload["seen"]))
                 scan_payload["seen"] = (scan_payload["seen"][:self.seen_preview]
@@ -163,7 +166,7 @@ class HistoryRoutes:
                     self.remote_groups(visibility)
                 servers = self.servers_payload()
             starting = not self.discovery_done()
-        handler._reply({"ts": time.time(), "devices": devs,
+        handler._reply({"ts": now, "devices": devs,
                         "groups": grps, "scan": scan_payload,
                         "servers": servers,
                         "bluetooth": bt_payload, "starting": starting,

@@ -584,10 +584,25 @@ Status codes: `200`, `401`.
 Notes:
 
 - `data` values are the decoded BMS payload; fields depend on the protocol.
-- `group.data.members` uses `id` values namespaced on a hub view.
+- `group.data.members` uses `id` values namespaced on a hub view. A remote
+  member is live only under the remote freshness rule below; otherwise it is
+  archived/offline even if the last cached owner payload still said
+  `connected: true`.
 - `stale`/`partial` describe an archived or incomplete group frame.
 - `merged`, `sources`, `canonical_id` may appear when
-  `data.mergeSameDevice` is enabled.
+  `data.mergeSameDevice` is enabled. The primary source is the fresh local
+  source, then a fresh remote source, then the newest dated archive. Local
+  transport errors (`bt_disabled`, `bt_off`, …) never mask a remote archive on
+  a merged device.
+- **Remote freshness.** A remote device entry is live only when its owner is
+  `online`, the cached server snapshot is recent for the hub's
+  `servers.pollIntervalSec`, the owner reports `connected: true`, and the
+  sample is fresh on the owner's clock (`data.ts - updated <=
+  max(30 s, 3 × pollIntervalSec)`). Owners may include top-level
+  `pollIntervalSec` in `/api/data` (Android does; desktop omits it) — the hub
+  reads it as an optional hint and falls back to `2.0` s when it is absent.
+  Non-live online entries are `archived` (with the owner's error when present);
+  an offline or stale server is `server offline`.
 
 ---
 

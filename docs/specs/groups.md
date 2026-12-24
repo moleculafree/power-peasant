@@ -16,6 +16,8 @@ A group has:
 ```
 
 - `mode` is `parallel` or `series`.
+- A remote member's live/stale state follows the shared remote freshness rule
+  in `data.md`; hidden devices still count in their groups.
 - `members` are local device IDs or `serverId/address` on a hub-created group.
 - `hidden` is a soft delete; the definition and member history stay. Permanent
   deletion (`/api/groups/delete` with `permanent: true`) drops the group and

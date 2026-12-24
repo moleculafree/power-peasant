@@ -20,6 +20,7 @@ that reads remote owners.
 | `/api/about` | yes | yes | yes |
 | `/api/health` | no | yes | yes |
 | `/api/data` | yes | yes | yes |
+| `/api/data` optional `pollIntervalSec` | no | no | yes (after 0.1.91; hubs fall back to 2.0 s) |
 | `/api/history` | yes | yes | yes |
 | `/api/history/rows` | yes | **no** | yes |
 | `/api/history/point` | yes | no | no |
@@ -160,6 +161,7 @@ Access control belongs to the owner’s `scope=shared` handling.
 | Android 0.1.15 + desktop hub | legacy `/api/history` fallback, chart works, coverage recorded |
 | Android 0.1.16 + desktop hub | rows sync, coverage, offline archive |
 | Android 0.1.91 + desktop hub | raw/adv journal export for remote raw viewer; `/api/storage/raw*` requires the server token |
+| Android after 0.1.91 + desktop hub | optional `/api/data.pollIntervalSec` makes remote freshness follow the phone's BLE poll; older owners fall back to 2.0 s |
 | phone updated while the hub runs | rows re-probed after the retry window |
 | both history APIs return 404 | sync reports an error, no false coverage |
 | shared group + `scope=shared` | derived group history and members available |

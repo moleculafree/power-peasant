@@ -3,6 +3,7 @@ import inspect
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,7 +23,7 @@ def device(name, dev_id=None, connected=True, pack_mv=13200, current_a=1.0,
         "id": dev_id or name.lower(),
         "name": name,
         "connected": connected,
-        "updated": 100.0,
+        "updated": time.time(),
         "data": {
             "pack_mv": pack_mv,
             "current_a": current_a,
@@ -40,8 +41,11 @@ def device(name, dev_id=None, connected=True, pack_mv=13200, current_a=1.0,
 
 
 def remote_server(payload, status="online", name="Pi"):
+    payload = dict(payload)
+    payload.setdefault("ts", time.time())
     return {"id": "pi", "name": name, "url": "http://pi:8791", "enabled": True,
-            "builtin": False, "status": status, "error": None, "checked": 100.0,
+            "builtin": False, "status": status, "error": None,
+            "checked": time.time(),
             "data": payload, "about": {"name": "Power Peasant", "version": "1.0.0"}}
 
 
@@ -424,7 +428,8 @@ class ScanAirItemsTest(unittest.TestCase):
 class MergedScanKnownTest(unittest.TestCase):
     def test_remote_rows_are_known_only_when_added_on_the_hub(self):
         remote_payload = {
-            "devices": [{"id": "aa", "name": "A", "connected": True}],
+            "devices": [{"id": "aa", "name": "A", "connected": True,
+                         "updated": time.time()}],
             "scan": {"ts": 5.0, "items": [
                 {"address": "aa", "name": "A", "rssi": -50, "ffe0": True},
                 {"address": "bb", "name": "B", "rssi": -60, "ffe0": True},
@@ -1270,6 +1275,107 @@ class ClientIdentityHeadersTest(unittest.TestCase):
             pq.http_json("http://pi:8791/api/data", token="secret")
         headers = request.call_args.kwargs["headers"]
         self.assertEqual(headers["User-Agent"], "PowerPeasant/1.2.3 (Home)")
+
+
+class RemoteFreshnessApiTest(unittest.TestCase):
+    def _run_public(self, local, remote, *, hidden=None, remote_state=None,
+                    visible_remote=True):
+        state = remote_state or remote_server({"devices": [remote]})
+        cfg = {"ui": {"hiddenDevices": hidden or []},
+               "servers": {"pollIntervalSec": 2.0}}
+        visibility = {} if visible_remote else {
+            "pi": (None, None, {"aa"}, set())}
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": state}), \
+                mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
+                mock.patch.object(pq, "shared_access", return_value=(set(), set())), \
+                mock.patch.object(pq, "shared_via_groups", return_value={}), \
+                mock.patch.object(pq, "get_config", return_value=cfg), \
+                mock.patch.object(pq, "merge_same_device", return_value=True):
+            return pq.public_devices(visibility, merge=True)
+
+    def _run_lookup(self, local, remote, *, remote_state=None):
+        state = remote_state or remote_server({"devices": [remote]})
+        with mock.patch.object(pq.REGISTRY, "devices", {"aa": local}), \
+                mock.patch.object(pq.FEDERATION, "remote", {"pi": state}), \
+                mock.patch.object(pq, "server_label", side_effect=lambda sid: sid), \
+                mock.patch.object(pq, "merge_same_device", return_value=True):
+            return pq.device_lookup(merge=True)
+
+    def test_fresh_remote_beats_local_bt_disabled_in_card_and_lookup(self):
+        local = device("A", "aa", connected=False)
+        local["error"] = "bt_disabled"
+        remote = device("Remote", "aa")
+        remote["server"] = "pi"
+        cards = self._run_public(local, remote, visible_remote=False)
+        by_id, _ = self._run_lookup(local, remote)
+        self.assertEqual(len(cards), 1)
+        self.assertTrue(cards[0]["connected"])
+        self.assertIsNone(cards[0]["error"])
+        self.assertEqual(cards[0]["primary"], "remote")
+        self.assertTrue(by_id["aa"]["connected"])
+        self.assertIsNone(by_id["aa"]["error"])
+        self.assertTrue(by_id["pi/aa"]["connected"])
+
+    def test_stale_remote_stays_archived_and_keeps_remote_error(self):
+        now = time.time()
+        local = device("A", "aa", connected=False)
+        local["error"] = "bt_disabled"
+        local["updated"] = now - 100.0
+        remote = device("Remote", "aa")
+        remote.update(updated=now - 100.0, error="Timed out waiting for 20000 ms")
+        state = remote_server({"ts": now, "devices": [remote]})
+        cards = self._run_public(local, remote, remote_state=state,
+                                 visible_remote=False)
+        by_id, _ = self._run_lookup(local, remote, remote_state=state)
+        self.assertFalse(cards[0]["connected"])
+        self.assertEqual(cards[0]["error"], "Timed out waiting for 20000 ms")
+        self.assertFalse(by_id["aa"]["connected"])
+        self.assertEqual(by_id["aa"]["error"],
+                         "Timed out waiting for 20000 ms")
+
+    def test_hidden_remote_still_wins_in_lookup_and_group(self):
+        now = time.time()
+        local = device("A", "aa", connected=False)
+        local["error"] = "bt_disabled"
+        remote = device("Remote", "aa")
+        remote["server"] = "pi"
+        state = remote_server({"ts": now, "devices": [remote]})
+        cards = self._run_public(local, remote, hidden=["aa"],
+                                 remote_state=state, visible_remote=False)
+        by_id, _ = self._run_lookup(local, remote, remote_state=state)
+        self.assertEqual(cards, [])
+        self.assertTrue(by_id["aa"]["connected"])
+        self.assertEqual(by_id["aa"]["primary"], "remote")
+        agg = pq.GROUPS_SERVICE.aggregate(
+            {"id": "g1", "name": "Bank", "mode": "parallel",
+             "members": ["aa"]}, (by_id, {}))
+        self.assertEqual(agg["online"], 1)
+
+    def test_scan_rows_follow_the_same_freshness(self):
+        now = time.time()
+        fresh = device("A", "aa")
+        fresh["server"] = "pi"
+        stale = device("B", "bb")
+        stale.update(server="pi", updated=now - 100.0)
+        payload = {
+            "ts": now,
+            "devices": [fresh, stale],
+            "scan": {"ts": 5.0, "items": [
+                {"address": "aa", "name": "A", "rssi": -50},
+                {"address": "bb", "name": "B", "rssi": -60},
+            ], "seen": []},
+        }
+        with mock.patch.object(pq.FEDERATION, "remote",
+                               {"pi": remote_server(payload)}), \
+                mock.patch.object(pq.SCAN_SERVICE, "scan",
+                                  {"ts": 0, "items": []}), \
+                mock.patch.object(pq, "configured_servers", return_value=[LOCAL]), \
+                mock.patch.object(pq, "server_label", side_effect=lambda sid: sid):
+            rows = pq.merged_scan([], [])["items"]
+        by_addr = {row["address"]: row for row in rows}
+        self.assertTrue(by_addr["aa"]["connected"])
+        self.assertFalse(by_addr["bb"]["connected"])
 
 
 if __name__ == "__main__":

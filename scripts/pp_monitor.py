@@ -77,7 +77,7 @@ from updates import UpdateService, version_tuple
 from ble_service import BleService
 from client_identity import ClientRegistry, client_headers
 from device_merge import DeviceMergeService
-from federation import FederationService
+from federation import FederationService, remote_entry_status
 from desktop import (DesktopShell, TRAY_LABELS as _TRAY_LABELS,
                      TRAY_STATE_LABELS as _TRAY_STATE_LABELS)
 TRAY_LABELS = _TRAY_LABELS
@@ -393,6 +393,8 @@ SCAN_SERVICE = ScanService(
     scan_duration_fn=lambda: float(
         (get_config().get("server") or {}).get("scanDurationSec") or 10.0),
     use_bluetooth_fn=lambda: use_bluetooth(),
+    remote_state_fn=lambda state, entry, now: _merge_remote_state(
+        state, entry, now),
 )
 SCAN_LOCK = asyncio.Lock()        # one radio scan at a time (manual + background)
 CSV_LOCK = threading.Lock()   # serialises CSV appends and rebuild rewrites
@@ -2794,20 +2796,36 @@ _MERGE_SERVICE = None
 _MERGE_POLL = None
 
 
+def remote_transport_poll() -> float:
+    """Hub's remote-server polling interval, read live from config."""
+    try:
+        return float((get_config().get("servers") or {}).get(
+            "pollIntervalSec") or 2.0)
+    except (TypeError, ValueError):
+        return 2.0
+
+
+def _merge_remote_state(state, entry, now):
+    return remote_entry_status(state, entry, now, remote_transport_poll())
+
+
 def merge_service() -> DeviceMergeService:
     """Singleton service: keeps the merged-history cache between requests."""
     global _MERGE_SERVICE, _MERGE_POLL
     cfg = get_config()
     poll = float((cfg.get("server") or {}).get("pollIntervalSec") or 2.0)
     if _MERGE_SERVICE is None or _MERGE_POLL != poll:
-        _MERGE_SERVICE = DeviceMergeService(poll_interval=poll, label=server_label)
+        _MERGE_SERVICE = DeviceMergeService(
+            poll_interval=poll, label=server_label,
+            remote_state_fn=_merge_remote_state)
         _MERGE_POLL = poll
     return _MERGE_SERVICE
 
 
 def device_lookup(merge: bool = False,
                   service: DeviceMergeService | None = None,
-                  logical: dict | None = None):
+                  logical: dict | None = None,
+                  now: float | None = None):
     """(by_id, by_name) for local and cached remote devices. Call with LOCK held.
 
     This is a data path, so it deliberately has no visibility argument: the hub
@@ -2815,13 +2833,16 @@ def device_lookup(merge: bool = False,
     merged charts must see every shared device (docs/README.md, "Single source
     of truth for visibility").
     """
+    now = time.time() if now is None else float(now)
     by_id, by_name = {}, {}
     local_name = server_label("local")
     service = service or merge_service()
     if logical is None:
-        logical = (service.logical_devices(REGISTRY.devices, FEDERATION.remote)
+        logical = (service.logical_devices(REGISTRY.devices, FEDERATION.remote,
+                                           now=now)
                    if merge and merge_same_device() else {})
     snapshots = {}
+    transport_poll = remote_transport_poll()
     for addr, e in REGISTRY.devices.items():
         ident = e.get("id") or addr
         entry = dict(e)
@@ -2829,14 +2850,13 @@ def device_lookup(merge: bool = False,
         entry["server_name"] = local_name
         if logical:
             entry = service.apply(entry, logical.get(_canonical_address(ident)),
-                                  snapshots)
+                                  snapshots, now=now)
         by_id[ident] = entry
         for key in (e.get("name"), e.get("original_name")):
             if key and key not in by_name:
                 by_name[key] = entry
     for sid, st in FEDERATION.remote.items():
         payload = st.get("data") or {}
-        online = st.get("status") == "online"
         sname = st.get("name") or server_label(sid)
         for d in payload.get("devices") or []:
             if not isinstance(d, dict):
@@ -2844,20 +2864,23 @@ def device_lookup(merge: bool = False,
             addr = str(d.get("id") or d.get("address") or "")
             if not addr:
                 continue
+            status = remote_entry_status(st, d, now, transport_poll)
             ident = f"{sid}/{addr}"
             entry = {
                 "id": ident,
                 "name": d.get("name") or addr,
                 "original_name": d.get("original_name") or d.get("name") or addr,
-                "connected": bool(d.get("connected")) and online,
+                "connected": status.live,
                 "data": d.get("data") or {},
                 "updated": d.get("updated"),
                 "server": sid,
                 "server_name": sname,
-                "error": d.get("error") if online else "server offline",
+                "error": status.error,
+                "error_detail": status.error_detail,
             }
             if logical:
-                entry = service.apply(entry, logical.get(addr.upper()), snapshots)
+                entry = service.apply(entry, logical.get(addr.upper()), snapshots,
+                                      now=now)
             by_id[ident] = entry
             # a local battery always wins a name collision
             for key in (entry["name"], entry["original_name"]):
@@ -3510,18 +3533,6 @@ def _live_sample_row(data: dict, ts: float) -> dict:
 
 
 
-def _entry_live(entry: dict, now: float | None = None,
-                interval: float = 2.0) -> bool:
-    if not entry.get("connected"):
-        return False
-    try:
-        updated = float(entry.get("updated"))
-    except (TypeError, ValueError):
-        return False
-    now = time.time() if now is None else float(now)
-    return now - updated <= max(10.0, float(interval) * 3.0)
-
-
 def load_remote_archive_cache():
     """Show archived remote cards after a restart, before the first poll."""
     archive = _REMOTE_ARCHIVE
@@ -3814,8 +3825,10 @@ def servers_payload(include_secret: bool = False) -> list:
 
 def public_devices(visibility=None, include_hidden=False, merge: bool = False,
                    service: DeviceMergeService | None = None,
-                   logical: dict | None = None) -> list:
+                   logical: dict | None = None,
+                   now: float | None = None) -> list:
     """Every visible battery, with a namespaced id. LOCK held by caller."""
+    now = time.time() if now is None else float(now)
     visibility = visibility or {}
     hidden_local = set()
     if not include_hidden:
@@ -3826,7 +3839,8 @@ def public_devices(visibility=None, include_hidden=False, merge: bool = False,
     shared_groups = shared_via_groups()
     service = service or merge_service()
     if logical is None:
-        logical = (service.logical_devices(REGISTRY.devices, FEDERATION.remote)
+        logical = (service.logical_devices(REGISTRY.devices, FEDERATION.remote,
+                                           now=now)
                    if merge and merge_same_device() else {})
     snapshots = {}
     out = []
@@ -3864,16 +3878,11 @@ def public_devices(visibility=None, include_hidden=False, merge: bool = False,
             "server": "local", "server_name": local_name,
         }
         if logical:
-            item = service.apply(item, logical.get(addr.upper()), snapshots)
+            item = service.apply(item, logical.get(addr.upper()), snapshots,
+                                 now=now)
         out.append(item)
-    now = time.time()
-    try:
-        poll_interval = float((get_config().get("servers") or {}).get(
-            "pollIntervalSec") or 2.0)
-    except (TypeError, ValueError):
-        poll_interval = 2.0
+    transport_poll = remote_transport_poll()
     for sid, st in FEDERATION.remote.items():
-        online = st.get("status") == "online"
         sname = st.get("name") or server_label(sid)
         visible_devices, _visible_groups, hidden_devices, _hidden_groups = \
             _visibility_parts(visibility.get(sid))
@@ -3887,9 +3896,9 @@ def public_devices(visibility=None, include_hidden=False, merge: bool = False,
                 continue
             if visible_devices is not None and addr not in visible_devices:
                 continue
-            live = online and _entry_live(d, now, poll_interval)
+            status = remote_entry_status(st, d, now, transport_poll)
             stored = None
-            if not live and _REMOTE_ARCHIVE is not None:
+            if not status.live and _REMOTE_ARCHIVE is not None:
                 stored = _REMOTE_ARCHIVE.latest_item(sid, addr, "device")
             item = dict(stored or d)
             item["id"] = f"{sid}/{addr}"
@@ -3898,15 +3907,18 @@ def public_devices(visibility=None, include_hidden=False, merge: bool = False,
             item["remote"] = True
             item["server"] = sid
             item["server_name"] = sname
-            if not live:
+            if not status.live:
                 item["connected"] = False
                 item["archived"] = True
-                item["error"] = item.get("error") or "archived"
-                if not online:
-                    item["error"] = "server offline"
-                    item["error_detail"] = st.get("error")
+                item["error"] = status.error or "archived"
+                item["error_detail"] = status.error_detail
+            else:
+                item["connected"] = True
+                item["error"] = None
+                item["error_detail"] = None
             if logical:
-                item = service.apply(item, logical.get(addr.upper()), snapshots)
+                item = service.apply(item, logical.get(addr.upper()), snapshots,
+                                     now=now)
             out.append(item)
     out.sort(key=lambda d: (d.get("server_name") or "", (d.get("name") or "").lower()))
     return out

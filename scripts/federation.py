@@ -6,10 +6,76 @@ tests move to ``FEDERATION.remote``.
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from urllib.error import HTTPError
+
+REMOTE_SAMPLE_MIN_AGE_SEC = 30.0
+REMOTE_SAMPLE_POLL_FACTOR = 3.0
+REMOTE_DEFAULT_POLL_SEC = 2.0
+REMOTE_TRANSPORT_MIN_SEC = 10.0
+
+
+@dataclass(frozen=True)
+class RemoteEntryStatus:
+    """Live/archive decision for one cached remote entry."""
+
+    live: bool
+    error: str | None = None
+    error_detail: str | None = None
+
+
+def _finite_number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def remote_entry_status(state: dict, entry: dict, now: float,
+                        transport_poll: float = REMOTE_DEFAULT_POLL_SEC
+                        ) -> RemoteEntryStatus:
+    """Classify a remote device entry as live or archived/offline.
+
+    Transport freshness uses the hub's remote polling interval; sample
+    freshness uses the owner's payload clock (``data.ts``) and its own BLE
+    ``pollIntervalSec`` so a slow phone poll does not look stale.
+    """
+    state = state if isinstance(state, dict) else {}
+    entry = entry if isinstance(entry, dict) else {}
+    if state.get("status") != "online":
+        return RemoteEntryStatus(False, "server offline", state.get("error"))
+    checked = _finite_number(state.get("checked"))
+    transport = max(REMOTE_TRANSPORT_MIN_SEC,
+                    REMOTE_SAMPLE_POLL_FACTOR *
+                    max(0.5, _finite_number(transport_poll)
+                        or REMOTE_DEFAULT_POLL_SEC))
+    if checked is not None and checked > 0 and now - checked > transport:
+        return RemoteEntryStatus(False, "server offline",
+                                 "remote status is stale")
+    if not entry.get("connected"):
+        return RemoteEntryStatus(False, entry.get("error") or "archived",
+                                 entry.get("error_detail"))
+    updated = _finite_number(entry.get("updated"))
+    if updated is None or updated <= 0:
+        return RemoteEntryStatus(False, entry.get("error") or "archived",
+                                 entry.get("error_detail"))
+    payload = state.get("data")
+    payload = payload if isinstance(payload, dict) else {}
+    payload_ts = _finite_number(payload.get("ts"))
+    reference = payload_ts if payload_ts is not None and payload_ts > 0 else now
+    age = max(0.0, reference - updated)
+    poll = _finite_number(payload.get("pollIntervalSec"))
+    if poll is None or poll <= 0:
+        poll = REMOTE_DEFAULT_POLL_SEC
+    limit = max(REMOTE_SAMPLE_MIN_AGE_SEC, REMOTE_SAMPLE_POLL_FACTOR * poll)
+    if age <= limit:
+        return RemoteEntryStatus(True)
+    return RemoteEntryStatus(False, entry.get("error") or "archived",
+                             entry.get("error_detail"))
 
 
 class FederationService:

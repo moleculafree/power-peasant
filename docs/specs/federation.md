@@ -6,6 +6,14 @@ and local client sessions.
 A hub reads owner servers. An owner does not need any client API for other
 servers. The phone application is an owner only.
 
+The hub caches each owner's `/api/data?scope=shared` snapshot with a successful
+`checked` timestamp. Remote devices, merged snapshots, groups and remote scan
+rows share one freshness rule (see `data.md`): live requires an online server,
+a recent `checked`, the owner's `connected: true` and a sample fresh against
+the owner's optional `pollIntervalSec`. A cached `connected: true` never makes
+a stale archive live, and the hub's Show/Hide list does not gate these data
+paths.
+
 > **Sensitive registry fields.** Endpoints that return a stored server entry may
 > include its `token`. Treat those responses as privileged and never forward them
 > to an untrusted client. `/api/config` is the safe, token-blanked view.

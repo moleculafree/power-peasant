@@ -246,6 +246,15 @@ class DashboardBrowserTest(unittest.TestCase):
     def setUp(self):
         self._write_config(True)
         self.addCleanup(self._write_config, True)
+        now = time.time()
+        for entry in pq.REGISTRY.devices.values():
+            entry["updated"] = now
+        for state in pq.FEDERATION.remote.values():
+            state["checked"] = now
+            payload = state.get("data") or {}
+            payload["ts"] = now
+            for entry in payload.get("devices") or []:
+                entry["updated"] = now - 1.0
         self.page = self.browser.new_page(viewport={"width": 1280, "height": 900})
         self.requests = []
         self.console_errors = []

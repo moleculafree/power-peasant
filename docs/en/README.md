@@ -259,7 +259,11 @@ Storage → Device data → Merge identical batteries**. The data layer resolves
 both ids to one canonical BLE address:
 
 - live/static values come from the local source while it is fresh; a remote source is the
-  fallback;
+  fallback. A remote source is live only while its server is online and recently
+  polled, the owner reports the battery connected, and the sample is fresh for the
+  owner's `pollIntervalSec`; otherwise it is shown as an archive with its last
+  values. A local Bluetooth-off error does not hide a live or archived remote
+  source of the same battery;
 - charts are merged on read (local first, remote fills gaps); the chart tap
   (**Readings**), raw rows and CSV export read the same merged stream; per-source
   CSV files are never rewritten;

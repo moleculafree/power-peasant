@@ -10,6 +10,10 @@ from __future__ import annotations
 import threading
 import time
 
+from federation import remote_entry_status
+
+_UNSET = object()
+
 
 class DeviceSource(dict):
     """One stored source for a physical battery.
@@ -22,7 +26,8 @@ class DeviceSource(dict):
     def __init__(self, *, kind, server, server_name, source_id, name,
                  original_name, data, updated, connected, paused, shared,
                  canonical: str | None = None, logger=None, memory=None,
-                 parts=None):
+                 parts=None, live: bool | None = None, error=None,
+                 error_detail=None):
         ident = "" if source_id is None else str(source_id)
         canonical = (canonical or ident.split("/")[-1]).strip().upper()
         super().__init__(
@@ -31,7 +36,8 @@ class DeviceSource(dict):
             original_name=original_name, data=dict(data or {}),
             updated=updated, connected=bool(connected), paused=bool(paused),
             shared=bool(shared), logger=logger, memory=list(memory or []),
-            parts=list(parts or []))
+            parts=list(parts or []), live=live, error=error,
+            error_detail=error_detail)
 
     canonical = property(lambda self: self["canonical"])
     source_id = property(lambda self: self["source_id"])
@@ -48,6 +54,9 @@ class DeviceSource(dict):
     logger = property(lambda self: self["logger"])
     memory = property(lambda self: self["memory"])
     parts = property(lambda self: self["parts"])
+    live = property(lambda self: self["live"])
+    error = property(lambda self: self["error"])
+    error_detail = property(lambda self: self["error_detail"])
 
     @classmethod
     def from_entry(cls, entry: dict, kind: str, server: str,
@@ -55,7 +64,8 @@ class DeviceSource(dict):
                    connected: bool | None = None,
                    shared: bool | None = None,
                    canonical: str | None = None, logger=None,
-                   memory=None) -> "DeviceSource":
+                   memory=None, live: bool | None = None, error=_UNSET,
+                   error_detail=_UNSET) -> "DeviceSource":
         data = entry.get("data") or {}
         return cls(
             kind=kind, server=server, server_name=server_name,
@@ -69,7 +79,10 @@ class DeviceSource(dict):
             paused=bool(entry.get("paused")),
             shared=(bool(entry.get("shared"))
                     if shared is None else bool(shared)),
-            canonical=canonical, logger=logger, memory=memory)
+            canonical=canonical, logger=logger, memory=memory, live=live,
+            error=(entry.get("error") if error is _UNSET else error),
+            error_detail=(entry.get("error_detail")
+                          if error_detail is _UNSET else error_detail))
 
     def meta(self) -> dict:
         return {"id": self["id"], "kind": self.kind,
@@ -83,6 +96,11 @@ class DeviceSource(dict):
             return False
         return (now - float(self.updated)) <= max(10.0, poll_interval * 3.0)
 
+    def is_live(self, now: float, poll_interval: float) -> bool:
+        if self.live is not None:
+            return bool(self.live)
+        return self.connected and self.is_fresh(now, poll_interval)
+
 
 class MergePolicy:
     """Primary-source choice and read-time merge rules."""
@@ -95,12 +113,13 @@ class MergePolicy:
                 now: float | None = None) -> DeviceSource | None:
         if not sources:
             return None
-        now = time.time() if now is None else now
+        now = time.time() if now is None else float(now)
         local = next((s for s in sources if s.kind == "local"), None)
-        if local and local.connected and local.is_fresh(now, self.poll_interval):
+        if local and local.is_live(now, self.poll_interval):
             return local
         live = [s for s in sources
-                if s.connected and isinstance(s.updated, (int, float))]
+                if s.is_live(now, self.poll_interval)
+                and isinstance(s.updated, (int, float))]
         if live:
             return max(live, key=lambda s: s.updated)
         dated = [s for s in sources if isinstance(s.updated, (int, float))]
@@ -215,13 +234,17 @@ class DeviceMergeService:
     """Builds logical devices and applies one merged snapshot to DTOs."""
 
     def __init__(self, poll_interval: float = 2.0, bucket_sec: float = 2.0,
-                 label=None, history_cache: MergedHistoryCache | None = None):
+                 label=None, history_cache: MergedHistoryCache | None = None,
+                 remote_state_fn=None):
         self.policy = MergePolicy(poll_interval, bucket_sec)
         self.label = label or (lambda sid: "Local" if sid == "local" else sid)
         self.history_cache = history_cache or MergedHistoryCache()
+        self.remote_state_fn = remote_state_fn or (
+            lambda state, entry, now: remote_entry_status(state, entry, now))
 
-    def source_map(self, devices: dict,
-                   remote: dict) -> dict[str, list[DeviceSource]]:
+    def source_map(self, devices: dict, remote: dict,
+                   now: float | None = None) -> dict[str, list[DeviceSource]]:
+        now = time.time() if now is None else float(now)
         out: dict[str, list[DeviceSource]] = {}
         local_name = self.label("local")
         for addr, entry in devices.items():
@@ -231,7 +254,8 @@ class DeviceMergeService:
                                           local_name, addr)
             out.setdefault(str(addr).upper(), []).append(src)
         for sid, state in remote.items():
-            online = state.get("status") == "online"
+            if not isinstance(state, dict):
+                continue
             server_name = state.get("name") or self.label(sid)
             for entry in (state.get("data") or {}).get("devices") or []:
                 if not isinstance(entry, dict):
@@ -239,21 +263,24 @@ class DeviceMergeService:
                 addr = str(entry.get("id") or entry.get("address") or "").strip()
                 if not addr:
                     continue
+                status = self.remote_state_fn(state, entry, now)
                 src = DeviceSource.from_entry(
                     entry, "remote", sid, server_name, f"{sid}/{addr}",
-                    connected=bool(entry.get("connected")) and online,
-                    shared=True)
+                    connected=status.live, shared=True, live=status.live,
+                    error=status.error, error_detail=status.error_detail)
                 out.setdefault(addr.upper(), []).append(src)
         return out
 
-    def logical_devices(self, devices: dict,
-                        remote: dict) -> dict[str, LogicalDevice]:
+    def logical_devices(self, devices: dict, remote: dict,
+                        now: float | None = None) -> dict[str, LogicalDevice]:
         return {canonical: LogicalDevice(canonical, sources, self.policy)
-                for canonical, sources in self.source_map(devices, remote).items()}
+                for canonical, sources in
+                self.source_map(devices, remote, now).items()}
 
     def logical_device(self, canonical: str, devices: dict,
-                       remote: dict) -> LogicalDevice | None:
-        sources = self.source_map(devices, remote).get(canonical) or []
+                       remote: dict, now: float | None = None
+                       ) -> LogicalDevice | None:
+        sources = self.source_map(devices, remote, now).get(canonical) or []
         return LogicalDevice(canonical, sources, self.policy) if sources else None
 
     def apply(self, entry: dict, logical: LogicalDevice | None,
@@ -261,6 +288,7 @@ class DeviceMergeService:
               now: float | None = None) -> dict:
         if logical is None or not logical.sources:
             return entry
+        now = time.time() if now is None else float(now)
         if not logical.merged:
             source = logical.sources[0]
             entry["merged"] = False
@@ -275,16 +303,34 @@ class DeviceMergeService:
                 snapshots[logical.canonical] = snap
         entry["data"] = snap["data"]
         entry["updated"] = snap["updated"]
-        entry["connected"] = any(s.connected for s in logical.sources)
+        live = any(s.is_live(now, self.policy.poll_interval)
+                   for s in logical.sources)
+        entry["connected"] = live
         entry["paused"] = all(s.paused for s in logical.sources)
-        if entry["connected"]:
+        if live:
             entry["error"] = None
             entry["error_detail"] = None
+        else:
+            self._apply_archive_error(entry, logical, now)
         entry["merged"] = True
         entry["canonical_id"] = logical.canonical
         entry["sources"] = snap["sources"]
         entry["primary"] = snap["source"]
         return entry
+
+    @staticmethod
+    def _apply_archive_error(entry: dict, logical: LogicalDevice,
+                             now: float) -> None:
+        """Never let a local transport error mask a remote-derived archive."""
+        remote_sources = [s for s in logical.sources if s.kind != "local"]
+        if not remote_sources:
+            return
+        primary = logical.primary(now)
+        source = (primary if primary is not None and primary.kind != "local"
+                  else next((s for s in remote_sources if s.error), None)
+                  or remote_sources[0])
+        entry["error"] = source.error or "archived"
+        entry["error_detail"] = source.error_detail
 
     def merge_history(self, items: list[tuple[DeviceSource, dict]]) -> dict:
         return self.policy.merge_history(items)
