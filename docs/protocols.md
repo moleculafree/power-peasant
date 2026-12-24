@@ -82,7 +82,7 @@ layout keep raw hex only (PQ implements it, serving `/api/raw/decode`).
 | `protect`, `failure` | raw hex strings for the protection/fault badges; the dashboard decodes the PQ protection mask into named flags (see [protocol.md](protocol.md#protection-and-failure-flags)) |
 | `balance_mask`, `balance_cells` | cell balancing state |
 | `balancing` | boolean: any cell is balancing (JK02 reports only the aggregate action) |
-| `discharge_switch_off` | optional boolean: the BMS reports the discharge path open (PQ `status_raw` byte `[68]` mask `0x40`; see [protocol.md](protocol.md#status-block-and-the-discharge-switch)) |
+| `discharge_switch_off` | optional local diagnostic heuristic: PQ `status_raw` byte `[68]` mask `0x40` is set; interpreted by Power Peasant as the discharge path being open/inactive, but not officially documented by the vendor and may not match the app's Discharge switch badge (see [protocol.md](protocol.md#status-block-and-the-discharge-switch)) |
 | `state` | `"charging"`, `"discharging"` or `"idle"` |
 
 `frame_size()` is the only framing rule the generic reader needs. It returns the

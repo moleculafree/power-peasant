@@ -72,13 +72,22 @@ true when any bit in `[84..87]` belongs to a present cell (see
 ### Status block and the discharge switch
 
 The vendor does not document `[68..71]`; community decoders call it the
-"heat"/MOS block. `48 00 00 00` is confirmed against the brand app as
-*Discharge Switch OFF* after a full charge on `P-12100BNNA70` hardware
-(firmware 2.0.0, `T12100-V1.5T12100-V2.0`; also firmware 1.4.0), where a
-parallel member stops contributing. The monitor derives the diagnostic boolean
-`discharge_switch_off` from status byte `[68]` bit `0x40` only and shows a calm
-**discharge switch ON/OFF** badge; the heuristic `member_not_discharging` group
-alert is suppressed for a member whose frame already carries that exact bit.
+"heat"/MOS block. In observations on Power Queen `P-12100BNNA70` hardware
+(firmware 2.0.0, `T12100-V1.5T12100-V2.0`; also firmware 1.4.0,
+`T12100-V1.2T12100-V1.4`), `48 00 00 00` appears after a full charge while the
+battery is idle at 0 A and 100 % SOC, and a parallel member stops contributing.
+The exact meaning of this block and of bit `0x40` in byte `[68]` is **not
+officially confirmed** by Power Queen. The official app does not display this
+hex value and can show its Discharge switch as ON while the raw block is
+`48 00 00 00` and current is 0 A; how the app derives its Discharge switch
+display is therefore unresolved.
+
+The monitor exposes a local diagnostic heuristic `discharge_switch_off` from
+status byte `[68]` bit `0x40` only and shows a calm **discharge switch ON/OFF**
+badge. This flag is a local interpretation, not an official vendor status and
+not proof of the actual MOSFET state. The heuristic `member_not_discharging`
+group alert is suppressed for a member whose frame already carries that exact
+bit.
 
 `80 00 00 00` — observed only while idle at 0 A below 100 % SOC on two of three
 batteries whose official app showed the switch ON — is **not** treated as OFF

@@ -187,6 +187,34 @@ function addBattery(btn){
   return addDeviceByAddr(btn.dataset.badd, btn, btn.dataset.bserver || 'local');
 }
 
+function ensureBatteryBluetooth(target){
+  const local = (servers || []).find(s => s.id === 'local');
+  if(!local || (target !== 'all' && target !== 'local')) return false;
+  const bt = local.bluetooth || {};
+  if(bt.ok === true) return false;
+  const seq = ++battBtCheckSeq;
+  if(typeof bt.ok !== 'boolean') battBtChecking = true;
+  syncScanButtons();
+  postJson('/api/bluetooth/check').then(async res => {
+    if(seq !== battBtCheckSeq) return;
+    battBtChecking = false;
+    if(!res.ok || !res.data){
+      if($('bmodal').classList.contains('show')) syncScanButtons();
+      return;
+    }
+    await poll();
+    if(seq !== battBtCheckSeq || !$('bmodal').classList.contains('show')) return;
+    const current = $('bserver') ? $('bserver').value : 'all';
+    syncScanButtons();
+    if(canScanTarget(current) && scanStale(current)) manualScan(null, current);
+  }).catch(() => {
+    if(seq !== battBtCheckSeq) return;
+    battBtChecking = false;
+    if($('bmodal').classList.contains('show')) syncScanButtons();
+  });
+  return true;
+}
+
 function openBatteryModal(){
   $('bfilter').value = '';
   emptyPrompted = true;
@@ -197,28 +225,20 @@ function openBatteryModal(){
   $('bmodal').classList.add('show');
   setTimeout(() => $('bfilter').focus(), 50);
   loadBatteryCatalog();
-  const target = $('bserver') ? $('bserver').value : 'all';
-  syncScanButtons();
-  if(canScanTarget(target)){
-    poll();
-    if(scanStale(target)) manualScan(null, target);
-    return;
-  }
-  if(!(servers || []).some(s => s.id === 'local')){
-    poll();
-    return;
-  }
-  // The cached failure may predate Bluetooth being switched on. Re-check in the
-  // background: the modal opens immediately and the scan starts when the radio
-  // is actually available.
-  postJson('/api/bluetooth/check').then(async res => {
-    if(!(res.ok && res.data && res.data.ok)) return;
-    await poll();
-    if(!$('bmodal').classList.contains('show')) return;
-    const current = $('bserver') ? $('bserver').value : 'all';
+  const target = ($('bserver') && $('bserver').value)
+    ? $('bserver').value : 'all';
+  // ensureBatteryBluetooth() probes /api/bluetooth/check when the local radio
+  // is unknown and re-checks a cached failure because Bluetooth may have been
+  // switched back on.
+  const checking = ensureBatteryBluetooth(target);
+  if(!checking){
+    battBtCheckSeq++;
+    battBtChecking = false;
     syncScanButtons();
-    if(canScanTarget(current) && scanStale(current)) manualScan(null, current);
-  });
+  }
+  poll();
+  if(checking) return;
+  if(canScanTarget(target) && scanStale(target)) manualScan(null, target);
 }
 
 // ---- battery edit dialog ----

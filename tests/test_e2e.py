@@ -378,6 +378,71 @@ class DashboardBrowserTest(unittest.TestCase):
             "() => document.querySelectorAll('#scanlist .row.seen').length === 51",
             timeout=10000)
 
+    def test_group_chart_overlays_selected_member_series(self):
+        self._load()
+        self.page.evaluate("closeInfo(true)")
+        self.page.click(f'.chip[data-id="{GROUP_ID}"]')
+        self.page.wait_for_selector(".row.mem", timeout=10000)
+        self.page.wait_for_function(
+            "() => isGroup(cur()) && (hist[sel] || []).length > 1",
+            timeout=10000)
+        self.page.wait_for_selector("#overlaybar:not([hidden]) .overlaybtn",
+                                    timeout=10000)
+        group_btn = f'#overlaylist [data-overlay="__group__"]'
+        self.assertEqual(
+            self.page.get_attribute(group_btn, "aria-pressed"), "true")
+        self.page.click(f'#overlaylist [data-overlay="{A}"]')
+        self.page.wait_for_function(
+            "() => (histMembers[sel] || []).length === 1"
+            " && (geom.series || []).some(s => s.overlay)",
+            timeout=10000)
+        self.assertTrue(any("/api/history" in url and "member=" in url
+                            for url in self.requests))
+        state = self.page.evaluate(
+            "() => ({keys: selectedGroupOverlayKeys(cur()),"
+            " series: (geom.series || []).map(s => ({name: s.name,"
+            " overlay: !!s.overlay, count: s.vals.filter(v => v != null).length})),"
+            " legend: document.getElementById('legend').textContent})")
+        self.assertEqual(len(state["keys"]), 1)
+        overlay = [s for s in state["series"] if s["overlay"]]
+        self.assertEqual(len(overlay), 1)
+        self.assertGreater(overlay[0]["count"], 0)
+        self.assertIn("Battery A", state["legend"])
+        # the aggregate series can be hidden while the member overlay stays
+        self.page.click(group_btn)
+        self.page.wait_for_function(
+            "() => (geom.series || []).length === 1"
+            " && geom.series.every(s => s.overlay)", timeout=10000)
+        self.assertEqual(
+            self.page.get_attribute(group_btn, "aria-pressed"), "false")
+        self.page.click('#metrics [data-m="current"]')
+        self.page.wait_for_function(
+            "() => metric === 'current'"
+            " && (geom.series || []).some(s => s.overlay)", timeout=10000)
+        # leaving the group hides the overlay controls
+        self.page.click(f'.chip[data-id="{A}"]')
+        self.page.wait_for_function(
+            "() => document.getElementById('overlaybar').hidden", timeout=10000)
+
+    def test_battery_dialog_scan_disabled_when_local_bluetooth_off(self):
+        cfg = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        cfg.setdefault("server", {})["useBluetooth"] = False
+        (self.root / "config.json").write_text(
+            json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        pq._cfg_cache["mtime"] = None
+        pq._cfg_cache["data"] = None
+        self._load()
+        self.page.evaluate("closeInfo(true)")
+        self.page.evaluate("openBatteryModal()")
+        self.page.wait_for_selector("#bmodal.show")
+        self.page.select_option("#bserver", "local")
+        self.page.wait_for_function(
+            "() => document.getElementById('bscan').disabled", timeout=10000)
+        state = self.page.evaluate(
+            "() => ({disabled: bscan.disabled, title: bscan.title})")
+        self.assertTrue(state["disabled"])
+        self.assertIn("Bluetooth", state["title"])
+
     def test_selecting_a_device_loads_history_then_tails_it(self):
         self._load()
         encoded = quote(A, safe="")

@@ -99,6 +99,7 @@ Query parameters:
 | `from` | none | explicit range start (epoch seconds) |
 | `to` | none | explicit range end (epoch seconds) |
 | `scope` | empty | `shared` enforces the owner’s sharing rules |
+| `member` | none | group only: repeat for each member whose series should be overlaid (canonical address or member ID); also accepts comma-separated `members` |
 
 `from`/`to` take precedence over `window`. A positive `window` is anchored to the
 newest stored sample, not to “now”. If that newest sample is an isolated frame
@@ -106,10 +107,18 @@ after a long gap and the window would contain fewer than two points, the
 desktop anchors to the previous continuous run instead of returning an empty
 chart.
 
+When `member` is supplied for a group, the response adds a `members` array with
+the selected member series on the same grid/buckets as `points`. Each entry is
+`{"id": "<canonical>", "name": "...", "server": "...", "server_name": "...",
+"points": [[ts, pack_v, current_a, soc], ...]}`. Unknown or duplicate member
+tokens are ignored; the desktop caps the selection to 8 series per request. The
+aggregate `points` are unchanged, and without `member` the `members` key is
+omitted for backward compatibility.
+
 ### Request — group chart
 
 ```http
-GET /api/history?id=ed161c92-157b-4f6d-ab85-c10b1f9c08d1&window=21600 HTTP/1.1
+GET /api/history?id=ed161c92-157b-4f6d-ab85-c10b1f9c08d1&window=21600&member=C8:47:80:3F:7B:25 HTTP/1.1
 Host: 127.0.0.1:8791
 ```
 
@@ -126,9 +135,23 @@ Host: 127.0.0.1:8791
   "from": 1796288555.2,
   "to": 1796310155.2,
   "step": 30.9,
-  "bounds": {"from": 1795705350.7, "to": 1796310139.7}
+  "bounds": {"from": 1795705350.7, "to": 1796310139.7},
+  "members": [
+    {
+      "id": "C8:47:80:3F:7B:25",
+      "name": "B01607",
+      "server": "local",
+      "server_name": "Local",
+      "points": [
+        [1796288555.2, 13.142, -3.401, 54],
+        [1796288585.2, 13.146, -3.512, 54]
+      ]
+    }
+  ]
 }
 ```
+
+The `members` key appears only when the request includes `member` (see above).
 
 ### Request — battery chart
 

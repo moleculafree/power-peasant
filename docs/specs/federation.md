@@ -10,9 +10,10 @@ The hub caches each owner's `/api/data?scope=shared` snapshot with a successful
 `checked` timestamp. Remote devices, merged snapshots, groups and remote scan
 rows share one freshness rule (see `data.md`): live requires an online server,
 a recent `checked`, the owner's `connected: true` and a sample fresh against
-the owner's optional `pollIntervalSec`. A cached `connected: true` never makes
-a stale archive live, and the hub's Show/Hide list does not gate these data
-paths.
+the owner's optional `pollIntervalSec` plus the 30 s scan-pause grace
+(`max(60 s, 3 × pollIntervalSec + 30 s)`). A cached `connected: true` never
+makes a stale sample live: an online owner with an old sample is reported as
+`stale_data`, and the hub's Show/Hide list does not gate these data paths.
 
 > **Sensitive registry fields.** Endpoints that return a stored server entry may
 > include its `token`. Treat those responses as privileged and never forward them

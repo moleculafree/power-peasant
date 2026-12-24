@@ -405,10 +405,12 @@ class GroupService:
                 self.anchor_cache.pop(next(iter(self.anchor_cache)), None)
         self.anchor_cache[key] = (now + self._anchor_ttl, value)
 
-    def history_cache_key(self, g, sources, window, frm, to_ts):
+    def history_cache_key(self, g, sources, window, frm, to_ts,
+                          members=()):
         return (str(g.get("id") or ""), str(g.get("mode") or ""),
                 tuple(str(m) for m in (g.get("members") or [])),
-                int(window or 0), frm, to_ts, self._source_versions(sources))
+                int(window or 0), frm, to_ts, self._source_versions(sources),
+                tuple(str(m) for m in (members or ())))
 
     def history_lock(self, key) -> threading.Lock:
         with self.history_cache_lock:
@@ -444,8 +446,10 @@ class GroupService:
                     self.history_cache.pop(next(iter(self.history_cache)), None)
             self.history_cache[key] = (now + self._history_ttl, payload)
 
-    def history_payload(self, g, sources, window, frm, to_ts):
-        key = self.history_cache_key(g, sources, window, frm, to_ts)
+    def history_payload(self, g, sources, window, frm, to_ts,
+                        members=None):
+        key = self.history_cache_key(g, sources, window, frm, to_ts,
+                                     members)
         cached = self.history_cached(key)
         if cached is not None:
             return cached
@@ -454,7 +458,8 @@ class GroupService:
             cached = self.history_cached(key)
             if cached is not None:
                 return cached
-            payload = self._build_payload(g, sources, window, frm, to_ts)
+            payload = self._build_payload(g, sources, window, frm, to_ts,
+                                          members)
             self.history_store(key, payload)
             return payload
 

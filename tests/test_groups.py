@@ -732,6 +732,30 @@ class DerivedGroupHistoryTest(unittest.TestCase):
         self.assertGreater(len(points), 1)
         self.assertLessEqual(len(points), 11)  # the grid may keep the newest row
 
+    def test_group_history_can_include_selected_member_series(self):
+        devices, groups = self._seed()
+        with mock.patch.object(pq.REGISTRY, "devices", devices), \
+                mock.patch.object(pq.GROUPS_SERVICE, "groups", groups), \
+                mock.patch.object(pq.FEDERATION, "remote", {}), \
+                mock.patch.object(pq, "merge_same_device", return_value=False):
+            plain = pq.get_history("g1", 600)
+            one = pq.get_history("g1", 600, members=["AA"])
+            both = pq.get_history("g1", 600, members=["AA", "BB"])
+
+        self.assertNotIn("members", plain)
+        self.assertEqual([m["id"] for m in one["members"]], ["AA"])
+        self.assertEqual([m["id"] for m in both["members"]], ["AA", "BB"])
+        self.assertEqual(one["members"][0]["name"], "A")
+        self.assertTrue(one["members"][0]["points"])
+        timestamps = {point[0] for point in plain["points"]}
+        for point in one["members"][0]["points"]:
+            self.assertIn(point[0], timestamps)
+            self.assertAlmostEqual(point[1], 13.2, places=3)
+            self.assertAlmostEqual(point[2], -1.0, places=2)
+            self.assertEqual(point[3], 50)
+        self.assertAlmostEqual(both["members"][1]["points"][0][2], -2.0,
+                               places=2)
+
     def test_group_payload_is_cached_and_version_invalidates_it(self):
         class FakeLogger:
             def __init__(self):

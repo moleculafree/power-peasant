@@ -2296,7 +2296,8 @@ def remote_entity_kind(sid: str, addr: str) -> str:
 
 
 def remote_owner_history(sid: str, addr: str, window: int,
-                         frm: float | None, to: float | None):
+                         frm: float | None, to: float | None,
+                         members: list | None = None):
     """Ask the owner for its own history (full range, not the hub cache)."""
     srv = server_by_id(sid)
     if not srv or (FEDERATION.remote.get(sid) or {}).get("status") != "online":
@@ -2309,7 +2310,9 @@ def remote_owner_history(sid: str, addr: str, window: int,
             params["to"] = int(to)
     elif window and window > 0:
         params["window"] = int(window)
-    url = remote_base(srv) + "/api/history?" + urlencode(params)
+    if members:
+        params["member"] = [str(m) for m in members]
+    url = remote_base(srv) + "/api/history?" + urlencode(params, doseq=True)
     now = time.monotonic()
     cached = REMOTE_HISTORY_CACHE.get(url)
     if cached and cached[0] > now:
@@ -2427,13 +2430,14 @@ def remote_history_payload(sid: str, addr: str, window: int,
 
 
 def remote_group_history_payload(sid: str, addr: str, window: int,
-                                 frm: float | None, to_ts: float | None):
+                                 frm: float | None, to_ts: float | None,
+                                 members: list | None = None):
     """Recent history from the hub cache; full/old ranges from the owner."""
     group_copy, sources = remote_group_history_context(sid, addr)
     payload = None
     if group_copy is not None:
         payload = dict(group_history_payload(
-            group_copy, sources, window, frm, to_ts))
+            group_copy, sources, window, frm, to_ts, members))
         payload.update({"server": sid, "remote": True})
     need_owner = payload is None or not payload.get("points")
     # Only a genuinely empty derived view needs the sync-worker nudge.  The
@@ -2444,7 +2448,8 @@ def remote_group_history_payload(sid: str, addr: str, window: int,
         except Exception:
             pass
     if need_owner:
-        owner = remote_owner_history(sid, addr, window, frm, to_ts)
+        owner = remote_owner_history(sid, addr, window, frm, to_ts,
+                                     members=members)
         if owner is not None:
             return owner
     return payload
@@ -3148,25 +3153,33 @@ def _usable_record(row: dict) -> float:
 
 
 def group_history_points(g: dict, sources: list, start: float, end: float,
-                         max_points: int = MAX_POINTS) -> list:
+                         max_points: int = MAX_POINTS,
+                         selected_members: set | None = None,
+                         member_out: dict | None = None) -> list:
     """Lightweight group chart points: no per-point member DTOs/sources."""
     base_step = _group_history_step()
     tolerance = _group_history_tolerance(base_step)
     span = max(0.0, end - start)
     limit = max(1, int(max_points))
     step = (span / limit if span / base_step > limit else base_step)
+    wanted = {str(m).upper() for m in (selected_members or ())}
     series = []
     for source in sources:
         records = _history_source_records(
             source, start - tolerance, end, chart=True,
             chart_limit=MAX_POINTS * 2)
         times = [float(row.get("ts") or 0) for row in records]
-        series.append((records, times, _median_spacing(times)))
+        canonical = str(source.get("canonical") or "").upper()
+        selected = canonical in wanted
+        if selected and member_out is not None:
+            member_out.setdefault(canonical, [])
+        series.append((canonical, selected, records, times,
+                       _median_spacing(times)))
     mode = g.get("mode")
     points = []
     for ts in _group_history_grid(start, end, step):
         live = []
-        for records, times, spacing in series:
+        for canonical, selected, records, times, spacing in series:
             # Raw rows keep the historical "last sample at or before" rule so a
             # lone newest sample still triggers the anchor fallback.  Coarse
             # bucket rows are represented by their midpoint, so the nearest
@@ -3181,6 +3194,15 @@ def group_history_points(g: dict, sources: list, start: float, end: float,
                        if coarse else tolerance)
             if abs(ts - record_ts) <= allowed:
                 live.append(record)
+                if selected and member_out is not None:
+                    rem = _usable_record(record)
+                    fcc = float(record.get("fcc_ah") or 0.0)
+                    soc = round(rem / fcc * 100) if fcc > 0 else 0
+                    member_out.setdefault(canonical, []).append([
+                        round(ts, 1),
+                        round(float(record.get("pack_v") or 0.0), 3),
+                        round(float(record.get("current_a") or 0.0), 2),
+                        soc])
         if not live:
             continue
         pack = sum(float(row.get("pack_v") or 0.0) for row in live)
@@ -3196,6 +3218,32 @@ def group_history_points(g: dict, sources: list, start: float, end: float,
         soc = round(remaining / fcc * 100) if fcc > 0 else 0
         points.append([round(ts, 1), round(pack, 3), round(current, 2), soc])
     return points
+
+
+def _resolve_group_members(sources: list, members, limit: int = 8) -> list:
+    """Resolve requested member ids/names to canonical group history sources."""
+    if not members:
+        return []
+    resolved, seen = [], set()
+    for raw in members:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        if len(resolved) >= max(1, int(limit)):
+            break
+        norm = text.upper()
+        canonical = _canonical_address(text)
+        for source in sources:
+            key = str(source.get("canonical") or "").upper()
+            if not key or key in seen:
+                continue
+            source_id = str(source.get("source_id")
+                            or source.get("id") or "").upper()
+            if norm == key or canonical == key or norm == source_id:
+                resolved.append((key, source))
+                seen.add(key)
+                break
+    return resolved
 
 
 def group_history_frames(g: dict, sources: list, start: float, end: float,
@@ -3271,6 +3319,25 @@ def _collect_points(points: list, start: float, end: float,
     return out, step, seen_from, seen_to
 
 
+def _collect_points_at_step(points: list, start: float, step: float) -> list:
+    """Apply the aggregate chart's bucket step to an already aligned series."""
+    if not (step > 0) or not points:
+        return points
+    buckets = {}
+    for point in points:
+        _add_bucket(buckets, point, start, step)
+    out = []
+    for index in sorted(buckets):
+        count, pack_sum, cur_sum, soc_sum, cell_sums, cell_counts = buckets[index]
+        row = [round(start + (index + 0.5) * step, 1),
+               round(pack_sum / count, 3), round(cur_sum / count, 3),
+               round(soc_sum / count)]
+        row.extend(round(total / cells, 3)
+                   for total, cells in zip(cell_sums, cell_counts) if cells)
+        out.append(row)
+    return out
+
+
 def _history_source_versions(sources: list) -> tuple:
     """Change markers for every stored source of a derived group read."""
     out = []
@@ -3324,18 +3391,34 @@ def _anchor_cache_put(key, value):
 
 
 def group_history_payload(g: dict, sources: list, window: int,
-                          frm: float | None, to_ts: float | None) -> dict:
-    return GROUPS_SERVICE.history_payload(g, sources, window, frm, to_ts)
+                          frm: float | None, to_ts: float | None,
+                          members: list | None = None) -> dict:
+    return GROUPS_SERVICE.history_payload(g, sources, window, frm, to_ts,
+                                          members)
 
 
 def _group_history_payload_uncached(g: dict, sources: list, window: int,
-                                    frm: float | None, to_ts: float | None) -> dict:
+                                    frm: float | None, to_ts: float | None,
+                                    members: list | None = None) -> dict:
     start, end, bounds = group_history_range(sources, window, frm, to_ts)
+    selected = _resolve_group_members(sources, members)
+    selected_keys = [key for key, _source in selected]
     if start is None:
-        return {"points": [], "from": None, "to": None, "step": 0,
-                "bounds": bounds}
-    points = group_history_points(g, sources, start, end,
-                                  max_points=MAX_POINTS * 2)
+        payload = {"points": [], "from": None, "to": None, "step": 0,
+                   "bounds": bounds}
+        if members is not None:
+            payload["members"] = []
+        return payload
+
+    def build_points(range_start, range_end):
+        out = {key: [] for key in selected_keys} if selected_keys else None
+        pts = group_history_points(
+            g, sources, range_start, range_end,
+            max_points=MAX_POINTS * 2,
+            selected_members=set(selected_keys), member_out=out)
+        return pts, out
+
+    points, member_out = build_points(start, end)
     if window and window > 0 and len(points) < 2 and bounds:
         # A lone newest sample after a long outage must not hide the last
         # continuous run behind an empty window. Cache the resolved anchor:
@@ -3350,11 +3433,25 @@ def _group_history_payload_uncached(g: dict, sources: list, window: int,
         if effective is not None and effective < end:
             start = max(bounds["from"], effective - float(window))
             end = effective
-            points = group_history_points(g, sources, start, end,
-                                          max_points=MAX_POINTS * 2)
+            points, member_out = build_points(start, end)
     points, step, seen_from, seen_to = _collect_points(points, start, end)
-    return {"points": points, "from": seen_from, "to": seen_to,
-            "step": step, "bounds": bounds}
+    payload = {"points": points, "from": seen_from, "to": seen_to,
+               "step": step, "bounds": bounds}
+    if members is not None:
+        items = []
+        for key, source in selected:
+            mpts = (member_out or {}).get(key, [])
+            if step > 0:
+                mpts = _collect_points_at_step(mpts, start, step)
+            items.append({
+                "id": key,
+                "name": source.get("name") or key,
+                "server": source.get("server") or "local",
+                "server_name": source.get("server_name") or "",
+                "points": mpts,
+            })
+        payload["members"] = items
+    return payload
 
 
 def group_frame_data(frame: dict) -> dict:
@@ -4603,8 +4700,10 @@ HISTORY_SERVICE = HistoryService(
 
 
 def get_history(ident: str, window: int, from_ts: float | None = None,
-                to_ts: float | None = None) -> dict:
-    return HISTORY_SERVICE.get_history(ident, window, from_ts, to_ts)
+                to_ts: float | None = None,
+                members: list | None = None) -> dict:
+    return HISTORY_SERVICE.get_history(ident, window, from_ts, to_ts,
+                                       members)
 
 
 def merged_device_history(ident: str, window: int,

@@ -598,11 +598,13 @@ Notes:
   `online`, the cached server snapshot is recent for the hub's
   `servers.pollIntervalSec`, the owner reports `connected: true`, and the
   sample is fresh on the owner's clock (`data.ts - updated <=
-  max(30 s, 3 × pollIntervalSec)`). Owners may include top-level
-  `pollIntervalSec` in `/api/data` (Android does; desktop omits it) — the hub
-  reads it as an optional hint and falls back to `2.0` s when it is absent.
-  Non-live online entries are `archived` (with the owner's error when present);
-  an offline or stale server is `server offline`.
+  max(60 s, 3 × pollIntervalSec + 30 s)`). The 30 s scan-pause grace keeps a
+  phone that is running a manual/hub scan from looking offline. Owners may
+  include top-level `pollIntervalSec` in `/api/data` (Android does; desktop
+  omits it) — the hub reads it as an optional hint and falls back to `2.0` s
+  when it is absent. A connected owner with an old sample is `stale_data`
+  (with the owner's error when present); other non-live online entries are
+  `archived`; an offline or stale server is `server offline`.
 
 ---
 

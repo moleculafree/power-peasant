@@ -358,7 +358,215 @@ let scanSort = { air: {key:'rssi', dir:-1}, hist: {key:'last', dir:-1} };
 let scanPage = { air: 0, hist: 0 };
 const SCAN_PAGE = 50;
 let battTs = -1;
+let battBtChecking = false, battBtCheckSeq = 0;
 let btCheckOnPoll = false;
+let histMembers = {};
+
+const GROUP_OVERLAY_KEY = 'pq_group_overlays';
+const GROUP_OVERLAY_MAX = 3;
+const GROUP_OVERLAY_GROUP_KEY = '__group__';
+
+function loadGroupOverlays(){
+  try{
+    const raw = JSON.parse(localStorage.getItem(GROUP_OVERLAY_KEY) || '{}');
+    if(raw && typeof raw === 'object' && !Array.isArray(raw)){
+      const out = {};
+      Object.entries(raw).forEach(([id, value]) => {
+        const source = Array.isArray(value) ? {group: true, members: value}
+          : (value && typeof value === 'object' ? value : null);
+        if(!source) return;
+        const clean = [];
+        (Array.isArray(source.members) ? source.members : []).forEach(k => {
+          const key = String(k || '').trim().toUpperCase();
+          if(key && key !== GROUP_OVERLAY_GROUP_KEY
+             && !clean.includes(key) && clean.length < GROUP_OVERLAY_MAX)
+            clean.push(key);
+        });
+        const group = source.group !== false;
+        if(clean.length || !group)
+          out[String(id)] = {group, members: clean};
+      });
+      return out;
+    }
+  }catch(e){}
+  return {};
+}
+let groupOverlays = loadGroupOverlays();
+
+function saveGroupOverlays(){
+  try{ localStorage.setItem(GROUP_OVERLAY_KEY, JSON.stringify(groupOverlays)); }
+  catch(e){}
+}
+
+function saveGroupOverlayState(x, state){
+  if(!x) return;
+  const members = (state.members || []).slice(0, GROUP_OVERLAY_MAX);
+  const group = state.group !== false;
+  if(members.length || !group)
+    groupOverlays[x.id] = {group, members};
+  else delete groupOverlays[x.id];
+  saveGroupOverlays();
+}
+
+function memberCanonicalKey(id){
+  return String(id || '').split('/').pop().trim().toUpperCase();
+}
+
+function groupOverlayMembers(x){
+  if(!isGroup(x)) return [];
+  const raw = (x.data && Array.isArray(x.data.members) && x.data.members.length)
+    ? x.data.members
+    : (Array.isArray(x.members) ? x.members.map(m => ({id:m, name:m})) : []);
+  const out = [], seen = new Set();
+  raw.forEach(m => {
+    if(!m || m.missing) return;
+    const rawId = String(m.id || m.name || '');
+    const key = memberCanonicalKey(rawId);
+    if(!key || seen.has(key)) return;
+    seen.add(key);
+    out.push({key, id: rawId, name: m.name || rawId,
+              connected: !!m.connected, server: m.server || 'local'});
+  });
+  return out;
+}
+
+function groupOverlayMode(x){
+  return (x && x.data && x.data.mode) || (x && x.mode) || 'parallel';
+}
+
+function groupOverlayAllowed(x){
+  return !(metric === 'pack' && groupOverlayMode(x) === 'series');
+}
+
+function groupOverlayState(x){
+  if(!isGroup(x)) return {group: true, members: []};
+  const saved = groupOverlays[x.id];
+  const rawMembers = saved && Array.isArray(saved.members) ? saved.members : [];
+  const allowed = new Set(groupOverlayMembers(x).map(m => m.key));
+  const members = rawMembers.filter(k => allowed.has(k)).slice(0, GROUP_OVERLAY_MAX);
+  const group = saved ? saved.group !== false : true;
+  if(saved && members.length !== rawMembers.length)
+    saveGroupOverlayState(x, {group, members});
+  return {group, members};
+}
+
+function selectedGroupOverlayKeys(x){
+  return groupOverlayState(x).members;
+}
+
+function groupAggregateVisible(x){
+  return !isGroup(x) || groupOverlayState(x).group;
+}
+
+function groupOverlaySignature(x){
+  if(!isGroup(x)) return '';
+  const state = groupOverlayState(x);
+  return (state.group ? 'g' : '') + ':' + state.members.join(',');
+}
+
+function groupAggregateColor(){
+  if(metric === 'current') return '#f2a33c';
+  if(metric === 'soc') return '#35d07f';
+  return '#58a6ff';
+}
+
+function overlayMemberColor(x, key){
+  const members = groupOverlayMembers(x);
+  const idx = Math.max(0, members.findIndex(m => m.key === key));
+  const pal = (typeof PALETTE !== 'undefined' && PALETTE.length)
+    ? PALETTE : ['#c792ea', '#4dd0e1', '#f78fb3', '#a3e635'];
+  return pal[(idx + 3) % pal.length];
+}
+
+function groupOverlaySeries(pts, m, x){
+  if(!isGroup(x) || m === 'cells' || !groupOverlayAllowed(x)) return [];
+  const keys = selectedGroupOverlayKeys(x);
+  if(!keys.length) return [];
+  const byKey = new Map((histMembers[x.id] || []).map(item =>
+    [String(item.id || '').toUpperCase(), item]));
+  const out = [];
+  keys.forEach(key => {
+    const item = byKey.get(key);
+    if(!item) return;
+    const byTs = new Map((item.points || []).map(p => [Number(p[0]), p]));
+    const valueAt = col => pts.map(p => {
+      const row = byTs.get(Number(p[0]));
+      return row && row[col] != null && isFinite(row[col]) ? row[col] : null;
+    });
+    const unit = m === 'pack' ? 'V' : (m === 'current' ? 'A' : '%');
+    const dec = m === 'pack' ? 3 : (m === 'current' ? 2 : 0);
+    const col = m === 'pack' ? 1 : (m === 'current' ? 2 : 3);
+    const vals = valueAt(col);
+    if(!vals.some(v => v != null && isFinite(v))) return;
+    out.push({name: item.name || key, color: overlayMemberColor(x, key),
+              vals, unit, dec, overlay: true});
+  });
+  return out;
+}
+
+function renderGroupOverlayBar(){
+  const bar = $('overlaybar');
+  if(!bar) return;
+  const x = cur();
+  const members = groupOverlayMembers(x);
+  if(!isGroup(x) || !members.length){ bar.hidden = true; return; }
+  bar.hidden = false;
+  const state = groupOverlayState(x);
+  const selected = state.members;
+  const allowed = groupOverlayAllowed(x);
+  const list = $('overlaylist');
+  const groupBtn = `<button type="button" class="overlaybtn${state.group ? ' on' : ''}"`
+    + ` data-overlay="${GROUP_OVERLAY_GROUP_KEY}"`
+    + ` aria-pressed="${String(state.group)}" title="${esc(t('addGroup'))}">`
+    + `<span class="ovdot" style="background:${groupAggregateColor()}"></span>`
+    + `<span class="ovname">${esc(t('addGroup'))}</span></button>`;
+  list.innerHTML = groupBtn + members.map(m => {
+    const on = selected.includes(m.key);
+    const color = overlayMemberColor(x, m.key);
+    const title = m.connected ? m.name : `${m.name} · ${t('offline')}`;
+    return `<button type="button" class="overlaybtn${on ? ' on' : ''}"`
+      + ` data-overlay="${esc(m.key)}" aria-pressed="${String(on)}"`
+      + ` title="${esc(title)}"${allowed ? '' : ' disabled'}>`
+      + `<span class="ovdot" style="background:${color}"></span>`
+      + `<span class="ovname">${esc(m.name)}</span></button>`;
+  }).join('');
+  list.querySelectorAll('[data-overlay]').forEach(btn =>
+    btn.onclick = () => toggleGroupOverlay(btn.dataset.overlay));
+  const hint = $('overlayhint');
+  if(hint){
+    hint.textContent = allowed ? '' : t('overlaySeriesPackHint');
+    hint.hidden = allowed;
+  }
+}
+
+function toggleGroupOverlay(key){
+  const x = cur();
+  if(!isGroup(x)) return;
+  const state = groupOverlayState(x);
+  if(key === GROUP_OVERLAY_GROUP_KEY){
+    state.group = !state.group;
+    saveGroupOverlayState(x, state);
+    renderGroupOverlayBar();
+    if(hist[sel]) drawChart();
+    return;
+  }
+  if(!groupOverlayAllowed(x)) return;
+  if(!groupOverlayMembers(x).some(m => m.key === key)) return;
+  const keys = state.members;
+  const pos = keys.indexOf(key);
+  if(pos >= 0) keys.splice(pos, 1);
+  else {
+    if(keys.length >= GROUP_OVERLAY_MAX){
+      showToast(t('overlayLimit', {n: GROUP_OVERLAY_MAX}), true);
+      return;
+    }
+    keys.push(key);
+  }
+  saveGroupOverlayState(x, state);
+  renderGroupOverlayBar();
+  if(hist[sel]) drawChart();
+  if(sel === x.id) loadHistory(sel);
+}
 
 function items(){ return groups.concat(devices); }
 function cur(){ return items().find(x => x.id === sel); }

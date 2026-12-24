@@ -203,6 +203,7 @@ function render(){
   cellsBtn.title = g ? t('cellsGroupHint') : '';
   if(g && metric === 'cells') metric = 'pack';
   syncMetricButtons();
+  renderGroupOverlayBar();
   drawChart();
   updateBusy();
   if(typeof ppSyncMotion === 'function') ppSyncMotion();

@@ -45,8 +45,12 @@ the data layer whether CSV or SQLite is active:
 - the derived payload is cached for a few seconds and concurrent identical
   requests share one build (`GROUP_HISTORY_TTL`), so two dashboard tabs or a
   slow refresh do not multiply member reads;
-- the cache key includes the group definition and each source version/revision;
-  a new sample invalidates it without waiting for the TTL;
+- the cache key includes the group definition, each source version/revision and
+  the requested member overlay IDs; a new sample invalidates it without waiting
+  for the TTL;
+- member overlays are built in the same member pass as the aggregate chart (no
+  second history read) and are returned only for the explicitly requested
+  members, capped per request;
 - full raw rows are used only by `/api/history/rows` and export, where
   pagination (`after`/`limit`) already bounds the result.
 

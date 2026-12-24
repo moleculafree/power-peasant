@@ -4,6 +4,7 @@ function setMetric(m){
   if(!isGroup(cur())) lastDeviceMetric = m;
   rememberChartView(sel);
   syncMetricButtons();
+  renderGroupOverlayBar();
   hover = null; hoverY = null; drawChart();
   scheduleViewSave();
 }
@@ -130,9 +131,9 @@ function scanButtonBusy(btn, busy){
     spinner.setAttribute('aria-hidden', 'true');
     btn.replaceChildren(spinner, document.createTextNode(' ' + t('scanning')));
   } else {
-    btn.disabled = false;
     btn.classList.remove('busy');
     btn.textContent = t('scanNow');
+    syncScanButtons();
   }
 }
 
@@ -237,7 +238,14 @@ $('tokencopy').onclick = copyToken;
 $('tokensave').onclick = saveToken;
 $('tokenclose').onclick = () => $('tokenmodal').classList.remove('show');
 
-$('bserver').onchange = () => { syncScanButtons(); renderBatteryList(); };
+$('bserver').onchange = () => {
+  renderBatteryList();
+  const target = $('bserver').value || 'all';
+  if(ensureBatteryBluetooth(target)) return;
+  battBtCheckSeq++;
+  battBtChecking = false;
+  syncScanButtons();
+};
 $('devsave').onclick = saveDevice;
 $('devraw').onclick = openRawFromDevice;
 $('devdel').onclick = deleteDevice;

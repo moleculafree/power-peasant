@@ -261,8 +261,10 @@ both ids to one canonical BLE address:
 - live/static values come from the local source while it is fresh; a remote source is the
   fallback. A remote source is live only while its server is online and recently
   polled, the owner reports the battery connected, and the sample is fresh for the
-  owner's `pollIntervalSec`; otherwise it is shown as an archive with its last
-  values. A local Bluetooth-off error does not hide a live or archived remote
+  owner's `pollIntervalSec` (with a 30 s grace for the owner's manual/hub scan
+  pause); otherwise it is shown as an archive with its last values (a connected
+  owner with an old sample reports `stale_data`). A local Bluetooth-off error
+  does not hide a live or archived remote
   source of the same battery;
 - charts are merged on read (local first, remote fills gaps); the chart tap
   (**Readings**), raw rows and CSV export read the same merged stream; per-source
@@ -448,15 +450,21 @@ file on startup.
 ### One member shows 0 A while the others work
 
 A parallel member can stay at `0.00 A` with a **higher** pack voltage than the
-loaded ones: its BMS has opened the internal discharge switch, so the monitor sees
-the cell stack instead of the bus. This is a known Power Queen/Redodo/LiTime
-firmware behaviour after a full charge (the brand app shows it as *Discharge
-Switch OFF*). The monitor decodes the confirmed status bit
-(`discharge_switch_off`, byte `[68]` mask `0x40`) and shows a calm
-**discharge switch ON/OFF** badge on the battery card; the raw/CSV history keeps
-the state. Fix: open the brand app to the battery and switch the discharge path
-back on (or lower the charger absorption to 13.8–14.0 V so it does not trigger).
-The monitor never switches anything itself — it only reads frames.
+loaded ones: its BMS has stopped contributing while the others carry the load.
+This has been observed on Power Queen 100 Ah smart batteries after a full
+charge, including with identical PREM24 units in parallel. The vendor has not
+published an official explanation of the BMS status block or confirmed whether
+this is normal operation. The official app may still show its **Discharge
+switch** as ON while the raw BMS block is `48 00 00 00` and current is 0 A, so
+the app badge is not proof that the discharge MOSFET is conducting.
+
+The monitor exposes a local diagnostic heuristic `discharge_switch_off` from
+status byte `[68]` mask `0x40` and shows a calm **discharge switch ON/OFF**
+badge on the battery card; this is not an official Power Queen interpretation.
+The raw/CSV history keeps the state. Users report that toggling the Discharge
+switch in the brand app, cycling other parallel members or changing charge
+voltage has sometimes restored discharge, but no manufacturer-approved fix is
+known. The monitor never switches anything itself — it only reads frames.
 A captured Power Queen firmware 2.0.0 example is in
 [`bug_power_queen_firmware_2_0_0.jpg`](../images/bug_power_queen_firmware_2_0_0.jpg).
 

@@ -57,11 +57,39 @@ class RemoteEntryStatusTest(unittest.TestCase):
         status = remote_entry_status(self.state(data=data), entry, self.NOW, 10.0)
         self.assertTrue(status.live)
 
-    def test_default_threshold_is_thirty_seconds(self):
-        entry = self.entry(updated=self.NOW - 31.0)
-        status = remote_entry_status(self.state(), entry, self.NOW, 10.0)
+    def test_default_threshold_is_sixty_seconds(self):
+        live = remote_entry_status(
+            self.state(), self.entry(updated=self.NOW - 59.0), self.NOW, 10.0)
+        self.assertTrue(live.live)
+        status = remote_entry_status(
+            self.state(), self.entry(updated=self.NOW - 61.0), self.NOW, 10.0)
         self.assertFalse(status.live)
-        self.assertEqual(status.error, "archived")
+        self.assertEqual(status.error, "stale_data")
+
+    def test_phone_scan_pause_grace_keeps_recent_sample_live(self):
+        data = {"pollIntervalSec": 4.0}
+        # max(60, 3 * 4 + 30) = 60; a 30 s scan pause must not look offline.
+        status = remote_entry_status(
+            self.state(data=data), self.entry(updated=self.NOW - 45.0),
+            self.NOW, 10.0)
+        self.assertTrue(status.live)
+        stale = remote_entry_status(
+            self.state(data=data), self.entry(updated=self.NOW - 61.0),
+            self.NOW, 10.0)
+        self.assertFalse(stale.live)
+        self.assertEqual(stale.error, "stale_data")
+
+    def test_long_owner_poll_gets_factor_and_scan_grace(self):
+        data = {"pollIntervalSec": 20.0}
+        # max(60, 3 * 20 + 30) = 90 s
+        self.assertTrue(remote_entry_status(
+            self.state(data=data), self.entry(updated=self.NOW - 89.0),
+            self.NOW, 10.0).live)
+        status = remote_entry_status(
+            self.state(data=data), self.entry(updated=self.NOW - 91.0),
+            self.NOW, 10.0)
+        self.assertFalse(status.live)
+        self.assertEqual(status.error, "stale_data")
 
     def test_stale_remote_transport_is_offline(self):
         state = self.state(checked=self.NOW - 31.0)

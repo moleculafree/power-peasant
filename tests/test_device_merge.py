@@ -240,11 +240,11 @@ class RemoteFreshnessMergeTest(unittest.TestCase):
         self.assertEqual(dto["error"], "Timed out waiting for 20000 ms")
         self.assertEqual(dto["primary"], "local")
 
-    def test_stale_remote_without_error_is_archived(self):
+    def test_stale_remote_without_error_is_stale_data(self):
         remote = self._remote(self._entry(updated=self.NOW - 100.0))
         dto = self._merge(self._local(updated=self.NOW - 200.0), remote)
         self.assertFalse(dto["connected"])
-        self.assertEqual(dto["error"], "archived")
+        self.assertEqual(dto["error"], "stale_data")
         self.assertEqual(dto["primary"], "remote")
 
     def test_stale_local_connected_flag_is_not_live(self):
@@ -253,7 +253,7 @@ class RemoteFreshnessMergeTest(unittest.TestCase):
         dto = self._merge(local, self._remote(self._entry(
             updated=self.NOW - 100.0)))
         self.assertFalse(dto["connected"])
-        self.assertEqual(dto["error"], "archived")
+        self.assertEqual(dto["error"], "stale_data")
 
     def test_merged_device_history_version_changes_with_primary(self):
         service = self._service()

@@ -462,6 +462,20 @@ margin:0 2px 8px;font-size:12px;min-height:16px}
 .freshness.clickable{cursor:pointer}
 .freshness.clickable:hover{color:var(--txt);text-decoration:underline}
 .freshness:focus-visible{outline:2px solid var(--blu);outline-offset:2px}
+.overlaybar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  margin:0 2px 8px;font-size:12px}
+.overlaybar[hidden]{display:none}
+.overlaylist{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.overlaybtn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
+  background:var(--card);color:var(--mut);border-radius:999px;padding:4px 9px;
+  font-size:12px;cursor:pointer;max-width:180px}
+.overlaybtn:hover{border-color:#3b6ea5;color:var(--txt)}
+.overlaybtn.on{background:var(--seg);color:var(--txt);border-color:#3b6ea5}
+.overlaybtn:disabled{opacity:.45;cursor:default}
+.overlaybtn .ovdot{width:8px;height:8px;border-radius:50%;flex:none}
+.overlaybtn .ovname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.overlayhint{color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.overlaybtn:focus-visible{outline:2px solid var(--blu);outline-offset:2px}
 .seg{display:flex;background:var(--btn);border:1px solid var(--line);border-radius:10px;padding:3px}
 .seg button{background:none;border:0;color:var(--mut);padding:6px 12px;border-radius:8px;cursor:pointer;font-size:13px}
 .seg button:hover{color:var(--txt)}

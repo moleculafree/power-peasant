@@ -50,16 +50,43 @@ function serverUrl(s){
   return (s && s.url) || '';
 }
 
-function scanReasonText(reason){
+function scanReasonText(reason, srv){
   if(reason === 'no_permission') return t('scanNoPermission');
+  if(reason === 'offline') return t('srvUnreachableShort');
+  const b = srv && srv.bluetooth;
+  if(b && b.ok === false){
+    if(b.reason === 'bluetooth_disabled') return t('scanNoBluetoothDisabled');
+    if(b.reason === 'off') return t('btOff');
+    if(b.reason === 'no_adapter') return t('btNoAdapter');
+    if(b.reason === 'denied') return t('btDenied');
+    if(b.reason === 'unavailable') return t('btUnavailable');
+    if(b.reason) return t('btError', {msg: cleanTooltipText(b.message || b.reason, 120)});
+  }
   if(reason === 'bluetooth_disabled') return t('scanNoBluetoothDisabled');
+  if(reason === 'off') return t('btOff');
+  if(reason === 'no_adapter') return t('btNoAdapter');
+  if(reason === 'denied') return t('btDenied');
+  if(reason === 'unavailable' || reason === 'error') return t('btUnavailable');
   if(reason === 'no_bluetooth') return t('scanNoBluetooth');
   return t('srvUnreachableShort');
 }
 
 function serverCanScan(s){
   if(!s) return false;
-  return s.id === 'local' ? s.scan_allowed !== false : !!s.scan_allowed;
+  if(s.id === 'local'){
+    const btOff = !!(s.bluetooth && s.bluetooth.ok === false);
+    return s.scan_allowed !== false && !btOff;
+  }
+  return !!s.scan_allowed;
+}
+
+function serverScanReason(s){
+  if(!s) return '';
+  if(s.scan_reason) return s.scan_reason;
+  const b = s.bluetooth;
+  if(b && b.ok === false) return b.reason || 'no_bluetooth';
+  if(s.id === 'local' && !serverCanScan(s)) return 'no_bluetooth';
+  return '';
 }
 
 function canScanTarget(target){
@@ -76,7 +103,7 @@ function fillServerSelect(el, value, withAll, scanOnly){
     el.innerHTML = (withAll ? `<option value="all">${esc(t('allServers'))}</option>` : '')
       + servers.map(s => {
         const ok = !scanOnly || serverCanScan(s);
-        const title = ok ? '' : ` title="${esc(scanReasonText(s.scan_reason))}"`;
+        const title = ok ? '' : ` title="${esc(scanReasonText(serverScanReason(s), s))}"`;
         return `<option value="${esc(s.id)}"${ok ? '' : ' disabled'}${title}>${esc(serverDisplayName(s))}</option>`;
       }).join('');
     el.dataset.sig = sig;
@@ -95,24 +122,32 @@ function syncServerSelects(){
 
 function syncScanButtons(){
   const pick = (el) => {
-    const target = el ? el.value : 'all';
+    const target = (el && el.value) ? el.value : 'all';
     if(target === 'all'){
       const list = servers || [];
       const ok = list.some(serverCanScan);
-      const reason = ok ? '' : ((list.find(s => s.scan_reason) || {}).scan_reason || '');
-      return {ok, reason};
+      const bad = list.filter(s => !serverCanScan(s));
+      const srv = bad.find(s => serverScanReason(s)) || bad[0] || null;
+      return {ok, reason: ok ? '' : serverScanReason(srv), srv, target};
     }
     const srv = (servers || []).find(s => s.id === target);
-    return {ok: serverCanScan(srv), reason: srv ? srv.scan_reason : ''};
+    const ok = serverCanScan(srv);
+    return {ok, reason: ok ? '' : serverScanReason(srv), srv, target};
   };
   const b = pick($('bserver')), s = pick($('sserver'));
   if($('bscan')){
-    $('bscan').disabled = $('bscan').classList.contains('busy') || !b.ok;
-    $('bscan').title = b.ok ? '' : scanReasonText(b.reason || 'no_permission');
+    const btUnknown = !(b.srv && b.srv.bluetooth
+                        && typeof b.srv.bluetooth.ok === 'boolean');
+    const checking = battBtChecking
+      && (b.target === 'local' || b.target === 'all') && btUnknown;
+    $('bscan').disabled = $('bscan').classList.contains('busy')
+      || checking || !b.ok;
+    $('bscan').title = checking ? t('btChecking')
+      : (b.ok ? '' : scanReasonText(b.reason || 'no_permission', b.srv));
   }
   if($('sscan')){
     $('sscan').disabled = $('sscan').classList.contains('busy') || !s.ok;
-    $('sscan').title = s.ok ? '' : scanReasonText(s.reason || 'no_permission');
+    $('sscan').title = s.ok ? '' : scanReasonText(s.reason || 'no_permission', s.srv);
   }
 }
 
@@ -791,6 +826,7 @@ function deviceErrorText(x){
   if(code === 'bt_no_adapter') return t('btNoAdapter');
   if(code === 'bt_denied') return t('btDenied');
   if(code === 'bt_unavailable') return t('btUnavailable');
+  if(code === 'stale_data') return t('staleData');
   // entries saved before the error codes: recognise the raw Bleak text
   if(/disabled in settings/i.test(code)) return t('btDisabled');
   if(/Bluetooth radio is not powered|powered off/i.test(code)) return t('btOff');

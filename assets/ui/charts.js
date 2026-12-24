@@ -125,7 +125,9 @@ function axisBounds(min, max){
 function axisKeyFor(){
   const zk = zoom ? (zoom.live ? 'live' : String(Math.round(zoom.from)))
                   : ('w' + winSec);
-  return [sel, metric, chartStyle, zk].join('|');
+  const overlays = (typeof groupOverlaySignature === 'function')
+    ? groupOverlaySignature(cur()) : '';
+  return [sel, metric, chartStyle, zk, overlays].join('|');
 }
 
 // Glide to a new scale; hover redraws must not restart the transition.
@@ -502,11 +504,15 @@ function drawChart(){
   }
   empty.style.display='none';
 
-  const series = seriesFor(pts, metric);
+  const x = cur();
+  const showAggregate = !isGroup(x) || groupAggregateVisible(x);
+  const series = (showAggregate ? seriesFor(pts, metric) : []).concat(
+    typeof groupOverlaySeries === 'function'
+      ? groupOverlaySeries(pts, metric, x) : []);
   if(!series.length){
     emptyGeometry();
     empty.style.display='flex';
-    empty.textContent = t('noCellData');
+    empty.textContent = metric === 'cells' ? t('noCellData') : t('noData');
     $('legend').innerHTML='';
     ctx.clearRect(0,0,W,H);
     return;
@@ -692,7 +698,9 @@ function drawChart(){
     }
 
     const strokeSegs = color => {
-      ctx.strokeStyle = color; ctx.lineWidth = 1.8; ctx.lineJoin = 'round';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = s.overlay ? 1.35 : 1.8;
+      ctx.lineJoin = 'round';
       segs.forEach(seg => {
         if(seg.length > 1){ buildPath(seg); ctx.stroke(); return; }
         // a lone real measurement must stay visible, not vanish between gaps

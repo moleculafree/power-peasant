@@ -1089,12 +1089,23 @@ class SettingsTabsLayoutTest(unittest.TestCase):
     def test_local_server_panel_holds_local_radio_and_network_settings(self):
         local = self.panel("local")
         for cid in ("cfgUseBluetooth", "cfgPoll", "cfgLog", "cfgScanDur",
-                    "cfgHist", "cfgAllowScan", "cfgAllowRebuild"):
+                    "cfgAllowScan", "cfgAllowRebuild"):
             self.assertIn(f'id="{cid}"', local)
+        self.assertNotIn('id="cfgHist"', local)
         self.assertIn('data-i18n="secNetworkAccess"', local)
         for cid in ("cfgRemotePoll", "cfgAutoSync", "cfgAutoScan", "cfgMerge",
                     "cfgTraySoc"):
             self.assertNotIn(f'id="{cid}"', local)
+
+    def test_graph_panel_holds_history_preload_setting(self):
+        cells = self.panel("cells")
+        self.assertIn('id="cfgHist"', cells)
+        self.assertIn('data-i18n="srvHist"', cells)
+        self.assertIn('data-i18n-title="srvHistHint"', cells)
+        self.assertLess(cells.index('id="cfgWindow"'),
+                        cells.index('id="cfgHist"'))
+        self.assertLess(cells.index('id="cfgHist"'),
+                        cells.index('data-i18n="secAxis"'))
 
     def test_remote_servers_panel_holds_remote_sync_settings(self):
         remote = self.panel("remote")
@@ -1189,6 +1200,26 @@ class BluetoothRecoveryUiTest(unittest.TestCase):
         body = function_body("applyData")
         self.assertIn("syncScanButtons()", body)
 
+    def test_local_scan_button_is_disabled_with_bluetooth_reason_tooltip(self):
+        can = function_body("serverCanScan")
+        self.assertIn("s.id === 'local'", can)
+        self.assertIn("s.bluetooth && s.bluetooth.ok === false", can)
+        reason = function_body("scanReasonText")
+        for key in ("scanNoBluetoothDisabled", "btOff", "btNoAdapter",
+                    "btDenied", "btUnavailable"):
+            self.assertIn(key, reason)
+        sync = function_body("syncScanButtons")
+        self.assertIn("scanReasonText(b.reason || 'no_permission', b.srv)", sync)
+        self.assertIn("btChecking", sync)
+        modal = function_body("openBatteryModal")
+        self.assertIn("ensureBatteryBluetooth(target)", modal)
+        ensure = function_body("ensureBatteryBluetooth")
+        self.assertIn("/api/bluetooth/check", ensure)
+        self.assertIn("battBtChecking = true", ensure)
+        for code, table in I18N.items():
+            self.assertIn("btChecking", table, f"btChecking missing in {code}")
+            self.assertTrue(str(table["btChecking"]).strip(), code)
+
     def test_remote_only_hub_does_not_probe_or_warn_about_local_bluetooth(self):
         warnings = function_body("renderServerWarnings")
         self.assertIn("const needsBle = s.ble_needed", warnings)
@@ -1198,6 +1229,29 @@ class BluetoothRecoveryUiTest(unittest.TestCase):
         self.assertIn("if(remotes.length) openServers()", empty)
         self.assertIn("localStorage.setItem('pp_info_dismissed'", function_body("closeInfo"))
         self.assertIn("localStorage.getItem('pp_info_dismissed'", HTML)
+
+
+class GroupOverlayUiTest(unittest.TestCase):
+    def test_group_chart_member_overlays_are_wired(self):
+        self.assertIn('id="overlaybar"', INDEX)
+        self.assertIn('id="overlaylist"', INDEX)
+        self.assertIn("GROUP_OVERLAY_MAX = 3", APP_JS)
+        self.assertIn("groupOverlaySeries", function_body("drawChart"))
+        self.assertIn("renderGroupOverlayBar()", function_body("render"))
+        load = function_body("loadHistory")
+        self.assertIn("member=", load)
+        self.assertIn("histMembers", load)
+        self.assertIn("selectedGroupOverlayKeys", load)
+        self.assertIn(".overlaybar", CSS)
+        for code, table in I18N.items():
+            for key in ("overlayLimit", "overlaySeriesPackHint"):
+                self.assertIn(key, table, f"{key} missing in {code}")
+                self.assertTrue(str(table[key]).strip(), f"{key} blank in {code}")
+            self.assertNotIn("overlayTitle", table)
+            self.assertNotIn("overlayMaxHint", table)
+        self.assertIn("GROUP_OVERLAY_GROUP_KEY", APP_JS)
+        self.assertIn("groupAggregateVisible", function_body("drawChart"))
+        self.assertNotIn("overlayTitle", INDEX)
 
 
 class FlagsUiTest(unittest.TestCase):

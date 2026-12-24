@@ -13,8 +13,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from urllib.error import HTTPError
 
-REMOTE_SAMPLE_MIN_AGE_SEC = 30.0
+REMOTE_SAMPLE_MIN_AGE_SEC = 60.0
 REMOTE_SAMPLE_POLL_FACTOR = 3.0
+REMOTE_SCAN_PAUSE_GRACE_SEC = 30.0
+REMOTE_STALE_DATA_ERROR = "stale_data"
 REMOTE_DEFAULT_POLL_SEC = 2.0
 REMOTE_TRANSPORT_MIN_SEC = 10.0
 
@@ -42,7 +44,10 @@ def remote_entry_status(state: dict, entry: dict, now: float,
 
     Transport freshness uses the hub's remote polling interval; sample
     freshness uses the owner's payload clock (``data.ts``) and its own BLE
-    ``pollIntervalSec`` so a slow phone poll does not look stale.
+    ``pollIntervalSec`` so a slow phone poll does not look stale. The limit
+    includes the longest manual/hub scan pause (30 s) so a scanning owner is
+    not reported as offline; a connected owner with an old sample is
+    ``stale_data`` instead of a generic archive.
     """
     state = state if isinstance(state, dict) else {}
     entry = entry if isinstance(entry, dict) else {}
@@ -71,10 +76,14 @@ def remote_entry_status(state: dict, entry: dict, now: float,
     poll = _finite_number(payload.get("pollIntervalSec"))
     if poll is None or poll <= 0:
         poll = REMOTE_DEFAULT_POLL_SEC
-    limit = max(REMOTE_SAMPLE_MIN_AGE_SEC, REMOTE_SAMPLE_POLL_FACTOR * poll)
+    limit = max(
+        REMOTE_SAMPLE_MIN_AGE_SEC,
+        REMOTE_SAMPLE_POLL_FACTOR * poll + REMOTE_SCAN_PAUSE_GRACE_SEC,
+    )
     if age <= limit:
         return RemoteEntryStatus(True)
-    return RemoteEntryStatus(False, entry.get("error") or "archived",
+    return RemoteEntryStatus(False,
+                             entry.get("error") or REMOTE_STALE_DATA_ERROR,
                              entry.get("error_detail"))
 
 

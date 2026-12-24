@@ -41,7 +41,8 @@ class HistoryService:
 
     def get_history(self, ident: str, window: int,
                     from_ts: float | None = None,
-                    to_ts: float | None = None) -> dict:
+                    to_ts: float | None = None,
+                    members: list | None = None) -> dict:
         """Chart payload for a device/group."""
         ranged = from_ts is not None or to_ts is not None
         group_copy = None
@@ -62,7 +63,7 @@ class HistoryService:
             paths = logger.files() if logger else []
         if group_copy is not None:
             return self.group_payload(group_copy, sources, window,
-                                      from_ts, to_ts)
+                                      from_ts, to_ts, members)
         has_history = logger is not None and hasattr(logger, "history")
 
         def stored_payload(win=0, frm=None, to=None):

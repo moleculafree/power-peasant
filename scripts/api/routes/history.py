@@ -189,6 +189,11 @@ class HistoryRoutes:
             return value if math.isfinite(value) else None
 
         frm, to = bound("from"), bound("to")
+        member_values = list(query.get("member") or [])
+        for chunk in query.get("members") or []:
+            member_values.extend(str(chunk).split(","))
+        members = [str(item).strip() for item in member_values
+                   if str(item).strip()]
         shared_only = (query.get("scope") or [""])[0] == "shared"
         if self.history_reader.merge_enabled(shared_only):
             merged = self.merged_device_history(ident, window, frm, to)
@@ -213,7 +218,7 @@ class HistoryRoutes:
             payload = None
             if self.remote_entity_kind(sid, addr) == "group":
                 payload = self.remote_group_history_payload(
-                    sid, addr, window, frm, to)
+                    sid, addr, window, frm, to, members)
             if payload is None:
                 payload = self.remote_history_payload(
                     sid, addr, window, frm, to)
@@ -221,7 +226,7 @@ class HistoryRoutes:
                 payload = {"points": [], "from": None, "to": None,
                            "step": 0, "error": "server unavailable"}
         else:
-            payload = self.get_history(ident, window, frm, to)
+            payload = self.get_history(ident, window, frm, to, members)
         handler._reply({"id": ident, **payload})
 
     def rows(self, handler, query):

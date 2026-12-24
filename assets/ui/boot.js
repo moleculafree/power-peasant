@@ -133,6 +133,10 @@ async function loadHistory(id, silent){
     }
   }
   let quietFrom = null;
+  const entity = items().find(x => x.id === id);
+  const overlayKeys = (typeof isGroup === 'function' && isGroup(entity)
+    && typeof selectedGroupOverlayKeys === 'function')
+    ? selectedGroupOverlayKeys(entity) : [];
   const range = (() => {
     if(z) return `from=${Math.round(z.from)}&to=${Math.round(z.to)}`;
     const prev = Array.isArray(hist[id]) ? hist[id] : [];
@@ -144,6 +148,8 @@ async function loadHistory(id, silent){
     }
     return `window=${winSec}`;
   })();
+  const memberQuery = overlayKeys.map(k =>
+    `&member=${encodeURIComponent(k)}`).join('');
   const prevPoints = Array.isArray(hist[id]) ? hist[id] : [];
   const prevMeta = histMeta[id] || {};
   const incremental = !z && silent && winSec > 0 && prevPoints.length > 0;
@@ -156,7 +162,7 @@ async function loadHistory(id, silent){
   }
   histPending[id] = true;
   try{
-    const r = await fetch(`/api/history?id=${encodeURIComponent(id)}&${range}`,
+    const r = await fetch(`/api/history?id=${encodeURIComponent(id)}&${range}${memberQuery}`,
                           {cache:'no-store', signal: ctl.signal});
     const h = await r.json();
     if(gen !== histReq[id]) return;          // a newer range/selection won
@@ -177,6 +183,35 @@ async function loadHistory(id, silent){
       hist[id] = points;
     } else {
       hist[id] = h.points || [];
+    }
+    const tailMembers = Array.isArray(h.members) ? h.members : [];
+    if(incremental){
+      const prevMembers = Array.isArray(histMembers[id]) ? histMembers[id] : [];
+      const byId = new Map(prevMembers.map(m =>
+        [String(m.id || '').toUpperCase(), m]));
+      const headStep = Number(prevMeta.step) || 0;
+      tailMembers.forEach(m => {
+        const key = String(m.id || '').toUpperCase();
+        const prev = byId.get(key);
+        if(!prev){ byId.set(key, m); return; }
+        const tail = rebucketTail(m.points || [], headStep);
+        const merged = new Map((prev.points || []).map(p => [Number(p[0]), p]));
+        tail.forEach(p => {
+          const ts = Number(p[0]);
+          if(headStep > 0 && merged.has(ts)
+             && ts - headStep * 0.5 < quietFrom) return;
+          merged.set(ts, p);
+        });
+        let pts = [...merged.values()].sort((a, b) => Number(a[0]) - Number(b[0]));
+        const newest = pts.length ? Number(pts[pts.length - 1][0])
+          : Number((prev.points || []).length
+                   ? prev.points[prev.points.length - 1][0] : 0);
+        pts = pts.filter(p => Number(p[0]) >= newest - winSec);
+        byId.set(key, {...prev, ...m, points: pts});
+      });
+      histMembers[id] = [...byId.values()];
+    } else {
+      histMembers[id] = tailMembers;
     }
     const points = hist[id];
     const newBounds = (h.bounds && Number.isFinite(h.bounds.from)
